@@ -183,7 +183,6 @@ static void compose(char *buf)
     *p = 0;
 }
 
-void usbdev_poll(void);         /* usbdev.c: the USB device probe on the power jack, served from here */
 #ifdef CPU_PROF
 void prof_block_start(void);    /* prof.c */
 void prof_block_end(uint32_t busy, uint32_t nom);
@@ -200,7 +199,6 @@ int cpu_wait(void *queue, void *item, uint32_t ticks, int peek)
         prof_block_end(busy, M->nom);
 #endif
     int got = fw_receive(queue, item, ticks, peek);
-    usbdev_poll();
     uint32_t now = DWT_CYCCNT, period = now - M->woke;
     if (got != 1) {
         M->armed = 0;
