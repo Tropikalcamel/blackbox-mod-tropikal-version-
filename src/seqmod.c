@@ -9,21 +9,65 @@
  *
  * Ratio N:D: one step = base x D / N, so N steps take the time of D base steps (5:3 on 1/16 = 5 steps in the time of
  * 3 sixteenths). This wraps the 5 calls: stock computes the base, then the ratio scales it. 1:1 (or no entry) is
- * stock, bit for bit. Ticks stay int32 here (the firmware has no 64-bit division, as groove.c notes; a step is at
- * most 32 beats = 30720 ticks, times 16 still far inside int32).
+ * stock, bit for bit; so is any N:N. Ticks stay int32 here (the firmware has no 64-bit division, as groove.c notes; a
+ * step is at most 32 beats = 30720 ticks, times 16 still far inside int32).
  *
  * Rounding: a step is whole ticks, so 7:4 on 1/16 is 137 ticks, not 137.14. Within one loop that is at most a few
  * ticks off; the loop-start correction that keeps it from adding up loop after loop comes with the continue logic.
  *
- * State: 4 KB of the boot-time SDRAM block (master.c, SEQMOD_OFFSET), keyed by sequence object like seqfix.c's
+ * Engine state: 4 KB of the boot-time SDRAM block (master.c, SEQMOD_OFFSET), keyed by sequence object like seqfix.c's
  * clock slots. No block (the boot hook did not run) = stock.
+ *
+ * The setting: two rows on the sequence settings page, "Ratio N:" and "Ratio D:" (1..16), params P_RATIO_N /
+ * P_RATIO_D in the cell's layer 0 store, beside Duty Cycle and Quant Size. They go where stock's own sequence settings
+ * go:
+ *  - the page: appended to stock's two zero-ended row lists in place (Normal 0x080eef28, MIDI 0x080eeee0; each has 36
+ *    halfword slots and only the two sites 0x08098f96 / 0x0809983a read them), after Quant Size. A page holds 8 rows;
+ *    both lists go from 4 to 6;
+ *  - the store: added after the sequence cell's last default (bl store_add @0x08094426, "0x7a = 0"); a store holds 64
+ *    entries, a sequence cell had 13;
+ *  - the save: the registration's xml names ("rationum", "ratioden") in the project file. Stock ignores attributes it
+ *    does not know, so the project opens on stock and plays at its base Step Len;
+ *  - the engine: the app's set handler sends every sequence param to the cell's engine object (FUN_0804c59c), and
+ *    loading or switching a cell re-sends its whole layer 0 store (FUN_080985a0). The object's message loop handles
+ *    Step Len / Step Count / Duty at 0x0805ed38 and drops the rest at 0x0805ed64 (cmp #0x49; bne): seqmod_msg_thunk
+ *    takes that drop, with the sequence object in r5, and sets the ratio there. So the ratio lives on the engine side
+ *    exactly as long as the cell does;
+ *  - the layer: the set handler writes a sequence param into the pattern being edited (the cell's 0xc0), except Duty
+ *    Cycle, which goes to layer 0. seqmod_layer_thunk (the bl that reads 0xc0, @0x0809fe48) does the same for ours.
+ *
+ * Step Count snaps to multiples of N / gcd(N, D): every that many steps land back on the base grid (5:4 -> 5, 10, 15
+ * .. 255; 6:4 = 3:2 -> 3, 6, 9 ..; N:N -> no snapping). Turning it up goes to the next multiple, down to the one below,
+ * so the knob never sticks. A ratio change re-snaps all four patterns' counts to the multiple at or below (one unit
+ * when the count is below that) and sends them to the engine, as stock sends its own.
  */
 #include <stdint.h>
 
 #define FN(addr) ((addr) | 1u)
 
 typedef int64_t *(*step_ticks_fn)(int64_t *out, uint8_t *seq);
-#define fw_step_ticks ((step_ticks_fn)FN(0x0805cac0))
+typedef void (*register_num_fn)(void *table, int param, int type, const char *label, int min, int max, const char *xml);
+typedef void (*store_add_fn)(void *store, int param, int value);
+typedef int (*setting_fn)(const void *store, int param);
+typedef void (*store_set_fn)(void *store, int param, int value);
+typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int zero, unsigned layer);
+
+#define fw_step_ticks   ((step_ticks_fn)FN(0x0805cac0))
+#define fw_register_num ((register_num_fn)FN(0x0808c12c))
+#define fw_store_add    ((store_add_fn)FN(0x08093ef6))
+#define fw_setting      ((setting_fn)FN(0x08093e9c))
+#define fw_store_set    ((store_set_fn)FN(0x08093ecc))
+#define fw_send         ((send_fn)FN(0x0804c59c))        /* app -> engine: one param of one cell layer */
+#define ENGINE          ((void *)0x2400a9c0u)
+
+#define P_RATIO_N     0x166      /* clean ids: unregistered by stock and no immediate in its code; test_param_ids.py checks */
+#define P_RATIO_D     0x16b      /* (not 0x1ad / 0x1ae: lfo.c computes LFO 3 onto them) */
+#define P_STEP_COUNT  0x86
+#define P_LAYER       0xc0       /* in layer 0: the pattern being edited */
+#define TYPE_INT      1          /* as chopmode.c's Roll */
+#define LAYERS        4
+#define LAYER_SIZE    0x2c       /* a cell's four layer stores sit side by side (FUN_08097ce8) */
+#define COUNT_MAX     256u       /* Step Count's registered range is 1 .. 256 */
 
 uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM block, or 0 */
 
@@ -74,13 +118,14 @@ static int find(volatile struct seqmod_state *s, const void *seq, int create)
     return create ? free_slot : -1;
 }
 
-/* Set a sequence's ratio; 1:1 frees its slot. Returns 0 when it cannot be kept (no block, no free slot). */
+/* Set a sequence's ratio; 1:1 frees its slot. Any other N:N keeps it (and plays as stock), so N and D, which arrive
+   one message at a time, never lose each other. Returns 0 when it cannot be kept (no block, no free slot). */
 int seqmod_set_ratio(const void *seq, unsigned n, unsigned d)
 {
     volatile struct seqmod_state *s = state();
     if (!s || n < 1 || n > 16 || d < 1 || d > 16)
         return 0;
-    if (n == d) {
+    if (n == 1 && d == 1) {
         int i = find(s, seq, 0);
         if (i >= 0)
             s->ratio[i].seq = 0;
@@ -103,19 +148,6 @@ void seqmod_ratio(const void *seq, unsigned *n, unsigned *d)
     *d = i >= 0 ? s->ratio[i].d : 1u;
 }
 
-/* Step Count under a ratio: the nearest multiple of N at or below `count` (at least N), at most 256. */
-unsigned seqmod_snap_count(const void *seq, unsigned count)
-{
-    unsigned n, d;
-    seqmod_ratio(seq, &n, &d);
-    if (n <= 1)
-        return count;
-    if (count > 256u)
-        count = 256u;
-    unsigned c = count - count % n;
-    return c ? c : n;
-}
-
 /* Replaces the player's 5 calls to FUN_0805cac0: the stock step, then base x D / N, rounded to the nearest tick. */
 int64_t *seqmod_step_ticks(int64_t *out, uint8_t *seq)
 {
@@ -130,4 +162,94 @@ int64_t *seqmod_step_ticks(int64_t *out, uint8_t *seq)
     int32_t scaled = (t * (int32_t)d + (int32_t)n / 2) / (int32_t)n;
     *out = scaled > 0 ? scaled : 1;
     return out;
+}
+
+/* ---- the setting ---- */
+
+static unsigned clamp16(int v)
+{
+    return v < 1 ? 1u : v > 16 ? 16u : (unsigned)v;
+}
+
+/* The Step Count unit under N:D: N / gcd(N, D), the steps it takes to land back on the base grid. */
+unsigned seqmod_unit(unsigned n, unsigned d)
+{
+    unsigned a = n, b = d;
+    while (b) {
+        unsigned t = a % b;
+        a = b;
+        b = t;
+    }
+    return a ? n / a : 1u;
+}
+
+/* Step Count `count` as a multiple of `unit` in 1 .. 256: up to the next one when it went up from `old`, else down
+   to the one at or below; never below one unit. unit <= 1 leaves it alone. */
+int seqmod_snap(unsigned unit, int count, int old)
+{
+    if (unit <= 1)
+        return count;
+    int u = (int)unit, top = (int)(COUNT_MAX - COUNT_MAX % unit);
+    int c = count > old ? (count + u - 1) / u * u : count / u * u;
+    return c < u ? u : c > top ? top : c;
+}
+
+void seqmod_register(void *table)                     /* from comp_register, with the other registrations */
+{
+    fw_register_num(table, P_RATIO_N, TYPE_INT, "Ratio N:", 1, 16, "rationum");
+    fw_register_num(table, P_RATIO_D, TYPE_INT, "Ratio D:", 1, 16, "ratioden");
+}
+
+/* Replaces the sequence cell's last default (bl FUN_08093ef6 @0x08094426, "0x7a = 0"): ours follow it, at 1:1. */
+void seqmod_defaults(void *store, int param, int value)
+{
+    fw_store_add(store, param, value);
+    fw_store_add(store, P_RATIO_N, 1);
+    fw_store_add(store, P_RATIO_D, 1);
+}
+
+/* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. */
+void seqmod_msg(uint8_t *seq, unsigned param, int value)
+{
+    if (param != P_RATIO_N && param != P_RATIO_D)
+        return;
+    unsigned n, d;
+    seqmod_ratio(seq, &n, &d);
+    if (param == P_RATIO_N)
+        n = clamp16(value);
+    else
+        d = clamp16(value);
+    seqmod_set_ratio(seq, n, d);
+}
+
+/* App task, from seqmod_layer_thunk, in the set handler's sequence branch before it stores `value` in a layer and
+   sends it to the engine. Returns the layer (low word: ours -> 0, else stock's 0xc0) and the value to store (high
+   word: Step Count snapped). A ratio change also re-snaps the four patterns' Step Counts here. */
+uint64_t seqmod_ui_set(uint8_t *store0, unsigned param, int value, const uint8_t *ref)
+{
+    unsigned layer;
+    if (param == P_RATIO_N || param == P_RATIO_D) {
+        layer = 0;
+        unsigned n = clamp16(param == P_RATIO_N ? value : fw_setting(store0, P_RATIO_N));
+        unsigned d = clamp16(param == P_RATIO_D ? value : fw_setting(store0, P_RATIO_D));
+        unsigned unit = seqmod_unit(n, d);
+        uint16_t a = *(const uint16_t *)(ref + 4);
+        uint32_t cell = ((a >> 8) & 0x1fu) << 16 | ((a >> 4) & 0xfu) << 8 | (a & 0xfu);   /* as the handler builds it */
+        for (unsigned k = 0; k < LAYERS; k++) {
+            uint8_t *store = store0 + k * LAYER_SIZE;
+            int c = fw_setting(store, P_STEP_COUNT);
+            int s = seqmod_snap(unit, c, c);
+            if (c > 0 && s != c) {
+                fw_store_set(store, P_STEP_COUNT, s);
+                fw_send(ENGINE, cell, P_STEP_COUNT, s, 0, k);
+            }
+        }
+    } else {
+        layer = (unsigned)fw_setting(store0, P_LAYER);
+        if (param == P_STEP_COUNT && (layer & 0xffu) < LAYERS) {
+            unsigned unit = seqmod_unit(clamp16(fw_setting(store0, P_RATIO_N)), clamp16(fw_setting(store0, P_RATIO_D)));
+            value = seqmod_snap(unit, value, fw_setting(store0 + (layer & 0xffu) * LAYER_SIZE, P_STEP_COUNT));
+        }
+    }
+    return (uint64_t)(uint32_t)value << 32 | layer;
 }

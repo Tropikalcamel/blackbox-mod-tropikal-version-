@@ -72,6 +72,7 @@ void theme_register(void *table);
 void theme_defaults(void *store);
 void groove_register(void *table);
 void groove_defaults(void *store);
+void seqmod_register(void *table);
 void master_fx(float bpm, float *l, float *r, int n);
 int master_on(void);
 void lfo_tempo(float bpm);
@@ -103,6 +104,7 @@ void comp_register(void *table, int param, int type, const char *label, int min,
     preroll_register(table);
     groove_register(table);
     theme_register(table);
+    seqmod_register(table);                                  /* seqmod.c: Ratio N / D on the sequence settings page */
     static const char *const clip_names[CLIP_TYPES] = {"Off", "Clean", "Diode"};
     static const char *const clip_names_none[CLIP_TYPES] = {"Off", "---", "---"};   /* clip.c is in bank 2 (3.3.y) */
     fw_register_list(table, PARAM_CLIPPER, "Clipper:", b2_present() ? clip_names : clip_names_none, CLIP_TYPES, "clipper");
