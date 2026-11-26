@@ -28,4 +28,12 @@ PATCHES += [
     (0x0805ED64, bytes.fromhex("492a7ff42fac"), bw(0x0805ED64, sym["seqmod_msg_thunk"]) + bytes.fromhex("00bf")),
     # the app's set handler, sequence branch: the layer a param goes to (and the value, for Step Count)
     (0x0809FE48, bl(0x0809FE48, SETTING), bl(0x0809FE48, sym["seqmod_layer_thunk"])),
+    # stage 0c, the player (FUN_0805d8c4): a due step goes on the exact ratio grid instead of the multiples of the
+    # rounded step (ldrd sl, r1, [sp, #0x50] -> b.w seqmod_grid_thunk, which comes back at 0x0805dd00)
+    (0x0805DC9C, bytes.fromhex("dde914a1"), bw(0x0805DC9C, sym["seqmod_grid_thunk"])),
+    # stage 0c, the lane's own cycle: after its last step stock pushes the next start up to a multiple of Quant Size
+    # (ldr.w r7, [fp, #0xcb0] .. 0x0805de4a), so a lane shorter than Quant waits there with its cursor parked. Every
+    # lane now loops on its own length (Step Count x its step): straight on to the store at 0x0805de4c, whose inputs
+    # ([sp + 0x20], r4: the end of the last step) are already set.
+    (0x0805DDFE, bytes.fromhex("dbf8b07c"), bw(0x0805DDFE, 0x0805DE4C)),
 ]

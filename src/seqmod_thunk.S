@@ -44,3 +44,30 @@ seqmod_layer_thunk:
     bl      seqmod_ui_set
     mov     r11, r1
     pop     {r4, pc}
+
+/*
+ * Stage 0c, the player's step snap, @0x0805dc9c: `ldrd sl, r1, [sp, #0x50]` (the step, from seqmod_step_ticks)
+ * becomes `b.w seqmod_grid_thunk`. Stock then rounds the due time ([sp + 0x20] low, [sp + 0x14] high) to the nearest
+ * multiple of the step and goes on at 0x0805dd00 with the step in sl (low) and [sp + 0x2c] (high). This loads the step
+ * the same way, puts the time on seqmod_snap_time's grid instead, and goes on at 0x0805dd00. r5, r6, r8, sb, sl and
+ * fp are live there; r0 - r4, r7 and ip are not (0x0805dd0c calls out, r7 and r4 are set again before use).
+ * The frame is 8-aligned (push of 9, vpush d8 - d9, sub 0x84), and the push here keeps it so.
+ */
+    .global seqmod_grid_thunk
+    .thumb_func
+    .type seqmod_grid_thunk, %function
+seqmod_grid_thunk:
+    ldrd    sl, r1, [sp, #0x50]
+    str     r1, [sp, #0x2c]
+    push    {r4, lr}
+    mov     r0, fp
+    mov     r1, sl
+    ldr     r2, [sp, #0x28]
+    ldr     r3, [sp, #0x1c]
+    bl      seqmod_snap_time
+    str     r0, [sp, #0x28]
+    str     r1, [sp, #0x1c]
+    pop     {r4, lr}
+    ldr     ip, =0x0805dd01
+    bx      ip
+    .ltorg

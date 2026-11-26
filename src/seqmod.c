@@ -208,6 +208,47 @@ void seqmod_defaults(void *store, int param, int value)
     fw_store_add(store, P_RATIO_D, 1);
 }
 
+/*
+ * Stage 0c: the step grid. Stock's player (FUN_0805d8c4), each time a step falls due, puts it on the nearest
+ * multiple of the step length counted from sequencer time 0 (0x0805dc9c .. 0x0805dcfc, ties go up), so steps stay on
+ * a fixed grid. Under a ratio the step is rounded (7:4 on 1/16 = 137, not 137.14), and a grid of 137s misses the
+ * beat: 7 x 137 = 959. So the grid is the exact one instead: step k at k x base x D / N, rounded once per point,
+ * never accumulated. Every N steps land on D base steps exactly, for ever (7:4: 7 steps = 960 ticks, every time).
+ * No ratio (or N:N): the grid points are the multiples of stock's step, the same choice stock makes.
+ * 64-bit division is the firmware's own __aeabi_ldivmod (0x080c8494, which the player itself calls here).
+ */
+typedef int64_t (*ldiv_fn)(int64_t num, int64_t den);
+#define fw_ldiv ((ldiv_fn)FN(0x080c8494))
+
+static int64_t floor_div(int64_t a, int64_t b)           /* b > 0 */
+{
+    int64_t q = fw_ldiv(a, b);
+    if (q * b > a)
+        q--;
+    return q;
+}
+
+int64_t seqmod_snap_time(uint8_t *seq, uint32_t step, int64_t t)
+{
+    unsigned n, d;
+    seqmod_ratio(seq, &n, &d);
+    int64_t num = (int32_t)step, den = 1;                /* one step = num / den ticks */
+    if (n != d) {
+        int64_t base;
+        fw_step_ticks(&base, seq);
+        if (base > 0 && base <= 30720 * 4) {
+            num = base * d;
+            den = n;
+        }
+    }
+    if (num <= 0)
+        return t;                                        /* stock leaves a zero step alone */
+    int64_t k = floor_div(t * den, num);
+    int64_t lo = floor_div(2 * k * num + den, 2 * den);
+    int64_t hi = floor_div(2 * (k + 1) * num + den, 2 * den);
+    return t - lo >= hi - t ? hi : lo;
+}
+
 /* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. */
 void seqmod_msg(uint8_t *seq, unsigned param, int value)
 {

@@ -226,6 +226,74 @@ layout(4, 1, [16, 13, 16, 16], 0)
 ui(P_D, 4)
 check("Ratio D 4 with N 4 (4:4): no snapping, nothing sent", counts() == [16, 13, 16, 16] and not sent)
 
+# ---- stage 0c: the step grid (seqmod_snap_time, through the firmware's own __aeabi_ldivmod) ----
+from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_R10
+
+
+def grid(seq, b, step, t):
+    base["ticks"] = b
+    e.call(e.sym["seqmod_snap_time"], seq, step, t & 0xFFFFFFFF, (t >> 32) & 0xFFFFFFFF)
+    return struct.unpack("<q", struct.pack("<II", r0(), e.uc.reg_read(UC_ARM_REG_R1)))[0]
+
+
+SEQ_G = 0x24063000
+check("no ratio: nearest multiple of the step (1000 -> 960)", grid(SEQ_G, 240, 240, 1000) == 960)
+check("no ratio: a tie goes up, as stock (1080 -> 1200)", grid(SEQ_G, 240, 240, 1080) == 1200)
+check("no ratio: on the grid stays (3840)", grid(SEQ_G, 240, 240, 3840) == 3840)
+check("no ratio: a big time (2^33 + 5 -> 2^33 + 0, step 1024)", grid(SEQ_G, 1024, 1024, (1 << 33) + 5) == 1 << 33)
+set_ratio(SEQ_G, 7, 4)
+check("7:4 on 1/16: step 3 at 411 (3 x 137.14), not 3 x 137", grid(SEQ_G, 240, 137, 414) == 411, grid(SEQ_G, 240, 137, 414))
+check("7:4: step 7 lands on the beat, 960 (a 137 grid gives 959)", grid(SEQ_G, 240, 137, 958) == 960, grid(SEQ_G, 240, 137, 958))
+check("7:4: 7000 steps in, still on the beat (960000)", grid(SEQ_G, 240, 137, 960003) == 960000)
+set_ratio(SEQ_G, 5, 4)
+check("5:4 on 1/16: a 192 grid (1000 -> 960, 1100 -> 1152)",
+      grid(SEQ_G, 240, 192, 1000) == 960 and grid(SEQ_G, 240, 192, 1100) == 1152)
+
+# the player's step loop, run in Python round the real snap: a step falls due a little late (the block it lands in),
+# is snapped, and the next one is due one (rounded) step later. Every 7th step must sit on a beat, for ever.
+set_ratio(SEQ_G, 7, 4)
+due, ok, worst = 3840, True, 0
+for k in range(1000):
+    t = grid(SEQ_G, 240, 137, due + (k * 13) % 31)       # 0 .. 30 ticks late, as blocks of 32 samples would make it
+    exact = 3840 + k * 960 / 7
+    worst = max(worst, abs(t - exact))
+    if k % 7 == 0 and t != 3840 + k // 7 * 960:
+        ok = False
+    due = t + 137
+check("1000 steps of 7:4 against a running clock: every 7th on the beat, none off by more than half a tick",
+      ok and worst <= 0.5, (ok, worst))
+set_ratio(SEQ_G, 5, 3)
+due, ok = 0, True
+for k in range(600):
+    t = grid(SEQ_G, 240, 144, due + (k * 7) % 23)
+    ok &= t == k * 144
+    due = t + 144
+check("600 steps of 5:3 (exact 144): every step on its grid point", ok)
+set_ratio(SEQ_G, 1, 1)
+
+# the thunk, entered as the player's b.w at 0x0805dc9c enters it: step at [sp + 0x50], time at [sp + 0x20] / [sp + 0x14]
+check("player step snap @0x0805dc9c goes to seqmod_grid_thunk", at(0x0805DC9C, 4) == bw(0x0805DC9C, e.sym["seqmod_grid_thunk"]))
+check("loop end @0x0805ddfe skips the Quant round-up (b.w 0x0805de4c)", at(0x0805DDFE, 4) == bw(0x0805DDFE, 0x0805DE4C))
+set_ratio(SEQ_G, 7, 4)
+base["ticks"] = 240
+sp = STACK - 0x200
+e.uc.mem_write(sp + 0x50, struct.pack("<II", 137, 0))
+e.uc.mem_write(sp + 0x20, struct.pack("<I", 958))
+e.uc.mem_write(sp + 0x14, struct.pack("<I", 0))
+e.uc.mem_write(sp + 0x2c, struct.pack("<I", 0xDEAD))
+e.uc.reg_write(UC_ARM_REG_SP, sp)
+e.uc.reg_write(UC_ARM_REG_R11, SEQ_G)
+e.uc.reg_write(UC_ARM_REG_R5, 0x5555)
+e.uc.emu_start(e.sym["seqmod_grid_thunk"] | 1, 0x0805DD00, count=200_000)
+check("thunk: back at 0x0805dd00 with sp, fp and r5 kept",
+      e.uc.reg_read(UC_ARM_REG_PC) == 0x0805DD00 and e.uc.reg_read(UC_ARM_REG_SP) == sp
+      and e.uc.reg_read(UC_ARM_REG_R11) == SEQ_G and e.uc.reg_read(UC_ARM_REG_R5) == 0x5555)
+check("thunk: due time 958 -> 960 in [sp + 0x20] / [sp + 0x14]", (e.r32(sp + 0x20), e.r32(sp + 0x14)) == (960, 0),
+      (e.r32(sp + 0x20), e.r32(sp + 0x14)))
+check("thunk: the step in sl and [sp + 0x2c], as stock leaves them",
+      e.uc.reg_read(UC_ARM_REG_R10) == 137 and e.r32(sp + 0x2c) == 0)
+set_ratio(SEQ_G, 1, 1)
+
 # no SDRAM block (the boot hook did not run): stock
 e.w32(0x38800F74, 0)
 check("no block: stock's ticks, ratio ignored", ticks(SEQ_B, 960) == 960)
