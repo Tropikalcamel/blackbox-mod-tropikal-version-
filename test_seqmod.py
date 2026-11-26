@@ -32,7 +32,7 @@ e.w32(0x38800F70, BLOCK)                       # master.c's block pointer and it
 e.w32(0x38800F74, BLOCK ^ 0x5052534D)
 e.uc.mem_write(BLOCK + 0x56800 + 0x3E110, bytes(0x1000))
 fails = 0
-P_N, P_D, P_COUNT, P_LAYER, P_L = 0x166, 0x16B, 0x86, 0xC0, 0x177
+P_N, P_D, P_COUNT, P_LAYER, P_L, P_R = 0x166, 0x16B, 0x86, 0xC0, 0x177, 0x185
 
 
 def check(name, ok, detail=""):
@@ -112,17 +112,18 @@ check("Step Count with unit 1 is untouched", snap(1, 13, 12) == 13)
 
 # ---- the rows ----
 for lst, tail, name in ((0x080EEF28, 0x6B, "Normal"), (0x080EEEE0, 0x7A, "MIDI")):
-    ids = struct.unpack("<8H", at(lst, 16))
-    check(f"{name} settings list: Duty, Quant, Launch, Ratio N, Ratio D, Step Mode, {tail:#x}, end",
-          ids == (0x49, 0x46, P_L, P_N, P_D, 0x88, tail, 0), [hex(i) for i in ids])
+    ids = struct.unpack("<9H", at(lst, 18))
+    check(f"{name} settings list: Duty, Quant, Launch, Realign, Ratio N, Ratio D, Step Mode, {tail:#x}, end (8 rows)",
+          ids == (0x49, 0x46, P_L, P_R, P_N, P_D, 0x88, tail, 0), [hex(i) for i in ids])
 regs.clear()
 lists.clear()
 e.call(e.sym["seqmod_register"], 0x24050000)
 check("registered: Ratio N / Ratio D, integers 1..16, saved as rationum / ratioden",
       [r[:5] for r in regs] == [(P_N, 1, "Ratio N:", 1, 16), (P_D, 1, "Ratio D:", 1, 16)], regs)
 check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden"])
-check("registered: Launch: Bar / Step / Cycle, saved as launchmode",
-      lists == [(P_L, "Launch:", ["Bar", "Step", "Cycle"], "launchmode")], lists)
+check("registered: Launch: Bar / Step / Cycle / Continue (launchmode), Realign: Off .. 16 bars (realign)",
+      lists == [(P_L, "Launch:", ["Bar", "Step", "Cycle", "Continue"], "launchmode"),
+                (P_R, "Realign:", ["Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"], "realign")], lists)
 
 # ---- the store: four layer stores 0x2c apart, items in RAM, as stock lays them out ----
 STORE0, ITEMS = 0x24040000, 0x24041000
@@ -146,8 +147,8 @@ def get(store, p):
 check("defaults hook at 0x08094426", at(0x08094426, 4) == bl(0x08094426, e.sym["seqmod_defaults"]))
 s0 = make_store(0, [])
 e.call(e.sym["seqmod_defaults"], s0, 0x7A, 0)
-check("defaults: stock's 0x7a = 0, then Ratio N = 1, Ratio D = 1, Launch = Bar",
-      e.r16(s0 + 0xA) == 4 and (get(s0, 0x7A), get(s0, P_N), get(s0, P_D), get(s0, P_L)) == (0, 1, 1, 0))
+check("defaults: stock's 0x7a = 0, then Ratio N = 1, Ratio D = 1, Launch = Bar, Realign = Off",
+      e.r16(s0 + 0xA) == 5 and (get(s0, 0x7A), get(s0, P_N), get(s0, P_D), get(s0, P_L), get(s0, P_R)) == (0, 1, 1, 0, 0))
 
 # ---- the engine thunk: entered by the b.w at 0x0805ed64 with r2 = param, r5 = seq, the value at [sp + 0x28] ----
 check("engine loop @0x0805ed64 branches to seqmod_msg_thunk (+ nop)",
@@ -301,7 +302,7 @@ check("thunk: the step in sl and [sp + 0x2c], as stock leaves them",
 set_ratio(SEQ_G, 1, 1)
 
 # ---- stage 0d: a pattern change starts at the lane's own loop end (seqmod_pattern_time) ----
-from unicorn.arm_const import UC_ARM_REG_R4, UC_ARM_REG_R6, UC_ARM_REG_R8
+from unicorn.arm_const import UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R6, UC_ARM_REG_R8
 PAT = 0x24068000
 STOCK = -(1 << 63)
 
@@ -418,6 +419,86 @@ check("thunk, Bar: on to 0x0805c74e with Quant's low word in r2, as the replaced
 layout(1, 1, [16, 16, 16, 16], 2)
 check("Launch edit goes to layer 0 although pattern 3 is being edited", ui(P_L, 2) == (0, 2))
 set_ratio(SEQ_L, 1, 1)
+
+# ---- the step hook (seqmod_step_enter): exact loop start, Continue, Realign ----
+SEQ_E, HANDLES, POOLOBJ, POOL = 0x24066000, 0x24069000, 0x24069800, 0x2406A000
+PAT_E = PAT + (SEQ_E & 0xFFF)
+
+
+def notes(starts, stepmode=True):
+    for i, st in enumerate(starts):
+        e.uc.mem_write(POOL + 0x18 * i, struct.pack("<BBHIII", 1, 0, 0, st, 480, 100 + i) + bytes(8))
+        e.uc.mem_write(HANDLES + 2 * i, struct.pack("<H", i))
+    e.uc.mem_write(PAT_E + 0x0C, struct.pack("<IIIII", HANDLES, len(starts), 99, 0, POOLOBJ))
+    e.uc.mem_write(POOLOBJ, struct.pack("<IIHH", POOL, len(starts), len(starts), 64))
+    e.uc.mem_write(SEQ_E + 0x5E, bytes([1 if stepmode else 0]))
+
+
+def enter(idx, t, count):
+    e.w32(STACK, count)                          # the 5th argument: e.call starts with sp = STACK
+    e.call(e.sym["seqmod_step_enter"], SEQ_E, idx, t & 0xFFFFFFFF, t >> 32)
+    k = struct.unpack("<i", struct.pack("<I", r0()))[0]
+    return k, struct.unpack("<q", bytes(e.uc.mem_read(PAT_E + 0x38, 8)))[0], e.r32(PAT_E + 0x14)
+
+
+def play(seq, b, step, t):                       # the player's snap for one step, then the hook, as the player runs them
+    return grid(seq, b, step, t)
+
+
+lane(SEQ_E, 7, 4, 7, 6)
+notes([0, 960, 2880, 5760])
+t = play(SEQ_E, 240, 137, 4800)
+check("loop start at a wrap under 7:4 (step 0 at 4800): the step's own time, not a 137 multiple (4795)",
+      enter(0, t, 7) == (0, 4800, 0), enter(0, t, 7))
+lane(SEQ_E, 1, 1, 16, 4)
+check("a plain step (not 0, nothing set): index kept, loop start and note pointer untouched",
+      enter(5, 1200, 16)[0] == 5 and e.r32(PAT_E + 0x14) == 0)
+# Continue: launched with Launch = Continue at 5000 on a 1:1 16-step lane of 1/16: steps are 240 apart
+lane(SEQ_E, 1, 1, 16, -1)
+notes([0, 960, 2880, 5760, 9600, 14400])         # steps 0, 1, 3, 6, 10, 15
+msg(SEQ_E, P_L, 3)
+base["ticks"] = 240
+st = ltime(SEQ_E, 5000)
+check("Launch Continue starts on the next step: 5040", st == 5040, st)
+t = play(SEQ_E, 240, 240, st)
+k, b0, n = enter(0, t, 16)
+check("... and enters at step 5 (5040 / 240 = 21, mod 16), loop start 5040 - 5 x 240 = 3840, notes from step 6 on",
+      (k, b0, n) == (5, 3840, 3), (k, b0, n))
+check("... once only: the next wrap plays step 0 again", enter(0, play(SEQ_E, 240, 240, 7680), 16)[0] == 0)
+msg(SEQ_E, P_L, 0)
+# Realign every 1 bar on a 5-step 1:1 lane (1/16, 1200 ticks a loop): the step that crosses 3840 is step 1 again
+lane(SEQ_E, 1, 1, 5, 0)
+notes([0, 960, 1920])
+msg(SEQ_E, P_R, 1)
+play(SEQ_E, 240, 240, 3600)
+check("Realign 1 bar: a step before the line keeps its index", enter(3, 3600, 5)[0] == 3)
+t = play(SEQ_E, 240, 240, 3840)
+check("Realign 1 bar: the step on the line (3840) becomes step 0, loop start 3840, notes from the first",
+      enter(4, t, 5) == (0, 3840, 0), enter(4, t, 5))
+lane(SEQ_E, 5, 3, 15, 0)
+notes([0, 960])
+msg(SEQ_E, P_R, 2)
+play(SEQ_E, 240, 144, 7632)
+t = play(SEQ_E, 240, 144, 7776)                  # 5:3 (144 grid) never lands on 7680: the first step past it
+check("Realign 2 bars under 5:3: the first step past the line (7776) becomes step 0", enter(9, t, 15)[:2] == (0, 7776),
+      enter(9, t, 15))
+msg(SEQ_E, P_R, 0)
+check("step hook @0x0805ddd0 goes to seqmod_enter_thunk", at(0x0805DDD0, 4) == bw(0x0805DDD0, e.sym["seqmod_enter_thunk"]))
+lane(SEQ_E, 1, 1, 16, 4)
+sp = STACK - 0x400
+e.uc.mem_write(sp + 0x20, struct.pack("<I", 1200))
+e.uc.mem_write(sp + 0x14, struct.pack("<I", 0))
+e.uc.mem_write(sp + 0x0C, struct.pack("<I", 0xC0FFEE))
+e.uc.reg_write(UC_ARM_REG_SP, sp)
+e.uc.reg_write(UC_ARM_REG_R11, SEQ_E)
+e.uc.reg_write(UC_ARM_REG_R4, 5)
+e.uc.reg_write(UC_ARM_REG_R7, 16)
+e.uc.emu_start(e.sym["seqmod_enter_thunk"] | 1, 0x0805DDD4, count=200_000)
+check("thunk: on to 0x0805ddd4 with r4 = r2 = the index, r3 = [sp + 0xc], sp, r7 and fp kept",
+      e.uc.reg_read(UC_ARM_REG_PC) == 0x0805DDD4 and e.uc.reg_read(UC_ARM_REG_R4) == 5
+      and e.uc.reg_read(UC_ARM_REG_R2) == 5 and e.uc.reg_read(UC_ARM_REG_R3) == 0xC0FFEE
+      and e.uc.reg_read(UC_ARM_REG_SP) == sp and e.uc.reg_read(UC_ARM_REG_R7) == 16
+      and e.uc.reg_read(UC_ARM_REG_R11) == SEQ_E)
 
 # no SDRAM block (the boot hook did not run): stock
 e.w32(0x38800F74, 0)

@@ -69,7 +69,11 @@ typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int z
 #define LAUNCH_BAR    0          /* stock: the next multiple of Quant Size */
 #define LAUNCH_STEP   1          /* the lane's next step on its own grid */
 #define LAUNCH_CYCLE  2          /* the next start of a loop, as if it had run since Play: in phase */
-#define LAUNCH_MODES  3
+#define LAUNCH_CONT   3          /* the next step, entered at the step it would be on had it run since Play */
+#define LAUNCH_MODES  4
+#define P_REALIGN     0x185      /* realign: back to step 1 on every n-bar line (free id, as P_LAUNCH) */
+#define REALIGNS      6
+#define BAR_TICKS     3840       /* 4 beats x 960 (the Step Len table is in beats, x 960: 1/16 = 240) */
 #define P_STEP_COUNT  0x86
 #define P_LAYER       0xc0       /* in layer 0: the pattern being edited */
 #define TYPE_INT      1          /* as chopmode.c's Roll */
@@ -93,9 +97,8 @@ struct seqmod_state {
     } ratio[SLOTS];
     struct {                                 /* per lane: the grid time of its last played step (0d), its launch mode */
         const void *seq;
-        uint32_t mode;
-        int64_t t;
-        uint8_t has_t, _r[7];
+        uint8_t mode, realign, pending, has_t;   /* launch mode; realign index; a Continue entry is due */
+        int64_t t, prev;                         /* this step's grid time, the one before */
     } last[SLOTS];
 };
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
@@ -209,13 +212,15 @@ int seqmod_snap(unsigned unit, int count, int old)
     return c < u ? u : c > top ? top : c;
 }
 
-static const char *const launch_names[LAUNCH_MODES] = {"Bar", "Step", "Cycle"};
+static const char *const launch_names[LAUNCH_MODES] = {"Bar", "Step", "Cycle", "Continue"};
+static const char *const realign_names[REALIGNS] = {"Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"};
 
 void seqmod_register(void *table)                     /* from comp_register, with the other registrations */
 {
     fw_register_num(table, P_RATIO_N, TYPE_INT, "Ratio N:", 1, 16, "rationum");
     fw_register_num(table, P_RATIO_D, TYPE_INT, "Ratio D:", 1, 16, "ratioden");
     fw_register_list(table, P_LAUNCH, "Launch:", launch_names, LAUNCH_MODES, "launchmode");
+    fw_register_list(table, P_REALIGN, "Realign:", realign_names, REALIGNS, "realign");
 }
 
 /* Replaces the sequence cell's last default (bl FUN_08093ef6 @0x08094426, "0x7a = 0"): ours follow it, at 1:1. */
@@ -225,6 +230,7 @@ void seqmod_defaults(void *store, int param, int value)
     fw_store_add(store, P_RATIO_N, 1);
     fw_store_add(store, P_RATIO_D, 1);
     fw_store_add(store, P_LAUNCH, LAUNCH_BAR);
+    fw_store_add(store, P_REALIGN, 0);
 }
 
 /*
@@ -297,6 +303,8 @@ static int lane_slot(const void *seq, int create)
     }
     if (create && free_slot >= 0) {
         s->last[free_slot].mode = LAUNCH_BAR;
+        s->last[free_slot].realign = 0;
+        s->last[free_slot].pending = 0;
         s->last[free_slot].has_t = 0;
         s->last[free_slot].seq = seq;
         return free_slot;
@@ -308,8 +316,10 @@ static void last_set(const void *seq, int64_t t)
 {
     int i = lane_slot(seq, 1);
     if (i >= 0) {
-        state()->last[i].t = t;
-        state()->last[i].has_t = 1;
+        volatile struct seqmod_state *s = state();
+        s->last[i].prev = s->last[i].has_t ? s->last[i].t : t;
+        s->last[i].t = t;
+        s->last[i].has_t = 1;
     }
 }
 
@@ -406,16 +416,90 @@ int64_t seqmod_launch_time(uint8_t *seq, int64_t now)
         while (grid_point(k, num, den) < now)
             k += count;
     }
+    if (mode == LAUNCH_CONT) {
+        int i = lane_slot(seq, 0);
+        if (i >= 0)
+            state()->last[i].pending = 1;                /* seqmod_step_enter picks the step when it plays */
+    }
     return grid_point(k, num, den);
+}
+
+/*
+ * Every step, just before it plays: FUN_0805d8c4 @0x0805ddd0 hands the step's index to FUN_0805cda0 (which makes it
+ * the lane's current step and moves the cursor), its time on the grid at [sp + 0x20] / [sp + 0x14]. At a loop start
+ * (index 0) the loop start (the pattern's +0x38, where its notes are counted from) has just been set by the wrap
+ * (0x0805e040 .. 0x0805e0ba): to the nearest multiple of the rounded step, which under 7:4 drifts off the exact grid
+ * the steps are on (up to half a 137-tick step). Here the loop start becomes the step's own time.
+ * The same point enters a lane part way: Launch Continue (the step it would be on had it run since Play), and
+ * Realign (a step that crosses the lane's n-bar line becomes step 1). Entering at step k sets the loop start to
+ * k steps before now and the pattern's note pointer (its list's play index, +0x14) past every note before step k,
+ * so the notes go on from there, as the wrap does for step 0. Returns the index to play.
+ * Notes: in Step Mode (+0x5e) a note's start is in steps of 960, played at loop start + (start / 960) x step; off
+ * it, plain ticks from the loop start. The pending-note list and note-offs are not touched.
+ */
+#define SEQ_STEPMODE  0x5e
+#define PAT_BASE      0x38       /* int64 */
+#define PAT_LIST      0x0c       /* the event list; its play index at +0x14 */
+#define PAT_INDEX     0x14
+typedef int (*list_get_fn)(void *list, uint32_t i, void *event);
+#define fw_list_get   ((list_get_fn)FN(0x08063d08))
+
+int seqmod_step_enter(uint8_t *seq, int idx, int64_t t, int count)
+{
+    uint8_t *pat = *(uint8_t **)(seq + SEQ_PLAYING);
+    if (!pat || count < 1)
+        return idx;
+    int k = idx, enter = idx == 0;
+    int i = lane_slot(seq, 0);
+    int64_t den, step;
+    seqmod_step_ticks(&step, seq);
+    int64_t num = step_exact(seq, (uint32_t)step, &den);
+    if (i >= 0 && num > 0) {
+        volatile struct seqmod_state *s = state();
+        if (s->last[i].pending) {
+            s->last[i].pending = 0;
+            int64_t kk;
+            grid_snap(t, num, den, &kk);
+            k = (int)(kk - floor_div(kk, count) * count);
+            enter = 1;
+        } else if (s->last[i].realign && idx != 0 && s->last[i].has_t) {
+            int64_t span = (int64_t)BAR_TICKS << (s->last[i].realign - 1);
+            int64_t line = floor_div(t, span) * span;
+            if (line > s->last[i].prev && line <= t) {
+                k = 0;
+                enter = 1;
+            }
+        }
+    }
+    if (!enter || step <= 0)
+        return k;
+    int64_t into = (int64_t)k * step;                   /* where step k sits from the loop start, as the notes count */
+    *(int64_t *)(pat + PAT_BASE) = t - into;
+    uint32_t n = 0;
+    if (k > 0) {
+        struct { uint8_t type, cond; uint16_t chan; uint32_t start, len, id; uint16_t pitch, vel; uint32_t x; } ev;
+        int steps = seq[SEQ_STEPMODE] != 0;
+        while (fw_list_get(pat + PAT_LIST, n, &ev)
+               && (steps ? (int64_t)(ev.start / 960u) * step : (int64_t)ev.start) < into)
+            n++;
+    }
+    *(uint32_t *)(pat + PAT_INDEX) = n;
+    return k;
 }
 
 /* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. */
 void seqmod_msg(uint8_t *seq, unsigned param, int value)
 {
-    if (param == P_LAUNCH) {
-        int i = lane_slot(seq, value != LAUNCH_BAR);
-        if (i >= 0)
-            state()->last[i].mode = value >= 0 && value < LAUNCH_MODES ? (uint32_t)value : LAUNCH_BAR;
+    if (param == P_LAUNCH || param == P_REALIGN) {
+        int max = param == P_LAUNCH ? LAUNCH_MODES : REALIGNS;
+        int i = lane_slot(seq, value != 0);
+        if (i < 0)
+            return;
+        uint8_t v = value >= 0 && value < max ? (uint8_t)value : 0;
+        if (param == P_LAUNCH)
+            state()->last[i].mode = v;
+        else
+            state()->last[i].realign = v;
         return;
     }
     if (param != P_RATIO_N && param != P_RATIO_D)
@@ -435,7 +519,7 @@ void seqmod_msg(uint8_t *seq, unsigned param, int value)
 uint64_t seqmod_ui_set(uint8_t *store0, unsigned param, int value, const uint8_t *ref)
 {
     unsigned layer;
-    if (param == P_LAUNCH) {
+    if (param == P_LAUNCH || param == P_REALIGN) {
         layer = 0;                                       /* one launch mode per sequence, like Duty Cycle */
     } else if (param == P_RATIO_N || param == P_RATIO_D) {
         layer = 0;

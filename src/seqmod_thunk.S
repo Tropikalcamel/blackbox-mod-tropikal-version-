@@ -132,3 +132,31 @@ seqmod_launch_thunk:
     ldr     r0, =0x0805c7a5
     bx      r0
     .ltorg
+
+/*
+ * Every step, just before it plays (FUN_0805d8c4 @0x0805ddd0): `ldr r3, [sp, #0xc]; mov r2, r4` (r4 = the step's index,
+ * about to go to FUN_0805cda0) becomes `b.w seqmod_enter_thunk`. seqmod_step_enter(seq = fp, index = r4, time =
+ * [sp + 0x20] / [sp + 0x14], count = r7) returns the index to play, which goes back in r4; then the two replaced
+ * instructions, and on at 0x0805ddd4. r5 - r11 are kept by the C call; r0 - r3 and ip are dead here (set again
+ * before the call at 0x0805dddc). The frame is 8-aligned and this keeps it (push 8, sub 8).
+ */
+    .global seqmod_enter_thunk
+    .thumb_func
+    .type seqmod_enter_thunk, %function
+seqmod_enter_thunk:
+    push    {r3, lr}
+    sub     sp, #8
+    str     r7, [sp]
+    mov     r0, fp
+    mov     r1, r4
+    ldr     r2, [sp, #0x30]
+    ldr     r3, [sp, #0x24]
+    bl      seqmod_step_enter
+    add     sp, #8
+    pop     {r3, lr}
+    mov     r4, r0
+    ldr     r3, [sp, #0xc]
+    mov     r2, r4
+    ldr     ip, =0x0805ddd5
+    bx      ip
+    .ltorg
