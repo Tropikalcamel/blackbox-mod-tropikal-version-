@@ -102,3 +102,33 @@ seqmod_pchange_thunk:
     ldr     r0, =0x0805e4f7
     bx      r0
     .ltorg
+
+/*
+ * Stage 0b, launch modes: a sequence launched while the transport runs (FUN_0805c6f0), @0x0805c74a:
+ * `ldr.w r2, [r4, #0xcb0]` (stock then rounds now, [sp + 0x10] / [sp + 0x14], up to a multiple of Quant Size into
+ * r6 / r8 and goes on at 0x0805c7a4) becomes `b.w seqmod_launch_thunk`. r4 = the sequence object; r7 (the clock) and
+ * sb are live after. The frame is 8-aligned (push of 7, sub 0x2c). seqmod_launch_time gives the first step's time,
+ * or INT64_MIN: stock's own rounding, from the instruction this replaced.
+ */
+    .global seqmod_launch_thunk
+    .thumb_func
+    .type seqmod_launch_thunk, %function
+seqmod_launch_thunk:
+    push    {r4, lr}
+    mov     r0, r4
+    ldr     r2, [sp, #0x18]
+    ldr     r3, [sp, #0x1c]
+    bl      seqmod_launch_time
+    pop     {r4, lr}
+    cmp     r0, #0
+    bne     1f
+    cmp     r1, #0x80000000
+    bne     1f
+    ldr.w   r2, [r4, #0xcb0]
+    ldr     r0, =0x0805c74f
+    bx      r0
+1:  mov     r6, r0
+    mov     r8, r1
+    ldr     r0, =0x0805c7a5
+    bx      r0
+    .ltorg

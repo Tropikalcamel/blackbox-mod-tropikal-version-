@@ -10,7 +10,7 @@ sym = symbols(os.path.join(ROOT, "out", "cave.elf"))
 STEP_TICKS = 0x0805CAC0                    # stock: a sequence's step length in ticks (Step Len x 960, whole ticks)
 PLAYER_CALLS = (0x0805D464, 0x0805D95E, 0x0805E02A, 0x0805E3BE, 0x0805E51A)
 STORE_ADD, SETTING = 0x08093EF6, 0x08093E9C
-P_RATIO_N, P_RATIO_D = 0x166, 0x16B
+P_RATIO_N, P_RATIO_D, P_LAUNCH = 0x166, 0x16B, 0x177
 
 PATCHES = [(at, bl(at, STEP_TICKS), bl(at, sym["seqmod_step_ticks"])) for at in PLAYER_CALLS]
 
@@ -18,8 +18,8 @@ PATCHES = [(at, bl(at, STEP_TICKS), bl(at, sym["seqmod_step_ticks"])) for at in 
 # Normal: Duty Cycle, Quant Size, Step Mode, MIDI Out. MIDI: Duty Cycle, Quant Size, Step Mode, MIDI Channel.
 # Ours go after Quant Size.
 for at, tail in ((0x080EEF28, 0x6B), (0x080EEEE0, 0x7A)):
-    PATCHES.append((at, struct.pack("<6H", 0x49, 0x46, 0x88, tail, 0, 0),
-                    struct.pack("<6H", 0x49, 0x46, P_RATIO_N, P_RATIO_D, 0x88, tail)))
+    PATCHES.append((at, struct.pack("<8H", 0x49, 0x46, 0x88, tail, 0, 0, 0, 0),
+                    struct.pack("<8H", 0x49, 0x46, P_LAUNCH, P_RATIO_N, P_RATIO_D, 0x88, tail, 0)))
 
 PATCHES += [
     # the sequence cell's last default, "0x7a = 0": ours follow it
@@ -39,4 +39,7 @@ PATCHES += [
     # stage 0d, a pattern change while playing (FUN_0805e364): starts at the lane's own loop end, not at the next
     # multiple of Quant Size on the master clock (ldr.w r2, [r7, #0xcb0] -> b.w seqmod_pchange_thunk)
     (0x0805E494, bytes.fromhex("d7f8b02c"), bw(0x0805E494, sym["seqmod_pchange_thunk"])),
+    # stage 0b, launch modes: a launch while playing (FUN_0805c6f0) starts at the time the lane's Launch row picks
+    # (Bar = stock's next multiple of Quant Size; Step; Cycle) (ldr.w r2, [r4, #0xcb0] -> b.w seqmod_launch_thunk)
+    (0x0805C74A, bytes.fromhex("d4f8b02c"), bw(0x0805C74A, sym["seqmod_launch_thunk"])),
 ]

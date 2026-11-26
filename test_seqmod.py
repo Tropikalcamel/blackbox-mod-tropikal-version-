@@ -32,7 +32,7 @@ e.w32(0x38800F70, BLOCK)                       # master.c's block pointer and it
 e.w32(0x38800F74, BLOCK ^ 0x5052534D)
 e.uc.mem_write(BLOCK + 0x56800 + 0x3E110, bytes(0x1000))
 fails = 0
-P_N, P_D, P_COUNT, P_LAYER = 0x166, 0x16B, 0x86, 0xC0
+P_N, P_D, P_COUNT, P_LAYER, P_L = 0x166, 0x16B, 0x86, 0xC0, 0x177
 
 
 def check(name, ok, detail=""):
@@ -50,6 +50,9 @@ e.stub(0x0805CAC0, lambda: e.uc.mem_write(e.arg(0), struct.pack("<q", base["tick
 regs, sent = [], []
 e.stub(0x0808C12C, lambda: regs.append((e.arg(1), e.arg(2), e.cstr(e.arg(3)), *struct.unpack(
     "<iiI", bytes(e.uc.mem_read(e.uc.reg_read(UC_ARM_REG_SP), 12))))))
+lists = []
+e.stub(0x0808C0D8, lambda: lists.append((e.arg(1), e.cstr(e.arg(2)), [e.cstr(e.r32(e.arg(3) + 4 * k)) for k in range(e.arg(3) and struct.unpack(
+    "<i", bytes(e.uc.mem_read(e.uc.reg_read(UC_ARM_REG_SP), 4)))[0])], e.cstr(e.r32(e.uc.reg_read(UC_ARM_REG_SP) + 4)))))
 e.stub(0x0804C59C, lambda: sent.append((e.arg(0), e.arg(1), e.arg(2), e.arg(3), *struct.unpack(
     "<iI", bytes(e.uc.mem_read(e.uc.reg_read(UC_ARM_REG_SP), 8))))))
 OUT, SEQ_A, SEQ_B, SEQ_C = 0x24070000, 0x24060000, 0x24061000, 0x24062000
@@ -109,14 +112,17 @@ check("Step Count with unit 1 is untouched", snap(1, 13, 12) == 13)
 
 # ---- the rows ----
 for lst, tail, name in ((0x080EEF28, 0x6B, "Normal"), (0x080EEEE0, 0x7A, "MIDI")):
-    ids = struct.unpack("<7H", at(lst, 14))
-    check(f"{name} settings list: Duty, Quant, Ratio N, Ratio D, Step Mode, {tail:#x}, end",
-          ids == (0x49, 0x46, P_N, P_D, 0x88, tail, 0), [hex(i) for i in ids])
+    ids = struct.unpack("<8H", at(lst, 16))
+    check(f"{name} settings list: Duty, Quant, Launch, Ratio N, Ratio D, Step Mode, {tail:#x}, end",
+          ids == (0x49, 0x46, P_L, P_N, P_D, 0x88, tail, 0), [hex(i) for i in ids])
 regs.clear()
+lists.clear()
 e.call(e.sym["seqmod_register"], 0x24050000)
 check("registered: Ratio N / Ratio D, integers 1..16, saved as rationum / ratioden",
       [r[:5] for r in regs] == [(P_N, 1, "Ratio N:", 1, 16), (P_D, 1, "Ratio D:", 1, 16)], regs)
 check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden"])
+check("registered: Launch: Bar / Step / Cycle, saved as launchmode",
+      lists == [(P_L, "Launch:", ["Bar", "Step", "Cycle"], "launchmode")], lists)
 
 # ---- the store: four layer stores 0x2c apart, items in RAM, as stock lays them out ----
 STORE0, ITEMS = 0x24040000, 0x24041000
@@ -140,8 +146,8 @@ def get(store, p):
 check("defaults hook at 0x08094426", at(0x08094426, 4) == bl(0x08094426, e.sym["seqmod_defaults"]))
 s0 = make_store(0, [])
 e.call(e.sym["seqmod_defaults"], s0, 0x7A, 0)
-check("defaults: stock's 0x7a = 0, then Ratio N = 1, Ratio D = 1",
-      e.r16(s0 + 0xA) == 3 and (get(s0, 0x7A), get(s0, P_N), get(s0, P_D)) == (0, 1, 1))
+check("defaults: stock's 0x7a = 0, then Ratio N = 1, Ratio D = 1, Launch = Bar",
+      e.r16(s0 + 0xA) == 4 and (get(s0, 0x7A), get(s0, P_N), get(s0, P_D), get(s0, P_L)) == (0, 1, 1, 0))
 
 # ---- the engine thunk: entered by the b.w at 0x0805ed64 with r2 = param, r5 = seq, the value at [sp + 0x28] ----
 check("engine loop @0x0805ed64 branches to seqmod_msg_thunk (+ nop)",
@@ -295,7 +301,7 @@ check("thunk: the step in sl and [sp + 0x2c], as stock leaves them",
 set_ratio(SEQ_G, 1, 1)
 
 # ---- stage 0d: a pattern change starts at the lane's own loop end (seqmod_pattern_time) ----
-from unicorn.arm_const import UC_ARM_REG_R3, UC_ARM_REG_R6, UC_ARM_REG_R8
+from unicorn.arm_const import UC_ARM_REG_R4, UC_ARM_REG_R6, UC_ARM_REG_R8
 PAT = 0x24068000
 STOCK = -(1 << 63)
 
@@ -366,6 +372,52 @@ check("thunk, stock case: on to 0x0805e498 with Quant's low word in r2, as the r
       e.uc.reg_read(UC_ARM_REG_PC) == 0x0805E498 and e.uc.reg_read(UC_ARM_REG_R2) == 7680
       and e.uc.reg_read(UC_ARM_REG_SP) == sp)
 set_ratio(SEQ_P, 1, 1)
+
+# ---- launch modes (seqmod_launch_time, entered through seqmod_launch_thunk) ----
+def ltime(seq, now):
+    e.call(e.sym["seqmod_launch_time"], seq, 0, now & 0xFFFFFFFF, (now >> 32) & 0xFFFFFFFF)
+    return struct.unpack("<q", struct.pack("<II", r0(), e.uc.reg_read(UC_ARM_REG_R1)))[0]
+
+
+SEQ_L = 0x24065000
+base["ticks"] = 240
+lane(SEQ_L, 5, 4, 15, -1)
+check("Launch default (no message): Bar = stock", ltime(SEQ_L, 5000) == STOCK)
+msg(SEQ_L, P_L, 1)
+check("Launch Step, 5:4 (192 grid): now 5000 -> 5184", ltime(SEQ_L, 5000) == 5184, ltime(SEQ_L, 5000))
+check("Launch Step: on a grid point already -> that point", ltime(SEQ_L, 5184) == 5184)
+msg(SEQ_L, P_L, 2)
+check("Launch Cycle, 15 steps of 5:4 = 2880: now 5000 -> 5760 (in phase from Play)",
+      ltime(SEQ_L, 5000) == 5760, ltime(SEQ_L, 5000))
+lane(SEQ_L, 7, 4, 7, -1)
+check("Launch Cycle, 7 of 7:4 = 960: now 4700 -> 4800", ltime(SEQ_L, 4700) == 4800, ltime(SEQ_L, 4700))
+msg(SEQ_L, P_L, 1)
+check("Launch Step, 7:4: now 4700 -> 4800 (grid point 35 = 4800)", ltime(SEQ_L, 4700) == 4800, ltime(SEQ_L, 4700))
+check("Launch Step, 7:4: now 4664 -> 4800, not 4663", ltime(SEQ_L, 4664) == 4800, ltime(SEQ_L, 4664))
+msg(SEQ_L, P_L, 0)
+check("back to Bar: stock", ltime(SEQ_L, 4700) == STOCK)
+msg(SEQ_L, P_L, 2)
+check("launch site @0x0805c74a goes to seqmod_launch_thunk",
+      at(0x0805C74A, 4) == bw(0x0805C74A, e.sym["seqmod_launch_thunk"]))
+sp = STACK - 0x300
+e.uc.mem_write(sp + 0x10, struct.pack("<q", 4700))
+e.uc.reg_write(UC_ARM_REG_SP, sp)
+e.uc.reg_write(UC_ARM_REG_R4, SEQ_L)
+e.uc.reg_write(UC_ARM_REG_R7, 0x7777)
+e.uc.emu_start(e.sym["seqmod_launch_thunk"] | 1, 0x0805C7A4, count=200_000)
+check("thunk: on to 0x0805c7a4 with the start in r6 / r8, sp, r4 and r7 kept",
+      e.uc.reg_read(UC_ARM_REG_PC) == 0x0805C7A4 and e.uc.reg_read(UC_ARM_REG_R6) == 4800
+      and e.uc.reg_read(UC_ARM_REG_R8) == 0 and e.uc.reg_read(UC_ARM_REG_SP) == sp
+      and e.uc.reg_read(UC_ARM_REG_R4) == SEQ_L and e.uc.reg_read(UC_ARM_REG_R7) == 0x7777)
+msg(SEQ_L, P_L, 0)
+e.uc.reg_write(UC_ARM_REG_SP, sp)
+e.uc.reg_write(UC_ARM_REG_R4, SEQ_L)
+e.uc.emu_start(e.sym["seqmod_launch_thunk"] | 1, 0x0805C74E, count=200_000)
+check("thunk, Bar: on to 0x0805c74e with Quant's low word in r2, as the replaced ldr.w left it",
+      e.uc.reg_read(UC_ARM_REG_PC) == 0x0805C74E and e.uc.reg_read(UC_ARM_REG_R2) == 7680)
+layout(1, 1, [16, 16, 16, 16], 2)
+check("Launch edit goes to layer 0 although pattern 3 is being edited", ui(P_L, 2) == (0, 2))
+set_ratio(SEQ_L, 1, 1)
 
 # no SDRAM block (the boot hook did not run): stock
 e.w32(0x38800F74, 0)

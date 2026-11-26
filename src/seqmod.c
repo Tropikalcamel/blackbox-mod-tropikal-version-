@@ -50,6 +50,8 @@ typedef void (*register_num_fn)(void *table, int param, int type, const char *la
 typedef void (*store_add_fn)(void *store, int param, int value);
 typedef int (*setting_fn)(const void *store, int param);
 typedef void (*store_set_fn)(void *store, int param, int value);
+typedef void (*register_list_fn)(void *table, int param, const char *label, const char *const *names, int count,
+                                 const char *xml);
 typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int zero, unsigned layer);
 
 #define fw_step_ticks   ((step_ticks_fn)FN(0x0805cac0))
@@ -57,11 +59,17 @@ typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int z
 #define fw_store_add    ((store_add_fn)FN(0x08093ef6))
 #define fw_setting      ((setting_fn)FN(0x08093e9c))
 #define fw_store_set    ((store_set_fn)FN(0x08093ecc))
+#define fw_register_list ((register_list_fn)FN(0x0808c0d8))
 #define fw_send         ((send_fn)FN(0x0804c59c))        /* app -> engine: one param of one cell layer */
 #define ENGINE          ((void *)0x2400a9c0u)
 
 #define P_RATIO_N     0x166      /* clean ids: unregistered by stock and no immediate in its code; test_param_ids.py checks */
 #define P_RATIO_D     0x16b      /* (not 0x1ad / 0x1ae: lfo.c computes LFO 3 onto them) */
+#define P_LAUNCH      0x177      /* launch mode: free in stock's registry, its code and ours (test_param_ids.py) */
+#define LAUNCH_BAR    0          /* stock: the next multiple of Quant Size */
+#define LAUNCH_STEP   1          /* the lane's next step on its own grid */
+#define LAUNCH_CYCLE  2          /* the next start of a loop, as if it had run since Play: in phase */
+#define LAUNCH_MODES  3
 #define P_STEP_COUNT  0x86
 #define P_LAYER       0xc0       /* in layer 0: the pattern being edited */
 #define TYPE_INT      1          /* as chopmode.c's Roll */
@@ -74,7 +82,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
 #define SEQMOD_BYTES  0x1000u
-#define MAGIC         0x53514d32u            /* "SQM2": 0d added the step record */
+#define MAGIC         0x53514d33u            /* "SQM3": the lane record has the launch mode */
 #define SLOTS         64                     /* sequence objects: 20 engine cells, room to spare */
 
 struct seqmod_state {
@@ -83,10 +91,11 @@ struct seqmod_state {
         const void *seq;
         uint8_t n, d, _r[2];
     } ratio[SLOTS];
-    struct {                                 /* 0d: the grid time of each lane's last played step */
+    struct {                                 /* per lane: the grid time of its last played step (0d), its launch mode */
         const void *seq;
-        uint32_t _r;
+        uint32_t mode;
         int64_t t;
+        uint8_t has_t, _r[7];
     } last[SLOTS];
 };
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
@@ -200,10 +209,13 @@ int seqmod_snap(unsigned unit, int count, int old)
     return c < u ? u : c > top ? top : c;
 }
 
+static const char *const launch_names[LAUNCH_MODES] = {"Bar", "Step", "Cycle"};
+
 void seqmod_register(void *table)                     /* from comp_register, with the other registrations */
 {
     fw_register_num(table, P_RATIO_N, TYPE_INT, "Ratio N:", 1, 16, "rationum");
     fw_register_num(table, P_RATIO_D, TYPE_INT, "Ratio D:", 1, 16, "ratioden");
+    fw_register_list(table, P_LAUNCH, "Launch:", launch_names, LAUNCH_MODES, "launchmode");
 }
 
 /* Replaces the sequence cell's last default (bl FUN_08093ef6 @0x08094426, "0x7a = 0"): ours follow it, at 1:1. */
@@ -212,6 +224,7 @@ void seqmod_defaults(void *store, int param, int value)
     fw_store_add(store, param, value);
     fw_store_add(store, P_RATIO_N, 1);
     fw_store_add(store, P_RATIO_D, 1);
+    fw_store_add(store, P_LAUNCH, LAUNCH_BAR);
 }
 
 /*
@@ -269,36 +282,50 @@ static int64_t grid_snap(int64_t t, int64_t num, int64_t den, int64_t *kout)
     return lo;
 }
 
-/* The step record (0d): a lane's last played step, by grid time. */
-static void last_set(const void *seq, int64_t t)
+/* The lane record: a lane's last played step, by grid time (0d), and its launch mode. -1 = none (or no block). */
+static int lane_slot(const void *seq, int create)
 {
     volatile struct seqmod_state *s = state();
     if (!s)
-        return;
+        return -1;
     int free_slot = -1;
     for (int i = 0; i < SLOTS; i++) {
-        if (s->last[i].seq == seq) {
-            s->last[i].t = t;
-            return;
-        }
+        if (s->last[i].seq == seq)
+            return i;
         if (free_slot < 0 && !s->last[i].seq)
             free_slot = i;
     }
-    if (free_slot >= 0) {
-        s->last[free_slot].t = t;
+    if (create && free_slot >= 0) {
+        s->last[free_slot].mode = LAUNCH_BAR;
+        s->last[free_slot].has_t = 0;
         s->last[free_slot].seq = seq;
+        return free_slot;
+    }
+    return -1;
+}
+
+static void last_set(const void *seq, int64_t t)
+{
+    int i = lane_slot(seq, 1);
+    if (i >= 0) {
+        state()->last[i].t = t;
+        state()->last[i].has_t = 1;
     }
 }
 
 static int last_get(const void *seq, int64_t *t)
 {
-    volatile struct seqmod_state *s = state();
-    for (int i = 0; s && i < SLOTS; i++)
-        if (s->last[i].seq == seq) {
-            *t = s->last[i].t;
-            return 1;
-        }
-    return 0;
+    int i = lane_slot(seq, 0);
+    if (i < 0 || !state()->last[i].has_t)
+        return 0;
+    *t = state()->last[i].t;
+    return 1;
+}
+
+unsigned seqmod_launch_mode(const void *seq)
+{
+    int i = lane_slot(seq, 0);
+    return i >= 0 ? state()->last[i].mode : LAUNCH_BAR;
 }
 
 int64_t seqmod_snap_time(uint8_t *seq, uint32_t step, int64_t t)
@@ -351,9 +378,46 @@ int64_t seqmod_pattern_time(uint8_t *seq, int64_t now)
     return end;
 }
 
+/*
+ * Stage 0b, launch modes: a sequence launched while the transport runs (FUN_0805c6f0) sets "before step 1" and
+ * makes its first step due at now rounded up to Quant Size (0x0805c74a). Bar keeps that. Step starts on the lane's
+ * next grid point; Cycle on the next point where the lane would begin a loop had it run since Play (sequencer time
+ * 0), so it comes in exactly in phase with itself, whatever was launched before. Returns INT64_MIN for "as stock".
+ */
+int64_t seqmod_launch_time(uint8_t *seq, int64_t now)
+{
+    unsigned mode = seqmod_launch_mode(seq);
+    const uint8_t *pat = *(uint8_t *const *)(seq + SEQ_PLAYING);
+    if (mode == LAUNCH_BAR || !pat)
+        return STOCK;
+    int count = *(const int32_t *)(pat + PAT_COUNT);
+    if (count < 1 || count > 512)
+        return STOCK;
+    int64_t step, den;
+    seqmod_step_ticks(&step, seq);
+    int64_t num = step_exact(seq, (uint32_t)step, &den);
+    if (num <= 0)
+        return STOCK;
+    int64_t k = floor_div(now * den + num - 1, num);    /* the first grid index at or after now */
+    while (grid_point(k, num, den) < now)
+        k++;
+    if (mode == LAUNCH_CYCLE) {
+        k = floor_div(k + count - 1, count) * count;
+        while (grid_point(k, num, den) < now)
+            k += count;
+    }
+    return grid_point(k, num, den);
+}
+
 /* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. */
 void seqmod_msg(uint8_t *seq, unsigned param, int value)
 {
+    if (param == P_LAUNCH) {
+        int i = lane_slot(seq, value != LAUNCH_BAR);
+        if (i >= 0)
+            state()->last[i].mode = value >= 0 && value < LAUNCH_MODES ? (uint32_t)value : LAUNCH_BAR;
+        return;
+    }
     if (param != P_RATIO_N && param != P_RATIO_D)
         return;
     unsigned n, d;
@@ -371,7 +435,9 @@ void seqmod_msg(uint8_t *seq, unsigned param, int value)
 uint64_t seqmod_ui_set(uint8_t *store0, unsigned param, int value, const uint8_t *ref)
 {
     unsigned layer;
-    if (param == P_RATIO_N || param == P_RATIO_D) {
+    if (param == P_LAUNCH) {
+        layer = 0;                                       /* one launch mode per sequence, like Duty Cycle */
+    } else if (param == P_RATIO_N || param == P_RATIO_D) {
         layer = 0;
         unsigned n = clamp16(param == P_RATIO_N ? value : fw_setting(store0, P_RATIO_N));
         unsigned d = clamp16(param == P_RATIO_D ? value : fw_setting(store0, P_RATIO_D));
