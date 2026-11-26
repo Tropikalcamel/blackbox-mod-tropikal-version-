@@ -294,6 +294,79 @@ check("thunk: the step in sl and [sp + 0x2c], as stock leaves them",
       e.uc.reg_read(UC_ARM_REG_R10) == 137 and e.r32(sp + 0x2c) == 0)
 set_ratio(SEQ_G, 1, 1)
 
+# ---- stage 0d: a pattern change starts at the lane's own loop end (seqmod_pattern_time) ----
+from unicorn.arm_const import UC_ARM_REG_R3, UC_ARM_REG_R6, UC_ARM_REG_R8
+PAT = 0x24068000
+STOCK = -(1 << 63)
+
+
+def lane(seq, n, d, count, idx, quant=7680):
+    set_ratio(seq, n, d)
+    e.uc.mem_write(seq + 0xCB0, struct.pack("<q", quant))
+    e.w32(seq + 0xC20, PAT + (seq & 0xFFF))
+    e.w32(PAT + (seq & 0xFFF) + 4, count)
+    e.w32(seq + 0x20, idx)
+
+
+def ptime(seq, now):
+    e.call(e.sym["seqmod_pattern_time"], seq, 0, now & 0xFFFFFFFF, (now >> 32) & 0xFFFFFFFF)
+    return struct.unpack("<q", struct.pack("<II", r0(), e.uc.reg_read(UC_ARM_REG_R1)))[0]
+
+
+SEQ_P = 0x24064000
+lane(SEQ_P, 5, 4, 15, 4)
+check("pattern change, no step played yet on record: stock", ptime(SEQ_P, 4650) == STOCK)
+grid(SEQ_P, 240, 192, 3840 + 4 * 192 + 3)                  # step 5 (index 4) of a 5:4 lane started on bar 2 plays
+check("5:4, 15 steps (3 beats) from 3840, at step 5: the change starts at its loop end, 6720 (not the 2-bar line 7680)",
+      ptime(SEQ_P, 4650) == 6720, ptime(SEQ_P, 4650))
+e.w32(SEQ_P + 0x20, 14)
+grid(SEQ_P, 240, 192, 3840 + 14 * 192)
+check("... asked on its last step: still that loop end, 6720", ptime(SEQ_P, 6600) == 6720, ptime(SEQ_P, 6600))
+lane(SEQ_P, 7, 4, 7, 6)
+grid(SEQ_P, 240, 137, 4663)                                # step 7 of a 7-step 7:4 lane, grid point 34 (4662.86)
+check("7:4, 7 steps: the loop ends exactly on the beat, 4800", ptime(SEQ_P, 4700) == 4800, ptime(SEQ_P, 4700))
+lane(SEQ_P, 1, 1, 5, 2)
+grid(SEQ_P, 240, 240, 1440)
+check("1:1, a 5-step lane at step 3 (1440): starts at 2160", ptime(SEQ_P, 1500) == 2160, ptime(SEQ_P, 1500))
+lane(SEQ_P, 1, 1, 5, 2, quant=0)
+check("Quant Off: stock (at once)", ptime(SEQ_P, 1500) == STOCK)
+lane(SEQ_P, 1, 1, 5, -1)
+check("before the first step (index -1): stock", ptime(SEQ_P, 1500) == STOCK)
+
+check("pattern change @0x0805e494 goes to seqmod_pchange_thunk",
+      at(0x0805E494, 4) == bw(0x0805E494, e.sym["seqmod_pchange_thunk"]))
+
+
+def pchange(seq, now):
+    sp = STACK - 0x300
+    e.uc.mem_write(sp + 0x20, struct.pack("<q", now))
+    e.uc.mem_write(sp + 0x18, struct.pack("<q", -1))
+    e.uc.reg_write(UC_ARM_REG_SP, sp)
+    e.uc.reg_write(UC_ARM_REG_R7, seq)
+    e.uc.reg_write(UC_ARM_REG_R6, 0x6666)
+    e.uc.emu_start(e.sym["seqmod_pchange_thunk"] | 1, 0x0805E4F6, count=200_000)
+    return sp
+
+
+lane(SEQ_P, 5, 4, 15, 4)
+grid(SEQ_P, 240, 192, 3840 + 4 * 192)
+sp = pchange(SEQ_P, 4650)
+check("thunk: on to 0x0805e4f6 with the start in r8 / r5 and [sp + 0x18], sp, r6 and r7 kept",
+      e.uc.reg_read(UC_ARM_REG_PC) == 0x0805E4F6 and e.uc.reg_read(UC_ARM_REG_R8) == 6720
+      and e.uc.reg_read(UC_ARM_REG_R5) == 0 and struct.unpack("<q", bytes(e.uc.mem_read(sp + 0x18, 8)))[0] == 6720
+      and e.uc.reg_read(UC_ARM_REG_SP) == sp and e.uc.reg_read(UC_ARM_REG_R6) == 0x6666
+      and e.uc.reg_read(UC_ARM_REG_R7) == SEQ_P)
+lane(SEQ_P, 1, 1, 5, -1)
+sp = STACK - 0x300
+e.uc.mem_write(sp + 0x20, struct.pack("<q", 1500))
+e.uc.reg_write(UC_ARM_REG_SP, sp)
+e.uc.reg_write(UC_ARM_REG_R7, SEQ_P)
+e.uc.emu_start(e.sym["seqmod_pchange_thunk"] | 1, 0x0805E498, count=200_000)
+check("thunk, stock case: on to 0x0805e498 with Quant's low word in r2, as the replaced ldr.w left it",
+      e.uc.reg_read(UC_ARM_REG_PC) == 0x0805E498 and e.uc.reg_read(UC_ARM_REG_R2) == 7680
+      and e.uc.reg_read(UC_ARM_REG_SP) == sp)
+set_ratio(SEQ_P, 1, 1)
+
 # no SDRAM block (the boot hook did not run): stock
 e.w32(0x38800F74, 0)
 check("no block: stock's ticks, ratio ignored", ticks(SEQ_B, 960) == 960)

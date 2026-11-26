@@ -74,7 +74,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
 #define SEQMOD_BYTES  0x1000u
-#define MAGIC         0x53514d31u            /* "SQM1" */
+#define MAGIC         0x53514d32u            /* "SQM2": 0d added the step record */
 #define SLOTS         64                     /* sequence objects: 20 engine cells, room to spare */
 
 struct seqmod_state {
@@ -83,6 +83,11 @@ struct seqmod_state {
         const void *seq;
         uint8_t n, d, _r[2];
     } ratio[SLOTS];
+    struct {                                 /* 0d: the grid time of each lane's last played step */
+        const void *seq;
+        uint32_t _r;
+        int64_t t;
+    } last[SLOTS];
 };
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
 
@@ -96,6 +101,7 @@ static volatile struct seqmod_state *state(void)
         for (int i = 0; i < SLOTS; i++) {
             s->ratio[i].seq = 0;
             s->ratio[i].n = s->ratio[i].d = 1;
+            s->last[i].seq = 0;
         }
         s->magic = MAGIC;
     }
@@ -228,25 +234,121 @@ static int64_t floor_div(int64_t a, int64_t b)           /* b > 0 */
     return q;
 }
 
-int64_t seqmod_snap_time(uint8_t *seq, uint32_t step, int64_t t)
+/* One step of `seq` is num / den ticks: the exact ratio step, or stock's step (den 1). 0 = no usable step. */
+static int64_t step_exact(uint8_t *seq, uint32_t step, int64_t *den)
 {
     unsigned n, d;
     seqmod_ratio(seq, &n, &d);
-    int64_t num = (int32_t)step, den = 1;                /* one step = num / den ticks */
+    *den = 1;
     if (n != d) {
         int64_t base;
         fw_step_ticks(&base, seq);
         if (base > 0 && base <= 30720 * 4) {
-            num = base * d;
-            den = n;
+            *den = n;
+            return base * d;
         }
     }
+    return (int32_t)step;
+}
+
+static int64_t grid_point(int64_t k, int64_t num, int64_t den)  /* step k's time: k x num / den, rounded once */
+{
+    return floor_div(2 * k * num + den, 2 * den);
+}
+
+static int64_t grid_snap(int64_t t, int64_t num, int64_t den, int64_t *kout)
+{
+    int64_t k = floor_div(t * den, num);
+    int64_t lo = grid_point(k, num, den), hi = grid_point(k + 1, num, den);
+    if (t - lo >= hi - t) {
+        lo = hi;
+        k++;
+    }
+    if (kout)
+        *kout = k;
+    return lo;
+}
+
+/* The step record (0d): a lane's last played step, by grid time. */
+static void last_set(const void *seq, int64_t t)
+{
+    volatile struct seqmod_state *s = state();
+    if (!s)
+        return;
+    int free_slot = -1;
+    for (int i = 0; i < SLOTS; i++) {
+        if (s->last[i].seq == seq) {
+            s->last[i].t = t;
+            return;
+        }
+        if (free_slot < 0 && !s->last[i].seq)
+            free_slot = i;
+    }
+    if (free_slot >= 0) {
+        s->last[free_slot].t = t;
+        s->last[free_slot].seq = seq;
+    }
+}
+
+static int last_get(const void *seq, int64_t *t)
+{
+    volatile struct seqmod_state *s = state();
+    for (int i = 0; s && i < SLOTS; i++)
+        if (s->last[i].seq == seq) {
+            *t = s->last[i].t;
+            return 1;
+        }
+    return 0;
+}
+
+int64_t seqmod_snap_time(uint8_t *seq, uint32_t step, int64_t t)
+{
+    int64_t den, num = step_exact(seq, step, &den);
     if (num <= 0)
         return t;                                        /* stock leaves a zero step alone */
-    int64_t k = floor_div(t * den, num);
-    int64_t lo = floor_div(2 * k * num + den, 2 * den);
-    int64_t hi = floor_div(2 * (k + 1) * num + den, 2 * den);
-    return t - lo >= hi - t ? hi : lo;
+    t = grid_snap(t, num, den, 0);
+    last_set(seq, t);
+    return t;
+}
+
+/*
+ * Stage 0d: a pattern change waits for the lane's own loop end. Stock (FUN_0805e364, a change asked for while the
+ * transport runs) starts the new pattern at the next multiple of Quant Size on the master clock, which can cut a lane
+ * in the middle of its loop - a 15-step 5:4 lane is 3 beats long and would be cut by a 2-bar grid. Here it starts on
+ * the grid point where the lane's current loop ends: (Step Count - the step just played) steps after that step, on
+ * the exact grid, so the new pattern begins where the old one's step 1 would have come round again.
+ * Quant Off (0) keeps stock's immediate change; so does anything this cannot see (no step played yet, no record).
+ * Returns INT64_MIN for "do as stock".
+ */
+#define SEQ_PLAYING    0xc20     /* -> the playing pattern state (seqfix.c) */
+#define SEQ_STEP_INDEX 0x20      /* int: the step just played (-1 before the first) */
+#define SEQ_QUANT      0xcb0     /* int64: Quant Size in ticks (0x0805ee38) */
+#define PAT_COUNT      0x04      /* int: the pattern's Step Count */
+#define STOCK          ((int64_t)1 << 63)
+
+int64_t seqmod_pattern_time(uint8_t *seq, int64_t now)
+{
+    if (*(const int64_t *)(seq + SEQ_QUANT) == 0)
+        return STOCK;
+    const uint8_t *pat = *(uint8_t *const *)(seq + SEQ_PLAYING);
+    int idx = *(const int32_t *)(seq + SEQ_STEP_INDEX);
+    int64_t last;
+    if (!pat || idx < 0 || !last_get(seq, &last))
+        return STOCK;
+    int count = *(const int32_t *)(pat + PAT_COUNT);
+    if (count < 1 || count > 512 || idx >= count)
+        return STOCK;
+    int64_t step, den;
+    seqmod_step_ticks(&step, seq);                       /* the step the player uses: base x D / N, rounded */
+    int64_t num = step_exact(seq, (uint32_t)step, &den);
+    if (num <= 0)
+        return STOCK;
+    int64_t k;
+    grid_snap(last, num, den, &k);
+    int64_t end = grid_point(k + (count - idx), num, den);
+    while (end <= now)                                   /* not expected (a step falls due every block): one loop on */
+        end += grid_point(k + 2 * count, num, den) - grid_point(k + count, num, den);
+    return end;
 }
 
 /* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. */

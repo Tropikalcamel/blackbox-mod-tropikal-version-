@@ -71,3 +71,34 @@ seqmod_grid_thunk:
     ldr     ip, =0x0805dd01
     bx      ip
     .ltorg
+
+/*
+ * Stage 0d, a pattern change while the transport runs (FUN_0805e364), @0x0805e494: `ldr.w r2, [r7, #0xcb0]` (stock
+ * then rounds now, [sp + 0x20] / [sp + 0x24], up to a multiple of Quant Size and goes on at 0x0805e4f6 with the start
+ * in r8 / r5 and [sp + 0x18] / [sp + 0x1c]) becomes `b.w seqmod_pchange_thunk`. r7 = the sequence object; r6 is
+ * live after (the clock), r0 - r4 are not (0x0805e49c reloads them). The frame is 8-aligned (push of 7, sub 0x2c).
+ * seqmod_pattern_time gives the start, or INT64_MIN: stock's own rounding, from the instruction this replaced.
+ */
+    .global seqmod_pchange_thunk
+    .thumb_func
+    .type seqmod_pchange_thunk, %function
+seqmod_pchange_thunk:
+    push    {r4, lr}
+    mov     r0, r7
+    ldr     r2, [sp, #0x28]
+    ldr     r3, [sp, #0x2c]
+    bl      seqmod_pattern_time
+    pop     {r4, lr}
+    cmp     r0, #0
+    bne     1f
+    cmp     r1, #0x80000000
+    bne     1f
+    ldr.w   r2, [r7, #0xcb0]
+    ldr     r0, =0x0805e499
+    bx      r0
+1:  mov     r8, r0
+    mov     r5, r1
+    strd    r0, r1, [sp, #0x18]
+    ldr     r0, =0x0805e4f7
+    bx      r0
+    .ltorg

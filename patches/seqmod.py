@@ -36,4 +36,7 @@ PATCHES += [
     # lane now loops on its own length (Step Count x its step): straight on to the store at 0x0805de4c, whose inputs
     # ([sp + 0x20], r4: the end of the last step) are already set.
     (0x0805DDFE, bytes.fromhex("dbf8b07c"), bw(0x0805DDFE, 0x0805DE4C)),
+    # stage 0d, a pattern change while playing (FUN_0805e364): starts at the lane's own loop end, not at the next
+    # multiple of Quant Size on the master clock (ldr.w r2, [r7, #0xcb0] -> b.w seqmod_pchange_thunk)
+    (0x0805E494, bytes.fromhex("d7f8b02c"), bw(0x0805E494, sym["seqmod_pchange_thunk"])),
 ]
