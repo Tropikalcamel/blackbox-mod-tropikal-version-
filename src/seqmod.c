@@ -86,7 +86,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
 #define SEQMOD_BYTES  0x1000u
-#define MAGIC         0x53514d33u            /* "SQM3": the lane record has the launch mode */
+#define MAGIC         0x53514d34u            /* "SQM4": the lane record has the step length it last played */
 #define SLOTS         64                     /* sequence objects: 20 engine cells, room to spare */
 
 struct seqmod_state {
@@ -99,6 +99,7 @@ struct seqmod_state {
         const void *seq;
         uint8_t mode, realign, pending, has_t;   /* launch mode; realign index; a Continue entry is due */
         int64_t t, prev;                         /* this step's grid time, the one before */
+        int32_t step;                            /* the (rounded) step it last entered with; 0 = none yet */
     } last[SLOTS];
 };
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
@@ -306,6 +307,7 @@ static int lane_slot(const void *seq, int create)
         s->last[free_slot].realign = 0;
         s->last[free_slot].pending = 0;
         s->last[free_slot].has_t = 0;
+        s->last[free_slot].step = 0;
         s->last[free_slot].seq = seq;
         return free_slot;
     }
@@ -436,6 +438,11 @@ int64_t seqmod_launch_time(uint8_t *seq, int64_t now)
  * so the notes go on from there, as the wrap does for step 0. Returns the index to play.
  * Notes: in Step Mode (+0x5e) a note's start is in steps of 960, played at loop start + (start / 960) x step; off
  * it, plain ticks from the loop start. The pending-note list and note-offs are not touched.
+ * A Step Len change mid-loop (the knob, a modulation, a Ratio change: anything that changes the step the player uses)
+ * keeps the step: the player already goes on to the next index, snapped to the new grid, but the loop start was
+ * laid for the old step, so the notes would come at loop start + k x the NEW step - early (a burst) or late. The
+ * first step after the change enters at its own index, which re-lays the loop start and the note pointer for the
+ * new step from there on.
  */
 #define SEQ_STEPMODE  0x5e
 #define PAT_BASE      0x38       /* int64 */
@@ -470,6 +477,9 @@ int seqmod_step_enter(uint8_t *seq, int idx, int64_t t, int count)
                 enter = 1;
             }
         }
+        if (!enter && idx != 0 && s->last[i].step > 0 && s->last[i].step != (int32_t)step)
+            enter = 1;                                  /* Step Len changed: keep the index, re-lay for the new step */
+        s->last[i].step = (int32_t)step;
     }
     if (!enter || step <= 0)
         return k;

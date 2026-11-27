@@ -451,6 +451,8 @@ t = play(SEQ_E, 240, 137, 4800)
 check("loop start at a wrap under 7:4 (step 0 at 4800): the step's own time, not a 137 multiple (4795)",
       enter(0, t, 7) == (0, 4800, 0), enter(0, t, 7))
 lane(SEQ_E, 1, 1, 16, 4)
+enter(4, 960, 16)                                # 7:4 -> 1:1 is a step change: let it re-lay once, then a plain step
+e.w32(PAT_E + 0x14, 0)
 check("a plain step (not 0, nothing set): index kept, loop start and note pointer untouched",
       enter(5, 1200, 16)[0] == 5 and e.r32(PAT_E + 0x14) == 0)
 # Continue: launched with Launch = Continue at 5000 on a 1:1 16-step lane of 1/16: steps are 240 apart
@@ -483,6 +485,28 @@ t = play(SEQ_E, 240, 144, 7776)                  # 5:3 (144 grid) never lands on
 check("Realign 2 bars under 5:3: the first step past the line (7776) becomes step 0", enter(9, t, 15)[:2] == (0, 7776),
       enter(9, t, 15))
 msg(SEQ_E, P_R, 0)
+# Step Len change mid-loop keeps the step: a 16-step 1:1 lane from 3840, notes on steps 0, 1, 3, 6, 10, 15
+lane(SEQ_E, 1, 1, 16, 0)
+notes([0, 960, 2880, 5760, 9600, 14400])
+for i in range(6):                               # steps 0..5 at 1/16
+    t = play(SEQ_E, 240, 240, 3840 + 240 * i)
+    k, b0, n = enter(i, t, 16)
+check("steps 0..5 at 1/16: loop start 3840 throughout", (k, b0) == (5, 3840), (k, b0, n))
+t = play(SEQ_E, 480, 480, 4800 + 240)            # Step Len -> 1/8: due 5040, snapped to the 480 grid (a tie: up)
+check("Step Len 1/16 -> 1/8: the next step lands on the new grid (5280)", t == 5280, t)
+check("... and keeps its index 6: loop start 5280 - 6 x 480 = 2400, notes from step 6 on (pointer 3)",
+      enter(6, t, 16) == (6, 2400, 3), enter(6, t, 16))
+t = play(SEQ_E, 480, 480, 5280 + 480)
+check("the step after: a plain step, loop start kept (step 7 at 2400 + 7 x 480 = 5760)",
+      enter(7, t, 16) == (7, 2400, 3) and t == 5760, (t, enter(7, t, 16)))
+t = play(SEQ_E, 120, 120, 5760 + 480)            # Step Len -> 1/32
+check("Step Len 1/8 -> 1/32: step 8 at 6240, loop start 6240 - 8 x 120 = 5280, notes from step 10 on (pointer 4)",
+      enter(8, t, 16) == (8, 5280, 4), (t, enter(8, t, 16)))
+set_ratio(SEQ_E, 5, 4)                           # a Ratio change is a step change too: 1/32 under 5:4 = 96
+t = play(SEQ_E, 120, 96, 6240 + 120)
+check("Ratio 1:1 -> 5:4 mid-loop: step 9 keeps its index, loop start re-laid (t - 9 x 96)",
+      enter(9, t, 16)[:2] == (9, t - 9 * 96), (t, enter(9, t, 16)))
+check("a wrap after a change: step 0 as before", enter(0, play(SEQ_E, 120, 96, t + 96 * 7), 16)[0] == 0)
 check("step hook @0x0805ddd0 goes to seqmod_enter_thunk", at(0x0805DDD0, 4) == bw(0x0805DDD0, e.sym["seqmod_enter_thunk"]))
 lane(SEQ_E, 1, 1, 16, 4)
 sp = STACK - 0x400
