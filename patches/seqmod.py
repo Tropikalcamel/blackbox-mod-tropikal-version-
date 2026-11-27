@@ -46,3 +46,25 @@ PATCHES += [
     # loop start at every wrap, Launch Continue (enter mid-pattern) and Realign (back to step 1 on an n-bar line)
     (0x0805DDD0, bytes.fromhex("039b2246"), bw(0x0805DDD0, sym["seqmod_enter_thunk"])),
 ]
+
+# Ratchets (src/ratchet.c in bank 2, called through seqmod.c only when bank 2 is live)
+PATCHES += [
+    # the note player's entry (FUN_0805d1d8): push.w {r4 - r11, lr} -> b.w seqmod_ratchet_tick_thunk (due hits first)
+    (0x0805D1D8, bytes.fromhex("2de9f04f"), bw(0x0805D1D8, sym["seqmod_ratchet_tick_thunk"])),
+    # just after a note-on, when its time is known: the note's other hits are booked
+    (0x0805D40A, bl(0x0805D40A, 0x08069C44), bl(0x0805D40A, sym["seqmod_ratchet_on_thunk"])),
+    # the project loader adding an event: a note's "ratchet" attribute into the event's +0x14
+    (0x08095CB6, bl(0x08095CB6, 0x08063B28), bl(0x08095CB6, sym["seqmod_ratchet_load_thunk"])),
+]
+
+# Ratchet readout in the Event editor (src/ratchetui.c): the panel's empty third readout shows the note's count
+PATCHES += [
+    # binding a note: after VEL (bl 0x080b1084 @0x080ab01a), RATCH too
+    (0x080AB01A, bl(0x080AB01A, 0x080B1084), bl(0x080AB01A, sym["ratchet_show_thunk"])),
+    # no note: the PLAY readout's clear (bl 0x080b04c8 @0x080ab044) clears RATCH as well
+    (0x080AB044, bl(0x080AB044, 0x080B04C8), bl(0x080AB044, sym["ratchet_clear"])),
+]
+PATCHES += [
+    # the panel's layout: the RATCHET readout in the middle of the bottom row, not its right half
+    (0x080AAB6E, bl(0x080AAB6E, 0x080AFEB2), bl(0x080AAB6E, sym["ratchet_place"])),
+]

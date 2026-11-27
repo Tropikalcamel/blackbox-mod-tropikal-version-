@@ -67,6 +67,7 @@ typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int z
 #define P_RATIO_N     0x166      /* clean ids: unregistered by stock and no immediate in its code; test_param_ids.py checks */
 #define P_RATIO_D     0x16b      /* (not 0x1ad / 0x1ae: lfo.c computes LFO 3 onto them) */
 #define P_LAUNCH      0x177      /* launch mode: free in stock's registry, its code and ours (test_param_ids.py) */
+#define P_RATCHET     0x193      /* the Event editor's RATCH readout (ratchetui.c); free id, as P_LAUNCH */
 #define P_REALIGN     0x185      /* realign: back to step 1 on every n-bar line (free id, as P_LAUNCH) */
 #define P_STEP_COUNT  0x86
 #define P_LAYER       0xc0       /* in layer 0: the pattern being edited */
@@ -80,7 +81,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
 #define SEQMOD_BYTES  0x1000u
-#define MAGIC         0x53514d34u            /* "SQM4": the lane record has the step length it last played */
+#define MAGIC         0x53514d35u            /* "SQM5": + the ratchet hits waiting to play */
 
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
 
@@ -95,6 +96,10 @@ static volatile struct seqmod_state *state(void)
             s->ratio[i].seq = 0;
             s->ratio[i].n = s->ratio[i].d = 1;
             s->last[i].seq = 0;
+        }
+        s->hits_used = 0;
+        for (int i = 0; i < RATCHET_HITS; i++) {
+            s->hit[i].seq = 0;
         }
         s->magic = MAGIC;
     }
@@ -192,6 +197,8 @@ void seqmod_register(void *table)                     /* from comp_register, wit
     fw_register_num(table, P_RATIO_D, TYPE_INT, "Ratio D:", 1, 16, "ratioden");
     fw_register_list(table, P_LAUNCH, "Launch:", launch_names, LAUNCH_MODES, "launchmode");
     fw_register_list(table, P_REALIGN, "Realign:", realign_names, REALIGNS, "realign");
+    fw_register_num(table, P_RATCHET, TYPE_INT, "REP:", 1, RATCHET_MAX, "ratchetui");   /* ratchetui.c's readout; the colon makes
+                                                                                 the label small, as VEL: / PLAY: */
 }
 
 /* Replaces the sequence cell's last default (bl FUN_08093ef6 @0x08094426, "0x7a = 0"): ours follow it, at 1:1. */
@@ -238,6 +245,48 @@ int seqmod_step_enter(uint8_t *seq, int idx, int64_t t, int count)
 {
     seqmod_state_t *s = live_state();
     return s ? seqcore_step_enter(s, seq, idx, t, count) : idx;
+}
+
+/*
+ * Ratchets (ratchet.c, bank 2). From seqmod_ratchet_on_thunk, when stock's note player has just played a note and
+ * has its note-on time: the note's other hits are booked. frame = the note player's sp.
+ */
+void seqmod_ratchet_note(uint8_t *seq, uint32_t voice, uint8_t *frame)
+{
+    seqmod_state_t *s = live_state();
+    if (s)
+        ratchet_note(s, seq, voice, frame);
+}
+
+/* From seqmod_ratchet_tick_thunk, at the note player's entry (its own arguments): the hits due in this block play.
+   The block's end is worked out as the player does it (sequencer time of clock + a3 + a4, through groove.c). */
+int64_t *groove_s2t(int64_t *out, uint8_t *clock, uint32_t lo, int32_t hi);
+
+void seqmod_ratchet_tick(uint8_t *seq, uint8_t *clock, int32_t a3, int32_t a4, uint32_t a5)
+{
+    seqmod_state_t *s = live_state();
+    if (!s || !s->hits_used)
+        return;
+    int64_t now = *(const int64_t *)clock + a3 + a4, limit;
+    groove_s2t(&limit, clock, (uint32_t)now, (int32_t)(now >> 32));
+    ratchet_tick(s, seq, clock, a3, a5, limit);
+}
+
+/* From seqmod_ratchet_load_thunk, as the project loader adds an event (0x08095cb6, element in r4): a note's
+   "ratchet" attribute, 2 .. 8, into its +0x14 (the loader has zeroed it). App task; bank 1, no bank 2 needed. */
+typedef const void *(*find_attr_fn)(const void *element, const char *name);
+typedef int (*parse_int_fn)(const void *attr, int32_t *out);
+#define fw_find_attr ((find_attr_fn)FN(0x0804a4c4))
+#define fw_parse_int ((parse_int_fn)FN(0x0804a03c))
+
+void seqmod_ratchet_load(uint8_t *event, const void *element)
+{
+    if (event[0] != 1 || !element)
+        return;
+    const void *a = fw_find_attr(element, "ratchet");
+    int32_t v = 0;
+    if (a && fw_parse_int(a, &v) == 0 && v >= 2)
+        *(uint16_t *)(event + 0x14) = (uint16_t)(v > RATCHET_MAX ? RATCHET_MAX : v);
 }
 
 /* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. */

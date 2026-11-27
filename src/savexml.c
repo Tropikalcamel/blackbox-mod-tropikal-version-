@@ -339,6 +339,8 @@ static void sequence(void *prn, uint8_t *seq, int row, int column, int layer, in
                 attr_int(prn, S_VELOCITY, ev.velocity);
             if (ev.cond)
                 attr_int(prn, S_COND, ev.cond);
+            if (ev.value2_lo >= 2 && ev.value2_lo <= 8)   /* ratchets (ratchet.c): stock ignores the attribute */
+                attr_int(prn, "ratchet", ev.value2_lo);
             break;
         case 2:
             attr_str(prn, S_TYPE, S_AUTO);

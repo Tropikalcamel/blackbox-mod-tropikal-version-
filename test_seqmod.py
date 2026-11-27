@@ -118,9 +118,10 @@ for lst, tail, name in ((0x080EEF28, 0x6B, "Normal"), (0x080EEEE0, 0x7A, "MIDI")
 regs.clear()
 lists.clear()
 e.call(e.sym["seqmod_register"], 0x24050000)
-check("registered: Ratio N / Ratio D, integers 1..16, saved as rationum / ratioden",
-      [r[:5] for r in regs] == [(P_N, 1, "Ratio N:", 1, 16), (P_D, 1, "Ratio D:", 1, 16)], regs)
-check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden"])
+check("registered: Ratio N / Ratio D, integers 1..16, saved as rationum / ratioden; the Event editor's REP: 1..8",
+      [r[:5] for r in regs] == [(P_N, 1, "Ratio N:", 1, 16), (P_D, 1, "Ratio D:", 1, 16), (0x193, 1, "REP:", 1, 8)],
+      regs)
+check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden", "ratchetui"])
 check("registered: Launch: Bar / Step / Cycle / Continue (launchmode), Realign: Off .. 16 bars (realign)",
       lists == [(P_L, "Launch:", ["Bar", "Step", "Cycle", "Continue"], "launchmode"),
                 (P_R, "Realign:", ["Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"], "realign")], lists)
@@ -544,6 +545,144 @@ for f in ("snap_time", "pattern_time", "launch_time", "step_enter"):
 e.meter_up()
 check("bank 2 live again: the snap is back (958 -> 960)", grid(SEQ_E, 240, 137, 958) == 960)
 msg(SEQ_E, P_L, 0)
+
+# ---- ratchets (ratchet.c in bank 2; seqmod.c's wrappers and the three thunks in bank 1) ----
+STATE = BLOCK + 0x56800 + 0x3E110
+HITS = STATE + 2576                              # hits_used at 2568, hit[32] x 24 bytes from 2576 (seqmod.h)
+FRAME, CLOCK, SEQ_R = 0x24072000, 0x24073000, 0x24066000
+from unicorn.arm_const import UC_ARM_REG_LR
+check("ratchet_note / ratchet_tick in bank 2", e.sym["ratchet_note"] >= 0x08100000 and e.sym["ratchet_tick"] >= 0x08100000)
+
+
+def hits():
+    out = []
+    for i in range(32):
+        seq, voice, t, gate, chan, vel = struct.unpack("<IIqiHH", bytes(e.uc.mem_read(HITS + 24 * i, 24)))
+        if seq:
+            out.append((seq, voice, t, gate, chan, vel))
+    return sorted(out, key=lambda h: h[2])
+
+
+def frame(n, length, on=10000, chan=3, vel=90, typ=1):
+    e.uc.mem_write(FRAME, bytes(0x80))
+    e.uc.mem_write(FRAME + 0x08, struct.pack("<H", chan))
+    e.uc.mem_write(FRAME + 0x10, struct.pack("<q", length))
+    e.uc.mem_write(FRAME + 0x28, struct.pack("<q", on))
+    e.uc.mem_write(FRAME + 0x30, bytes([typ]))
+    e.uc.mem_write(FRAME + 0x42, struct.pack("<HH", vel, n))
+
+
+def duty(seq, d):
+    e.uc.mem_write(e.r32(seq + 0xC20) + 8, struct.pack("<f", d))
+
+
+lane(SEQ_R, 1, 1, 16, 0)
+duty(SEQ_R, 1.0)
+frame(4, 480)
+e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)
+check("ratchet 4 on a 480-tick note: the note itself cut to 120", struct.unpack("<q", bytes(e.uc.mem_read(FRAME + 0x10, 8)))[0] == 120)
+check("... and 3 more hits 120 apart (10120, 10240, 10360), gate 120, same voice / chan / velocity",
+      hits() == [(SEQ_R, 0xABC, 10000 + 120 * j, 120, 3, 90) for j in (1, 2, 3)], hits())
+check("hits_used = 3", e.r32(STATE + 2568) == 3)
+# the note-off table and the firmware calls a hit makes, stubbed: sample offset = time - 10000 (a block from 10000)
+played, cut = [], []
+e.stub(0x0805CEF4, lambda: played.append((e.arg(1), e.arg(2), e.arg(3), *struct.unpack(
+    "<II", bytes(e.uc.mem_read(e.uc.reg_read(UC_ARM_REG_SP), 8))))))
+e.stub(0x0805D070, lambda: cut.append((e.arg(1), e.arg(2), e.arg(3), e.r32(e.uc.reg_read(UC_ARM_REG_SP)))))
+e.stub(0x08069C64, lambda: e.ret((struct.unpack("<q", bytes(e.uc.mem_read(e.arg(1), 8)))[0] - 10000) & 0xFFFFFFFF))
+e.stub(0x08069C44, lambda: e.uc.mem_write(e.arg(0), struct.pack("<q", 10000 + struct.unpack("<i", struct.pack("<I", e.arg(2)))[0])))
+
+
+def offs(seq):
+    n = e.r32(seq + 0x270)
+    return [struct.unpack("<BxHIq", bytes(e.uc.mem_read(seq + 0x70 + 16 * i, 16))) for i in range(n)]
+
+
+def tick(seq, limit, a3=7, a5=0x55):
+    e.w32(STACK, a5)
+    e.uc.mem_write(STACK + 8, struct.pack("<q", limit))
+    e.call(e.sym["ratchet_tick"], STATE, seq, CLOCK, a3)
+
+
+e.uc.mem_write(SEQ_R + 0x70, bytes(0x204))
+tick(SEQ_R, 10100)
+check("a block ending at 10100: no hit due yet", played == [] and len(hits()) == 3)
+tick(SEQ_R, 10130)
+check("block to 10130: the hit at 10120 plays at sample 120 (voice, velocity 90, chan 3, 5th arg)",
+      played == [(0xABC, 90, 120, 3, 0x55)], played)
+check("... its note-off booked: chan 3, voice, at 10120 + 120", offs(SEQ_R) == [(1, 3, 0xABC, 10240)], offs(SEQ_R))
+check("... and it is gone from the pending list (2 left, hits_used 2)", len(hits()) == 2 and e.r32(STATE + 2568) == 2)
+played.clear()
+tick(SEQ_R, 10250)
+check("block to 10250: the note still sounding (off at 10240) is cut first, then the hit at 10240 plays",
+      cut == [(0xABC, 7, 3, 0x55)] and played == [(0xABC, 90, 240, 3, 0x55)], (cut, played))
+check("... the table holds the new hit's note-off only", offs(SEQ_R) == [(1, 3, 0xABC, 10360)], offs(SEQ_R))
+played.clear()
+tick(SEQ_R, 10360 + 481)
+check("a hit left more than 480 ticks behind (the transport stopped): dropped, not played", played == [] and hits() == [])
+check("hits_used back to 0", e.r32(STATE + 2568) == 0)
+duty(SEQ_R, 0.5)
+frame(3, 240)                                    # 480 ticks at Duty 50 %: the player gives 240
+e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)
+check("Duty 50 %, ratchet 3 on 480: hits 160 apart, each 80 long",
+      struct.unpack("<q", bytes(e.uc.mem_read(FRAME + 0x10, 8)))[0] == 80
+      and [(h[2], h[3]) for h in hits()] == [(10160, 80), (10320, 80)], hits())
+tick(SEQ_R, 10000 + 481 + 400)
+duty(SEQ_R, 1.0)
+frame(1, 480)
+e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)
+check("ratchet 1 (and 0): a plain note, nothing booked", hits() == [] and struct.unpack("<q", bytes(e.uc.mem_read(FRAME + 0x10, 8)))[0] == 480)
+frame(12, 480)
+e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)
+check("ratchet 12 is taken as 8", len(hits()) == 7, len(hits()))
+tick(SEQ_R, 10000 + 481 + 960)
+frame(4, 480, typ=2)
+e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)
+check("not a note (automation): nothing", hits() == [])
+e.uc.mem_write(0x2405FFD0, bytes(4))             # bank 2 not live: the wrappers do nothing
+frame(4, 480)
+e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)
+check("bank 2 not live: a ratchet note plays as one plain note", hits() == [] and
+      struct.unpack("<q", bytes(e.uc.mem_read(FRAME + 0x10, 8)))[0] == 480)
+e.meter_up()
+for a in (0x0805CEF4, 0x0805D070, 0x08069C64, 0x08069C44):
+    del e.stubs[a]
+# the patch sites
+check("note player entry @0x0805d1d8 goes to seqmod_ratchet_tick_thunk",
+      at(0x0805D1D8, 4) == bw(0x0805D1D8, e.sym["seqmod_ratchet_tick_thunk"]))
+check("note-on time @0x0805d40a calls seqmod_ratchet_on_thunk", at(0x0805D40A, 4) == bl(0x0805D40A, e.sym["seqmod_ratchet_on_thunk"]))
+check("loader add-event @0x08095cb6 calls seqmod_ratchet_load_thunk",
+      at(0x08095CB6, 4) == bl(0x08095CB6, e.sym["seqmod_ratchet_load_thunk"]))
+# the entry thunk: nothing pending, so straight back into the player with its arguments and the push done
+sp = STACK - 0x200
+e.w32(sp, 0x55)
+for reg, v in ((UC_ARM_REG_R0, SEQ_R), (UC_ARM_REG_R1, CLOCK), (UC_ARM_REG_R2, 7), (UC_ARM_REG_R3, 9),
+               (UC_ARM_REG_SP, sp), (UC_ARM_REG_R4, 0x44), (UC_ARM_REG_LR, 0x0805D9A9)):
+    e.uc.reg_write(reg, v)
+e.uc.emu_start(e.sym["seqmod_ratchet_tick_thunk"] | 1, 0x0805D1DC, count=200_000_000)   # b2_live re-scans bank 2 after meter_up
+check("tick thunk: on at 0x0805d1dc with r0 - r3 as given, the push done (r4 and lr on the stack)",
+      e.uc.reg_read(UC_ARM_REG_PC) == 0x0805D1DC and [e.uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+      UC_ARM_REG_R3)] == [SEQ_R, CLOCK, 7, 9] and e.uc.reg_read(UC_ARM_REG_SP) == sp - 36
+      and e.r32(sp - 36) == 0x44 and e.r32(sp - 4) == 0x0805D9A9, (hex(e.uc.reg_read(UC_ARM_REG_PC)), [hex(e.uc.reg_read(r)) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP)], hex(sp), hex(e.r32(sp - 36)), hex(e.r32(sp - 4) & 0xffffffff)))
+# the loader: a note's ratchet attribute (find / parse stubbed: attribute 0x777 holds the value)
+EV = 0x24074000
+attr = {"v": None}
+e.stub(0x0804A4C4, lambda: e.ret(0x777 if attr["v"] is not None and e.cstr(e.arg(1)) == "ratchet" else 0))
+e.stub(0x0804A03C, lambda: (e.w32(e.arg(1), attr["v"]), e.ret(0)))
+
+
+def load(typ, v):
+    attr["v"] = v
+    e.uc.mem_write(EV, bytes([typ]) + bytes(0x17))
+    e.call(e.sym["seqmod_ratchet_load"], EV, 0x1234)
+    return struct.unpack("<H", bytes(e.uc.mem_read(EV + 0x14, 2)))[0]
+
+
+check("load: ratchet=\"4\" on a note -> 4 in +0x14", load(1, 4) == 4)
+check("load: no attribute -> 0; ratchet=\"1\" -> 0; ratchet=\"20\" -> 8",
+      (load(1, None), load(1, 1), load(1, 20)) == (0, 0, 8))
+check("load: not a note -> untouched", load(2, 4) == 0)
+del e.stubs[0x0804A4C4], e.stubs[0x0804A03C]
 
 # no SDRAM block (the boot hook did not run): stock
 e.w32(0x38800F74, 0)

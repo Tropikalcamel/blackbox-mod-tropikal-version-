@@ -160,3 +160,82 @@ seqmod_enter_thunk:
     ldr     ip, =0x0805ddd5
     bx      ip
     .ltorg
+
+/*
+ * Ratchets (src/ratchet.c). The note player's entry (FUN_0805d1d8, once a block per playing sequence; r0 = seq,
+ * r1 = clock, r2 / r3 = the block's offsets, the 5th argument at [sp]): `push.w {r4 - r11, lr}` becomes
+ * `b.w seqmod_ratchet_tick_thunk`. seqmod_ratchet_tick(seq, clock, r2, r3, 5th) plays the hits due in this block;
+ * then the arguments and lr are as they came, the push is done here and the player goes on at 0x0805d1dc.
+ * 6 words pushed + 8 = 32: the frame stays 8-aligned.
+ */
+    .global seqmod_ratchet_tick_thunk
+    .thumb_func
+    .type seqmod_ratchet_tick_thunk, %function
+seqmod_ratchet_tick_thunk:
+    push    {r0, r1, r2, r3, ip, lr}
+    ldr     ip, [sp, #24]
+    sub     sp, #8
+    str     ip, [sp]
+    bl      seqmod_ratchet_tick
+    add     sp, #8
+    pop     {r0, r1, r2, r3, ip, lr}
+    push.w  {r4, r5, r6, r7, r8, r9, r10, r11, lr}
+    ldr     ip, =0x0805d1dd
+    bx      ip
+    .ltorg
+
+/*
+ * The note player, just after a note-on (@0x0805d40a): `bl 0x08069c44` (the note-on's sequencer time into
+ * [sp + 0x28]) becomes `bl seqmod_ratchet_on_thunk`, which makes that call and then hands seqmod_ratchet_note the
+ * sequence (r5), the voice (sb) and the player's frame (its sp = this sp + 8). r0 - r3, ip and lr are set again by
+ * the player before they are read.
+ */
+    .global seqmod_ratchet_on_thunk
+    .thumb_func
+    .type seqmod_ratchet_on_thunk, %function
+seqmod_ratchet_on_thunk:
+    push    {r4, lr}
+    ldr     ip, =0x08069c45
+    blx     ip
+    mov     r0, r5
+    mov     r1, r9
+    add     r2, sp, #8
+    bl      seqmod_ratchet_note
+    pop     {r4, pc}
+    .ltorg
+
+/*
+ * The project loader, as it adds an event to a sequence (@0x08095cb6): `bl 0x08063b28` (r0 = the list, r1 = the
+ * event, the xml element in r4) becomes `bl seqmod_ratchet_load_thunk`: the note's ratchet attribute goes into the
+ * event first, then the add, with r0 - r3 as they came and lr back to the loader.
+ */
+    .global seqmod_ratchet_load_thunk
+    .thumb_func
+    .type seqmod_ratchet_load_thunk, %function
+seqmod_ratchet_load_thunk:
+    push    {r0, r1, r2, r3, r4, lr}
+    mov     r0, r1
+    mov     r1, r4
+    bl      seqmod_ratchet_load
+    pop     {r0, r1, r2, r3, r4, lr}
+    ldr     ip, =0x08063b29
+    bx      ip
+    .ltorg
+
+/*
+ * Ratchet readout (src/ratchetui.c). The Event panel's bind (FUN_080ab004: r4 = the panel, r5 = the note), its VEL
+ * readout: `bl 0x080b1084` @0x080ab01a becomes `bl ratchet_show_thunk`, which makes that call (r0 - r2 as given) and
+ * then binds the RATCH readout. r4 / r5 are kept; r0 - r3, ip are set again before they are read.
+ */
+    .global ratchet_show_thunk
+    .thumb_func
+    .type ratchet_show_thunk, %function
+ratchet_show_thunk:
+    push    {r4, lr}
+    ldr     ip, =0x080b1085
+    blx     ip
+    mov     r0, r4
+    mov     r1, r5
+    bl      ratchet_show
+    pop     {r4, pc}
+    .ltorg

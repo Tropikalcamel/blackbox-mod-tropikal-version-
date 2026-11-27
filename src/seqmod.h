@@ -17,6 +17,9 @@
 #define SEQ_STOCK     ((int64_t)1 << 63)    /* "do as stock" from the timing functions */
 
 #define SLOTS         64         /* sequence objects: 20 engine cells, room to spare */
+#define RATCHET_HITS  32         /* hits waiting to play, all lanes together */
+#define RATCHET_MAX   8
+#define RATCHET_STALE 480        /* ticks: a hit this far behind the clock is dropped (the transport stopped) */
 
 struct seqmod_state {
     uint32_t magic;
@@ -30,6 +33,14 @@ struct seqmod_state {
         int64_t t, prev;                         /* this step's grid time, the one before */
         int32_t step;                            /* the (rounded) step it last entered with; 0 = none yet */
     } last[SLOTS];
+    uint32_t hits_used;                      /* ratchets: how many of hit[] are taken (a quick "none") */
+    struct {                                 /* ratchets: a hit still to play, 2nd .. Nth of a note */
+        const void *seq;                     /* 0 = free */
+        uint32_t voice;                      /* what stock's note-on got for the note (0x0806e960's answer) */
+        int64_t t;                           /* when, in sequencer ticks */
+        int32_t gate;                        /* how long, in ticks */
+        uint16_t chan, vel;
+    } hit[RATCHET_HITS];
 };
 typedef volatile struct seqmod_state seqmod_state_t;
 
@@ -95,5 +106,8 @@ int64_t seqcore_snap_time(seqmod_state_t *s, uint8_t *seq, uint32_t step, int64_
 int64_t seqcore_pattern_time(seqmod_state_t *s, uint8_t *seq, int64_t now);
 int64_t seqcore_launch_time(seqmod_state_t *s, uint8_t *seq, int64_t now);
 int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int count);
+/* ratchet.c, in bank 2 too */
+void ratchet_note(seqmod_state_t *s, uint8_t *seq, uint32_t voice, uint8_t *frame);
+void ratchet_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, int64_t limit);
 
 #endif
