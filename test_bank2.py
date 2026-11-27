@@ -99,8 +99,25 @@ check("...and none leaves bank 2 at all: it is leaf DSP, calling only itself", n
       {hex(t): [hex(x) for x in sites] for t, sites in outside.items()})
 check("the reverb is in bank 2 beside its two callers", B2 <= funcs_all.get("rev4_step", 0) < B2 + len(deployed), hex(funcs_all.get("rev4_step", 0)))
 check("the old pinned jump is gone from the cave", "rev4_step_impl" not in funcs_all and funcs.get(OLD_PIN) != "rev4_step", funcs.get(OLD_PIN))
-lits = [struct.unpack_from("<I", deployed, o)[0] for o in range(16, len(deployed) - 3, 4) if not in_data(o)]
-check("bank 2 holds no data pointers into the cave", not [v for v in lits if CAVE_LO <= (v & ~1) < CAVE_HI])
+# Only the words in the linker's data regions ($d mapping symbols: literal pools, tables): a Thumb-2 instruction can
+# encode as something that looks like a cave address (SEQ 0c.3: `and.w r8, r4, #15` is 0x080ff004).
+marks = sorted((int(p[1], 16), p[7][1]) for p in (l.split() for l in subprocess.run(
+    ["arm-none-eabi-readelf", "-s", "out/cave.elf"], capture_output=True, text=True, check=True).stdout.splitlines())
+    if len(p) >= 8 and p[7] in ("$d", "$t") and int(p[1], 16) >= B2)
+
+
+def in_pool(o):
+    kind = "t"
+    for a, k in marks:
+        if a > B2 + o:
+            break
+        kind = k
+    return kind == "d"
+
+
+lits = [struct.unpack_from("<I", deployed, o)[0] for o in range(16, len(deployed) - 3, 4) if not in_data(o) and in_pool(o)]
+check("bank 2 holds no data pointers into the cave", not [v for v in lits if CAVE_LO <= (v & ~1) < CAVE_HI],
+      [hex(v) for v in lits if CAVE_LO <= (v & ~1) < CAVE_HI])
 
 # --- 3. the crash itself: Confetti's first block, on the real pair
 e = Emu(IMAGE, "out/cave.elf")

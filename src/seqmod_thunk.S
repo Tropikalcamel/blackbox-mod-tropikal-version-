@@ -239,31 +239,3 @@ ratchet_show_thunk:
     bl      ratchet_show
     pop     {r4, pc}
     .ltorg
-
-/*
- * Stage 0c.2 proof (patched in only by patches/seqproof.py) (src/seqproof.c). The graph builder, just after the 16th Internal sequence node (r7) is
- * connected: `ldr.w r5, [r3, #0x7cc]` @0x080529ec becomes `b.w seqproof_thunk`. r3 = the counter object (key
- * counter +0x7cc, router count +0x8d0), sl = the node list, sb = the router table's base, the init object at the
- * builder's [sp]. seqproof_add returns the node the chain goes on from (the follower, or r7 as it was); then the
- * replaced load, and on at 0x080529f0. 2 + 2 words pushed: the builder's 8-byte alignment is kept.
- */
-    .global seqproof_thunk
-    .thumb_func
-    .type seqproof_thunk, %function
-seqproof_thunk:
-    push    {r3, lr}
-    sub     sp, #8
-    ldr     ip, [sp, #16]
-    str     ip, [sp]
-    mov     r0, r3
-    mov     r1, sl
-    mov     r2, sb
-    mov     r3, r7
-    bl      seqproof_add
-    add     sp, #8
-    pop     {r3, lr}
-    mov     r7, r0
-    ldr.w   r5, [r3, #0x7cc]
-    ldr     ip, =0x080529f1
-    bx      ip
-    .ltorg

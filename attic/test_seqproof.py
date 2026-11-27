@@ -94,7 +94,7 @@ check("router full: no entry added (no overrun)", e.r32(COUNTER + 0x8D0) == 0x3F
 e.w32(NEW + 0x14, 0x7F5E0001)
 e.uc.mem_write(NEW + 0x44, b"\x00")
 e.uc.mem_write(NEW + 0x59, b"\x01")
-e.uc.mem_write(NEW + 0x69, b"ÿ")
+e.uc.mem_write(NEW + 0x69, b"\xff")
 e.call("seqproof_hold", NEW)
 check("hold: the follower back to MIDI on, channel 16, pad off",
       e.r8(NEW + 0x44) == 1 and e.r8(NEW + 0x69) == 15 and e.r8(NEW + 0x59) == 0)

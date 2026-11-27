@@ -43,6 +43,7 @@ struct seqmod_state {
         uint16_t chan, vel;
     } hit[RATCHET_HITS];
     uint8_t bank;                            /* stage 0c: the SEQS screen's bank (seqbank.c): 0 Internal, 1 MIDI, 2 Automation */
+    uint8_t *mseq;                           /* the 16 MSeq cells (seqbank.c), 0 until first used */
 };
 typedef volatile struct seqmod_state seqmod_state_t;
 

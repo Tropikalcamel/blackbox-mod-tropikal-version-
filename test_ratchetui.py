@@ -19,8 +19,9 @@ e = Emu("out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+mun
         "out/cave.elf")
 e.uc.mem_map(0x38800000, 0x1000)
 e.uc.mem_map(0x58024000, 0x1000)
+e.call("b2_live", count=400_000_000)          # the knob's work is in bank 2 (0c.3): its first check scans it once
 
-APP, VIEW = 0x24020088, 0x24050000
+APP, VIEW = 0x24020088, 0x24008000              # VIEW + 0x12000 must stay clear of the meter / b2 state at 0x2405ffd0
 ROLL, PANEL = VIEW + 0x38, VIEW + 0x10D30
 HANDLES, POOLOBJ, POOL, PARAMS = 0x24040000, 0x24041000, 0x24042000, 0x24048000
 ACC = 0x388006F0

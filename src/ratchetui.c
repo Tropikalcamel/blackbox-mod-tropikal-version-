@@ -87,37 +87,8 @@ typedef void (*knob_clear_fn)(uint8_t *knob);
 void bkp_enable(void);
 #define ACC (*(volatile int16_t *)0x388006f0u)               /* backup SRAM: counts not yet turned into a step */
 
-void ratchet_step(uint8_t *view, int steps)
-{
-    uint32_t note = *(const uint32_t *)(view + VIEW_PANEL + PANEL_NOTE);
-    const struct ref *shown = (const struct ref *)(view + VIEW_SEQ);
-    unsigned id = shown->id;
-    if (!note || (id & 0xff) >> 4 > 3 || (id & 0xf) > 4)
-        return;                                              /* no note, or not a sequence cell */
-    struct ref ref = {0, (uint16_t)id, 0};
-    unsigned layer = fw_cell_param(fw_cell(APP, &ref, 0), PARAM_LAYER) & 0xff;
-    if (layer > 3)
-        return;
-    struct list *l = (struct list *)(fw_cell(APP, &ref, layer) + CELL_LIST);
-    struct event *pool = *l->pool;
-    for (uint32_t i = 0; i < l->count; i++) {
-        struct event *e = &pool[l->handles[i] & 0x3fff];
-        if (e->id != note || e->type != 1)
-            continue;
-        int n = e->ratchet ? e->ratchet : 1;
-        n += steps;
-        n = n < 1 ? 1 : n > RATCHET_MAX ? RATCHET_MAX : n;
-        if (n == (e->ratchet ? e->ratchet : 1))
-            return;
-        e->ratchet = (uint16_t)(n > 1 ? n : 0);
-        uint32_t seq = (id & 0xf) | (id >> 8 & 0x1f) << 16 | (id >> 4 & 0xf) << 8;
-        fw_engine_event(ENGINE, seq, e, 0, layer);
-        struct msg m = {MSG_REFRESH, 0, MSG_TAG, (uint16_t)id, 0, 0, 0, 0};
-        fw_app_post(APP + APP_QUEUE, &m);
-        APP[APP_DIRTY] = 1;
-        return;
-    }
-}
+int b2_live(void);                           /* cpu.c */
+void ratchet_step2(uint8_t *view, int steps);  /* ratchetui2.c, bank 2 */
 
 /* Replaces the piano roll's call to the note-length handler for encoder 2 (bl @0x080c179a). */
 void ratchet_knob(uint8_t *roll, int counts)
@@ -134,8 +105,8 @@ void ratchet_knob(uint8_t *roll, int counts)
     acc += counts;
     int steps = acc / COUNTS_PER_STEP;
     ACC = (int16_t)(acc - steps * COUNTS_PER_STEP);
-    if (steps)
-        ratchet_step(view, steps);
+    if (steps && b2_live())
+        ratchet_step2(view, steps);              /* bank 2: without it the knob does nothing in Event */
 }
 
 /* From ratchet_show_thunk, which replaces the VEL bind (bl @0x080ab01a) and makes it first: the panel and the note

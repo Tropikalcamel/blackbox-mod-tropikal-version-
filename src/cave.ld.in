@@ -7,9 +7,14 @@
            chip has 2 MB, SWAP_BANK_OPT is 0, and program / erase / EXECUTE are all proven on the test unit).
            Sectors 0-6 only: 0x08100000 to 0x081DFFFF, 0xE0000 = 917,504 bytes. SECTOR 7 IS THE TEST UNIT'S FACTORY
            CALIBRATION at 0x081E0000 and must never be in this region.
-   Calls between the two are a plain BL - 57 KB apart, well inside range - so no veneers and no relocation. */
+   Calls between the two are a plain BL - 57 KB apart, well inside range - so no veneers and no relocation.
+   THE REAL LIMIT IS LOWER (SEQ 0c.3, 2026-11-27): an image ending at 0x080FFC0B verified, the same code 20 bytes
+           longer (ending at 0x080FFC1F) got "unable to verify", repeatably, while the shorter one went on verifying.
+           The installer evidently keeps the last 1 KB of bank 1 (0x080FFC00 ..) to itself, so the cave now ends at
+           0x080FFC00: 0xDD88 = 56,712 bytes. A build that does not fit fails here, not on the unit.
+*/
 MEMORY {
-  CAVE  (rx) : ORIGIN = 0x080F1E78, LENGTH = 0xE188
+  CAVE  (rx) : ORIGIN = 0x080F1E78, LENGTH = 0xDD88   /* to 0x080FFC00: the installer's real limit, see above */
   BANK2 (rx) : ORIGIN = 0x08100000, LENGTH = 0xE0000
 }
 SECTIONS {

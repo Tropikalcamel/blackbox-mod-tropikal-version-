@@ -68,16 +68,3 @@ PATCHES += [
     # the panel's layout: the RATCHET readout in the middle of the bottom row, not its right half
     (0x080AAB6E, bl(0x080AAB6E, 0x080AFEB2), bl(0x080AAB6E, sym["ratchet_place"])),
 ]
-
-# Stage 0c.1: banks on the SEQS screen (src/seqbank.c)
-from thumb import word
-PATCHES += [
-    (0x080A3292, bl(0x080A3292, 0x0809EAEC), bl(0x080A3292, sym["seqbank_pressed"])),   # SEQS button
-    (0x080F0E94, word(0x080AEAF9), word(sym["seqbank_draw"] | 1)),                     # SEQS view: draw
-    (0x080F0EA0, word(0x080B4C2D), word(sym["seqbank_touch_down"] | 1)),               # SEQS view: touch down
-    (0x080F0EA4, word(0x080B4BA5), word(sym["seqbank_touch_move"] | 1)),               # SEQS view: touch move
-]
-PATCHES += [
-    (0x0809C0DA, bl(0x0809C0DA, 0x080C89F4), bl(0x0809C0DA, sym["seqbank_title"])),   # SEQS header, "Seq %d": "MIDI" / "AUTO"
-    (0x0809BD38, bl(0x0809BD38, 0x080C89F4), bl(0x0809BD38, sym["seqbank_title"])),   # ... and a named sequence's header
-]

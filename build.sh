@@ -13,7 +13,7 @@ mkdir -p out out/obj
 
 # The files that live in bank 2. Leaf DSP only: nothing the engine reaches before bank 2 has been checked, and
 # nothing holding state that bank 1 needs at boot.
-BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
+BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
 # BANK 2 IS FOR LEAF DSP ONLY. A function the firmware reaches through a patched call site must stay in bank 1,
 # or a bad bank 2 faults before anything can check it - which is how 3.2.m's first cut would have boot-looped.
 # munchi.o holds munchi_process, munchi_register, munchi_list and fx_screen_msg, all hooks, so it stays in bank 1;
@@ -43,6 +43,11 @@ CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestandi
 [ "${RAM_SHOW:-0}" = 1 ] && CFLAGS="$CFLAGS -DRAM_SHOW=1"
 # SEQPROOF=1: the stage 0c.2 proof (seqproof.c); patch with the extra set `seqproof`
 [ "${SEQPROOF:-0}" = 1 ] && CFLAGS="$CFLAGS -DSEQPROOF=1"
+# MSEQ_KEY1=1: diagnostic, the MSeq nodes take stock's layer-1 keys (seqbank.c)
+[ "${MSEQ_KEY1:-0}" = 1 ] && CFLAGS="$CFLAGS -DMSEQ_KEY1=1"
+# MSEQ_A=1: names the diagnostic build without the `mseqnodes` patch set "SEQ 3-A"
+[ "${MSEQ_A:-0}" = 1 ] && CFLAGS="$CFLAGS -DMSEQ_A=1"
+[ "${MSEQ_C:-0}" = 1 ] && CFLAGS="$CFLAGS -DMSEQ_C=1"
 # CPU_PROF=1: per-block section timings + the worst blocks, read with measure/cpu_prof.py (prof.c). Debug only.
 [ "${CPU_PROF:-0}" = 1 ] && CFLAGS="$CFLAGS -DCPU_PROF=1" && CPPFLAGS_PROF=-DCPU_PROF=1
 [ "${MUNCHI:-1}" = 1 ] || MUNCHI_FLAG=-DMUNCHI_OFF

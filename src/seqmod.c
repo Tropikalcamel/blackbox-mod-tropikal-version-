@@ -81,7 +81,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
 #define SEQMOD_BYTES  0x1000u
-#define MAGIC         0x53514d36u            /* "SQM6": + the SEQS bank */
+#define MAGIC         0x53514d37u            /* "SQM7": + the MSeq cells */
 
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
 
@@ -99,6 +99,7 @@ static volatile struct seqmod_state *state(void)
         }
         s->hits_used = 0;
         s->bank = 0;
+        s->mseq = 0;
         for (int i = 0; i < RATCHET_HITS; i++) {
             s->hit[i].seq = 0;
         }
@@ -270,10 +271,6 @@ int64_t *groove_s2t(int64_t *out, uint8_t *clock, uint32_t lo, int32_t hi);
 
 void seqmod_ratchet_tick(uint8_t *seq, uint8_t *clock, int32_t a3, int32_t a4, uint32_t a5)
 {
-#ifdef SEQPROOF
-    void seqproof_hold(uint8_t *seq);
-    seqproof_hold(seq);                          /* seqproof.c: the 0c.2 proof's follower stays MIDI only */
-#endif
     seqmod_state_t *s = live_state();
     if (!s || !s->hits_used)
         return;
