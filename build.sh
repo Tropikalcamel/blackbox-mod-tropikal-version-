@@ -39,6 +39,8 @@ CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestandi
 [ "${USB_DIAG:-0}" = 1 ] && CFLAGS="$CFLAGS -DUSB_DIAG=1"
 # SLICE_DIAG=1: per-trigger rows for clip / slicer voices in SDRAM, read with measure/slice_diag.py (filter.c). Debug only.
 [ "${SLICE_DIAG:-0}" = 1 ] && CFLAGS="$CFLAGS -DSLICE_DIAG=1"
+# RAM_SHOW=1: TOOLS shows the SDRAM pool (free / heap / permanent, MB) instead of the SD card's free space (cpu.c)
+[ "${RAM_SHOW:-0}" = 1 ] && CFLAGS="$CFLAGS -DRAM_SHOW=1"
 # CPU_PROF=1: per-block section timings + the worst blocks, read with measure/cpu_prof.py (prof.c). Debug only.
 [ "${CPU_PROF:-0}" = 1 ] && CFLAGS="$CFLAGS -DCPU_PROF=1" && CPPFLAGS_PROF=-DCPU_PROF=1
 [ "${MUNCHI:-1}" = 1 ] || MUNCHI_FLAG=-DMUNCHI_OFF

@@ -41,6 +41,8 @@ const char fw_version[] = "JOE DIAG";             /* the diagnostic build for te
 #elif defined(PUBLIC_BUILD)
 #include "release.h"
 const char fw_version[] = RELEASE_NAME;
+#elif defined(RAM_SHOW)
+const char fw_version[] = "SEQ RAM";            /* SEQ 0b.10 + RAM_SHOW: TOOLS shows free / permanent SDRAM (stage 0c sizing) */
 #elif defined(CPU_PROF)
 const char fw_version[] = "3.5.m P";              /* 3.5.m + CPU_PROF: per-block section timings for the peak hunt (prof.c) */
 #elif defined(SLICE_DIAG)
@@ -48,7 +50,7 @@ const char fw_version[] = "3.3.j";                /* rc4 + SLICE_DIAG: per-trigg
 #elif defined(FAULT_SHOW)
 const char fw_version[] = "3.3.g";                /* 3.3.e + FAULT_SHOW (3.3.f drew nothing: ARGB1555), for proving the diagnostic on the test unit */
 #else
-const char fw_version[] = "SEQ 0b.10";            /* SEQ 0b.10 = SEQ 0b.9 + the readout named REP: and left-aligned from the middle of the bar (it drew over PLAY); SEQ 0b.9 = SEQ 0b.8 + the Event editor's top-right knob sets the selected note's ratchet, shown as RATCH beside VEL and PLAY (ratchetui.c; rotate.c gone); SEQ 0b.8 = SEQ 0b.7 + ratchets: a note's ratchet 2 .. 8 (event +0x14, xml "ratchet") plays that many hits over its length (ratchet.c, bank 2); no knob yet - a new BBEXTRA.BIN; SEQ 0b.7 = SEQ 0b.6 + the sequencer timing core moved to bank 2 (seqcore.c; stock timing when bank 2 is not live), for room in bank 1 - a new BBEXTRA.BIN; SEQ 0b.6 = SEQ 0b.5 + a Step Len (or Ratio) change mid-loop keeps the step: the loop start and note pointer re-laid for the new step at the next step; SEQ 0b.5 = SEQ 0b.4 + exact loop start at every wrap, Launch Continue, Realign row (Off .. 16 bars); SEQ 0b.4 = SEQ 0d + Launch row per sequence (Bar / Step / Cycle); SEQ 0d = SEQ 0c + a pattern change starts at the lane's own loop end (Quant Off: at once); SEQ 0c = SEQ 0b + stage 0c: steps on the exact ratio grid (no drift), every lane loops on its own length (Quant no longer holds it at the loop end); SEQ 0b = 3.5.m + sequencer stage 0b: Ratio N:D per sequence (seqmod.c: engine, Ratio N / D rows, Step Count snap), USB on the power jack dropped; 3.5.m = 3.5.l + LFO 2 / 3 stop being worked on once no mod slot is routed from them (the in-use flag stayed set until a reboot: ~0.3 %); 3.5.l = 3.5.k + piano roll Fold (Fold to notes / Scale fold: key strip double-tap cycles Off / Notes / Scale, EDIT Fold Notes / Fold Scale; drag, follow and refresh fold-aware, no phantom rows), BR pitch knob steps the shown rows in Scale fold with no end-stop dead detent / skip, pitch range 1..127 (was 24..96); 3.5.k = 3.5.j + the slice-numbered keys all read white (a black key with a slice repainted inside its row lines); 3.5.j = 3.5.i + slice numbers on the piano roll keys (Play Pad a Slicer / ChopShop: C2 = 1, one per semitone, up to the last slice); 3.5.i = 3.5.h + ChopShop attack scan: every chop on a real hit (one whole-file scan per sample, bank 2; grid chops to the nearest hit within half a step, Find / Random pick hits; the 3.5.h snap job is gone); 3.5.h = 3.5.g + ChopShop snap: every chop onto the nearest attack within a beat / 8 (bank 2); 3.5.g = 3.5.f + Find / Random 64 chops, two tumbling dice, a Chop change reuses the known tempo (no detector); 3.5.f = 3.5.e + ChopShop Tempo row (1/2, x1, x2 on the detected tempo; kept in P_SEL_BEATS); 3.5.e = 3.5.d + ChopShop Roll cue (dice, Rolling.., n chops / Fail n; Roll starts mid-range); 3.5.d = 3.5.c + stretch fixes from testers (Smooth reach 640: bass clicks; Smooth side power at joins; Smooth searches staggered by slot; Keyframe interpolated extremum values: top end) + str_bank.prof cycle counters; 3.5.c = 3.5.b + entering ChopShop sets Stretch Cyclic (asked 10-26); 3.5.b = 3.5.a + Find / Random make 32 chops (were 16) + a new sample re-scans (Random / Find re-rolled the old file's scan: zero slices); 3.5.a = 3.4.m + ChopShop (pad mode: Beats / Find / Random chops, Roll, Gate) + Stretch on Slicer pads / Clip Sync = Slice (mk_spawn, str_clip marker branch); 3.4.m = 3.4.l + Beats reads "Guess" (not "Auto"); 3.4.l = 3.4.k + a new sample clears the selection on the paths that skip FUN_0809aa94; 3.4.k = 3.4.j + Beats knob = Beats + 1 (0 Detect, 1 Auto: -1 was unreachable on glass); 3.4.j = 3.4.i + detector job reset (first run after a boot) + Detect is opt in (Beats -> Detect); 3.4.i = 3.4.h + the Waveform tick collects a finished detection; 3.4.h = 3.4.g + auto tempo: retries, shows Detect.. / ~guess / Fail n, keeps the user's edits, re-detect (Beats -> Auto), clears on a new sample */
+const char fw_version[] = "SEQ 0c.2";             /* SEQ 0c.2 = SEQ 0c.1 + the SEQS header reads MIDI / AUTO in those banks (named sequences too); SEQ 0c.1 = SEQ 0b.10 + sequence banks on the SEQS screen: SEQS cycles Internal / MIDI / Automation, the new banks shown in colour, their grid inert (seqbank.c); SEQ 0b.10 = SEQ 0b.9 + the readout named REP: and left-aligned from the middle of the bar (it drew over PLAY); SEQ 0b.9 = SEQ 0b.8 + the Event editor's top-right knob sets the selected note's ratchet, shown as RATCH beside VEL and PLAY (ratchetui.c; rotate.c gone); SEQ 0b.8 = SEQ 0b.7 + ratchets: a note's ratchet 2 .. 8 (event +0x14, xml "ratchet") plays that many hits over its length (ratchet.c, bank 2); no knob yet - a new BBEXTRA.BIN; SEQ 0b.7 = SEQ 0b.6 + the sequencer timing core moved to bank 2 (seqcore.c; stock timing when bank 2 is not live), for room in bank 1 - a new BBEXTRA.BIN; SEQ 0b.6 = SEQ 0b.5 + a Step Len (or Ratio) change mid-loop keeps the step: the loop start and note pointer re-laid for the new step at the next step; SEQ 0b.5 = SEQ 0b.4 + exact loop start at every wrap, Launch Continue, Realign row (Off .. 16 bars); SEQ 0b.4 = SEQ 0d + Launch row per sequence (Bar / Step / Cycle); SEQ 0d = SEQ 0c + a pattern change starts at the lane's own loop end (Quant Off: at once); SEQ 0c = SEQ 0b + stage 0c: steps on the exact ratio grid (no drift), every lane loops on its own length (Quant no longer holds it at the loop end); SEQ 0b = 3.5.m + sequencer stage 0b: Ratio N:D per sequence (seqmod.c: engine, Ratio N / D rows, Step Count snap), USB on the power jack dropped; 3.5.m = 3.5.l + LFO 2 / 3 stop being worked on once no mod slot is routed from them (the in-use flag stayed set until a reboot: ~0.3 %); 3.5.l = 3.5.k + piano roll Fold (Fold to notes / Scale fold: key strip double-tap cycles Off / Notes / Scale, EDIT Fold Notes / Fold Scale; drag, follow and refresh fold-aware, no phantom rows), BR pitch knob steps the shown rows in Scale fold with no end-stop dead detent / skip, pitch range 1..127 (was 24..96); 3.5.k = 3.5.j + the slice-numbered keys all read white (a black key with a slice repainted inside its row lines); 3.5.j = 3.5.i + slice numbers on the piano roll keys (Play Pad a Slicer / ChopShop: C2 = 1, one per semitone, up to the last slice); 3.5.i = 3.5.h + ChopShop attack scan: every chop on a real hit (one whole-file scan per sample, bank 2; grid chops to the nearest hit within half a step, Find / Random pick hits; the 3.5.h snap job is gone); 3.5.h = 3.5.g + ChopShop snap: every chop onto the nearest attack within a beat / 8 (bank 2); 3.5.g = 3.5.f + Find / Random 64 chops, two tumbling dice, a Chop change reuses the known tempo (no detector); 3.5.f = 3.5.e + ChopShop Tempo row (1/2, x1, x2 on the detected tempo; kept in P_SEL_BEATS); 3.5.e = 3.5.d + ChopShop Roll cue (dice, Rolling.., n chops / Fail n; Roll starts mid-range); 3.5.d = 3.5.c + stretch fixes from testers (Smooth reach 640: bass clicks; Smooth side power at joins; Smooth searches staggered by slot; Keyframe interpolated extremum values: top end) + str_bank.prof cycle counters; 3.5.c = 3.5.b + entering ChopShop sets Stretch Cyclic (asked 10-26); 3.5.b = 3.5.a + Find / Random make 32 chops (were 16) + a new sample re-scans (Random / Find re-rolled the old file's scan: zero slices); 3.5.a = 3.4.m + ChopShop (pad mode: Beats / Find / Random chops, Roll, Gate) + Stretch on Slicer pads / Clip Sync = Slice (mk_spawn, str_clip marker branch); 3.4.m = 3.4.l + Beats reads "Guess" (not "Auto"); 3.4.l = 3.4.k + a new sample clears the selection on the paths that skip FUN_0809aa94; 3.4.k = 3.4.j + Beats knob = Beats + 1 (0 Detect, 1 Auto: -1 was unreachable on glass); 3.4.j = 3.4.i + detector job reset (first run after a boot) + Detect is opt in (Beats -> Detect); 3.4.i = 3.4.h + the Waveform tick collects a finished detection; 3.4.h = 3.4.g + auto tempo: retries, shows Detect.. / ~guess / Fail n, keeps the user's edits, re-detect (Beats -> Auto), clears on a new sample */
 #endif
 /* 1 = a public build: named, and without the raw USB peek / poke (test_usbdev.py and test_cpu.py ask). */
 #ifdef PUBLIC_BUILD
@@ -476,10 +478,16 @@ void cpu_name(char *dest)
  * Replaces the Tools refresh's call that sets the free-space label (bl FUN_080a3dec @0x080c52a4): the empty label
  * before it in the bar gets the load. GUI task.
  */
+void cpu_ram_label(uint8_t *space_label, const char *space);
+
 void cpu_tools(uint8_t *space_label, const char *space)
 {
     char buf[16];
+#ifdef RAM_SHOW
+    cpu_ram_label(space_label, space);
+#else
     fw_label_set(space_label, space);
+#endif
     if (M->n) {                  /* close off the period being reported BEFORE composing it, not after */
         M->avg_shown = (uint16_t)(M->sum / M->n);
         M->peak_shown = M->peak;
@@ -490,3 +498,31 @@ void cpu_tools(uint8_t *space_label, const char *space)
     M->late = 0;                 /* drawn: the next look reports only what happens from here */
     fw_label_set(space_label - LABEL_SIZE, buf);
 }
+
+#ifdef RAM_SHOW
+/*
+ * RAM_SHOW (stage 0c sizing): the SD free-space label shows the SDRAM pool instead. The firmware's one pool runs from
+ * 0xc0000000 to 0xc4000000: permanent buffers bump up from the bottom (FUN_0804436c, pointer at 0x2400008c), the
+ * heap that holds samples grows down from the top (FUN_08044404, pointer at 0x24000088). "F" = free between them,
+ * "S" = the heap (samples and the like), "P" = permanent, all in MB with one decimal.
+ */
+typedef int (*snprintf_fn)(char *buf, unsigned n, const char *fmt, ...);
+#define fw_snprintf ((snprintf_fn)FN(0x080c89f4))
+#define POOL_LOW  (*(volatile uint32_t *)0x2400008cu)
+#define POOL_HIGH (*(volatile uint32_t *)0x24000088u)
+
+static unsigned tenths(uint32_t bytes)
+{
+    return (unsigned)((bytes / 1024u * 10u + 512u) / 1024u);      /* MB x 10, rounded */
+}
+
+void cpu_ram_label(uint8_t *space_label, const char *space)
+{
+    (void)space;
+    char buf[32];
+    uint32_t lo = POOL_LOW, hi = POOL_HIGH;
+    unsigned f = hi > lo ? tenths(hi - lo) : 0, s = tenths(0xc4000000u - hi), p = tenths(lo - 0xc0000000u);
+    fw_snprintf(buf, sizeof buf, "F%d.%d S%d.%d P%d.%d", (int)(f / 10), (int)(f % 10), (int)(s / 10), (int)(s % 10), (int)(p / 10), (int)(p % 10));
+    fw_label_set(space_label, buf);
+}
+#endif

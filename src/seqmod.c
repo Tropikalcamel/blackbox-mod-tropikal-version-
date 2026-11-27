@@ -81,7 +81,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
 #define SEQMOD_BYTES  0x1000u
-#define MAGIC         0x53514d35u            /* "SQM5": + the ratchet hits waiting to play */
+#define MAGIC         0x53514d36u            /* "SQM6": + the SEQS bank */
 
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
 
@@ -98,6 +98,7 @@ static volatile struct seqmod_state *state(void)
             s->last[i].seq = 0;
         }
         s->hits_used = 0;
+        s->bank = 0;
         for (int i = 0; i < RATCHET_HITS; i++) {
             s->hit[i].seq = 0;
         }
@@ -217,6 +218,11 @@ void seqmod_defaults(void *store, int param, int value)
  * calls into a bank 2 it cannot trust.
  */
 int b2_live(void);                           /* cpu.c */
+
+seqmod_state_t *seqmod_state(void)              /* seqbank.c */
+{
+    return state();
+}
 
 static seqmod_state_t *live_state(void)
 {

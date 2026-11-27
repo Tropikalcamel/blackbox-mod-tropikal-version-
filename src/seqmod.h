@@ -19,6 +19,7 @@
 #define SLOTS         64         /* sequence objects: 20 engine cells, room to spare */
 #define RATCHET_HITS  32         /* hits waiting to play, all lanes together */
 #define RATCHET_MAX   8
+#define BANKS         3
 #define RATCHET_STALE 480        /* ticks: a hit this far behind the clock is dropped (the transport stopped) */
 
 struct seqmod_state {
@@ -41,6 +42,7 @@ struct seqmod_state {
         int32_t gate;                        /* how long, in ticks */
         uint16_t chan, vel;
     } hit[RATCHET_HITS];
+    uint8_t bank;                            /* stage 0c: the SEQS screen's bank (seqbank.c): 0 Internal, 1 MIDI, 2 Automation */
 };
 typedef volatile struct seqmod_state seqmod_state_t;
 
