@@ -524,6 +524,27 @@ check("thunk: on to 0x0805ddd4 with r4 = r2 = the index, r3 = [sp + 0xc], sp, r7
       and e.uc.reg_read(UC_ARM_REG_SP) == sp and e.uc.reg_read(UC_ARM_REG_R7) == 16
       and e.uc.reg_read(UC_ARM_REG_R11) == SEQ_E)
 
+# SEQ 0b.7: the timing core is in bank 2, the thunks' wrappers in bank 1
+for f in ("snap_time", "pattern_time", "launch_time", "step_enter"):
+    check(f"seqcore_{f} in bank 2, seqmod_{f} (what the thunk calls) in bank 1",
+          e.sym[f"seqcore_{f}"] >= 0x08100000 and 0x080F1E78 <= e.sym[f"seqmod_{f}"] < 0x08100000)
+# bank 2 not live (missing, stale or not checked yet): every wrapper does as stock and never calls up there
+lane(SEQ_E, 7, 4, 7, 3)
+msg(SEQ_E, P_L, 1)
+e.uc.mem_write(0x2405FFD0, bytes(4))             # the meter not up: b2_live() says "not yet"
+called = []
+for f in ("snap_time", "pattern_time", "launch_time", "step_enter"):
+    e.stub(e.sym[f"seqcore_{f}"] & ~1, lambda f=f: called.append(f))
+check("bank 2 not live: the step snap leaves the time alone (958 stays 958)", grid(SEQ_E, 240, 137, 958) == 958)
+check("bank 2 not live: pattern change and launch as stock", ptime(SEQ_E, 4650) == STOCK and ltime(SEQ_E, 4650) == STOCK)
+check("bank 2 not live: a step keeps its index", enter(5, 1200, 7)[0] == 5)
+check("bank 2 not live: nothing in seqcore was called", called == [], called)
+for f in ("snap_time", "pattern_time", "launch_time", "step_enter"):
+    del e.stubs[e.sym[f"seqcore_{f}"] & ~1]
+e.meter_up()
+check("bank 2 live again: the snap is back (958 -> 960)", grid(SEQ_E, 240, 137, 958) == 960)
+msg(SEQ_E, P_L, 0)
+
 # no SDRAM block (the boot hook did not run): stock
 e.w32(0x38800F74, 0)
 check("no block: stock's ticks, ratio ignored", ticks(SEQ_B, 960) == 960)
