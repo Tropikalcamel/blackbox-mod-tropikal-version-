@@ -41,6 +41,8 @@ const char fw_version[] = "JOE DIAG";             /* the diagnostic build for te
 #elif defined(PUBLIC_BUILD)
 #include "release.h"
 const char fw_version[] = RELEASE_NAME;
+#elif defined(SEQPROOF)
+const char fw_version[] = "SEQ PROOF";          /* SEQ 0c.1 + the 0c.2 proof: a follower node sends Seq 1 out on MIDI (seqproof.c) */
 #elif defined(RAM_SHOW)
 const char fw_version[] = "SEQ RAM";            /* SEQ 0b.10 + RAM_SHOW: TOOLS shows free / permanent SDRAM (stage 0c sizing) */
 #elif defined(CPU_PROF)

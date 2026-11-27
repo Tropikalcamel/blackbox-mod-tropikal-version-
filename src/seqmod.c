@@ -270,6 +270,10 @@ int64_t *groove_s2t(int64_t *out, uint8_t *clock, uint32_t lo, int32_t hi);
 
 void seqmod_ratchet_tick(uint8_t *seq, uint8_t *clock, int32_t a3, int32_t a4, uint32_t a5)
 {
+#ifdef SEQPROOF
+    void seqproof_hold(uint8_t *seq);
+    seqproof_hold(seq);                          /* seqproof.c: the 0c.2 proof's follower stays MIDI only */
+#endif
     seqmod_state_t *s = live_state();
     if (!s || !s->hits_used)
         return;
