@@ -11,6 +11,8 @@
  * goes on to stock's own handling at 0x0805ed6a, which uses r3 and r5 (r0 .. r2 are dead there); anything else goes
  * to seqmod_msg, then back to the loop's next message at 0x0805e5c8, as stock's bne did. The frame is 8-aligned
  * (push of 9 + sub 0x4c), so a C call is fine from here.
+ * 0c.6: the loop has found the message's pattern slot (its index in r3, from the search at 0x0805ed4a matching the
+ * message's layer, [sp + 0x2c]); seqmod_msg gets r3 | layer << 8 as its 4th argument.
  */
     .global seqmod_msg_thunk
     .thumb_func
@@ -20,7 +22,9 @@ seqmod_msg_thunk:
     bne     1f
     ldr     r1, =0x0805ed6b
     bx      r1
-1:  mov     r0, r5
+1:  ldrh    r0, [sp, #0x2c]
+    orr.w   r3, r3, r0, lsl #8
+    mov     r0, r5
     mov     r1, r2
     ldr     r2, [sp, #0x28]
     bl      seqmod_msg
@@ -147,6 +151,8 @@ seqmod_enter_thunk:
     push    {r3, lr}
     sub     sp, #8
     str     r7, [sp]
+    ldr     r0, [sp, #0x1c]          /* the player's [sp + 0xc]: its engine context (0c.6, for seqcore_pgm) */
+    str     r0, [sp, #4]
     mov     r0, fp
     mov     r1, r4
     ldr     r2, [sp, #0x30]
@@ -154,11 +160,42 @@ seqmod_enter_thunk:
     bl      seqmod_step_enter
     add     sp, #8
     pop     {r3, lr}
-    mov     r4, r0
+    uxth    r4, r0                   /* the step to play */
+    lsrs    r0, r0, #16
+    orr     ip, r0, #0x5e000000      /* 0c.7: the step the cursor shows, tagged, for seqmod_play_thunk (ip is not
+                                        touched again before it: 0x0805ddd4 .. 0x0805dddc) */
     ldr     r3, [sp, #0xc]
     mov     r2, r4
-    ldr     ip, =0x0805ddd5
-    bx      ip
+    ldr     lr, =0x0805ddd5          /* lr is dead here: the bl at 0x0805dddc sets it */
+    bx      lr
+    .ltorg
+
+/*
+ * 0c.7, the step's own call (bl FUN_0805cda0 @0x0805dddc; r0 = seq, r2 = the step, 5th argument at [sp]): it keeps the
+ * step in seq + 0x20 (the player's counter: it goes on from there right after) and posts it to the screen (message
+ * 0x49: the cursor). Under Direction the cursor should show the step whose notes play: the call gets that one (from
+ * seqmod_enter_thunk, in ip, tagged 0x5e), then seq + 0x20 goes back to the player's own step. Without the tag, as
+ * stock. 4 pushed + 16 = 32: the frame stays 8-aligned.
+ */
+    .global seqmod_play_thunk
+    .thumb_func
+    .type seqmod_play_thunk, %function
+seqmod_play_thunk:
+    push    {r4, r5, r6, lr}
+    mov     r4, r0
+    mov     r5, r2
+    lsr     r6, ip, #24
+    cmp     r6, #0x5e
+    bne     1f
+    uxtb    r2, ip
+1:  ldr     r6, [sp, #16]
+    sub     sp, #16
+    str     r6, [sp]
+    ldr     r6, =0x0805cda1
+    blx     r6
+    add     sp, #16
+    str     r5, [r4, #0x20]
+    pop     {r4, r5, r6, pc}
     .ltorg
 
 /*
@@ -239,3 +276,55 @@ ratchet_show_thunk:
     bl      ratchet_show
     pop     {r4, pc}
     .ltorg
+
+/*
+ * PGM per pattern (0c.6): stock's MIDI dispatcher (the engine's message loop, jump table at 0x0804d02c over types
+ * 0x50 .. 0x6c) skips type 0x55 (entry 0x0804d009). Its entry now points here: the CC case (0x0804cfcc) with status
+ * 0xC0 and one data byte. The message sits at [sp + 0x48]: +0xc the channel ([sp + 0x54]), +0x10 the program
+ * ([sp + 0x58]). r8 = the dispatcher's MIDI builder, r7 its owner (the send flags at +0x68b / +0x68d); then on to the
+ * next message at 0x0804d008, as every case. Entered by the table's `ldr pc`, so sp is the dispatcher's and lr is
+ * free (it pushed its own).
+ */
+    .global seqmod_pgm_case
+    .thumb_func
+    .type seqmod_pgm_case, %function
+seqmod_pgm_case:
+    mov     r0, r8
+    ldr     r3, =0x08044d63          /* reset */
+    blx     r3
+    movs    r1, #0xc0
+    mov     r0, r8
+    ldr     r3, =0x08044c0d          /* status */
+    blx     r3
+    ldrb    r1, [sp, #0x54]
+    mov     r0, r8
+    ldr     r3, =0x08044c27          /* channel */
+    blx     r3
+    ldrb    r1, [sp, #0x58]
+    mov     r0, r8
+    ldr     r3, =0x08044d0b          /* one 7-bit data byte */
+    blx     r3
+    ldr     r0, =0x24002e88          /* the MIDI port, as the CC case's literal @0x0804d174 */
+    mov     r1, r8
+    ldrb    r3, [r7, #0x68d]
+    ldrb    r2, [r7, #0x68b]
+    ldr     ip, =0x08044a0f          /* send */
+    blx     ip
+    ldr     r0, =0x0804d009
+    bx      r0
+    .ltorg
+
+/*
+ * A project loaded (0c.6): stock's upload of every cell (FUN_0809cb4c) starts its loop at 0x0809cc84 with
+ * `mov.w sl, #0`, which becomes `bl seqmod_load_thunk`. seqmod_migrate runs first (r0 - r3, ip saved: they may be
+ * live there; r4, r5 only to keep sp 8-aligned), then the replaced instruction.
+ */
+    .global seqmod_load_thunk
+    .thumb_func
+    .type seqmod_load_thunk, %function
+seqmod_load_thunk:
+    push    {r0, r1, r2, r3, r4, r5, ip, lr}     /* 8 words: sp stays 8-aligned for the C call */
+    bl      seqmod_migrate
+    pop     {r0, r1, r2, r3, r4, r5, ip, lr}
+    mov.w   sl, #0
+    bx      lr

@@ -40,6 +40,17 @@
  * .. 255; 6:4 = 3:2 -> 3, 6, 9 ..; N:N -> no snapping). Turning it up goes to the next multiple, down to the one below,
  * so the knob never sticks. A ratio change re-snaps all four patterns' counts to the multiple at or below (one unit
  * when the count is below that) and sends them to the engine, as stock sends its own.
+ *
+ * SEQ 0c.6: RATIO AND PGM PER PATTERN. A ratio is relative to Step Len, which stock keeps per pattern (A - D), so Ratio
+ * N / D moved from the Seq tab to the pattern tabs (stock's one list for tabs 1 - 4, 0x080eee98: Step Len, Step Count),
+ * beside a new PGM row (0 = none, 1 .. 128). Every pattern store already had our entries (the defaults hook runs for
+ * every type-0x47 store, the template at app + 0x8dd8 included, which is why stock's pattern upload sends them for
+ * B - D too); now they are written to the pattern being edited, as Step Len is, and the engine keeps them per pattern
+ * slot (the message loop has found the slot when it drops the message: its index is in r3). The step uses the playing
+ * slot's ratio; seqcore_pgm sends the playing slot's program as a pattern starts. Launch / Realign are taken from
+ * pattern A's message only (B - D's uploads carry the defaults and overwrote them on a load before 0c.6).
+ * Projects saved before 0c.6 have their ratio on pattern A only: seqmod_migrate (at the start of stock's upload of a
+ * loaded project) copies it to B - D once and marks the cell (P_RFMT), so they play as they did.
  */
 #include <stdint.h>
 #include "seqmod.h"
@@ -69,6 +80,10 @@ typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int z
 #define P_LAUNCH      0x177      /* launch mode: free in stock's registry, its code and ours (test_param_ids.py) */
 #define P_RATCHET     0x193      /* the Event editor's RATCH readout (ratchetui.c); free id, as P_LAUNCH */
 #define P_REALIGN     0x185      /* realign: back to step 1 on every n-bar line (free id, as P_LAUNCH) */
+#define P_PGM         0x187      /* PGM per pattern (0c.6): free id, as P_LAUNCH */
+#define P_BANK        0x18a      /* Bank per pattern (0c.6): CC 0 before the program; free id, as P_LAUNCH */
+#define P_DIR         0x18b      /* Direction per pattern (0c.6): Forward / Reverse / Ping-Pong / Random */
+#define P_RFMT        0x192      /* in pattern A's store: 1 = the ratio is per pattern (0c.6 or later) */
 #define P_STEP_COUNT  0x86
 #define P_LAYER       0xc0       /* in layer 0: the pattern being edited */
 #define TYPE_INT      1          /* as chopmode.c's Roll */
@@ -81,7 +96,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
 #define SEQMOD_BYTES  0x1000u
-#define MAGIC         0x53514d37u            /* "SQM7": + the MSeq cells */
+#define MAGIC         0x53514d38u            /* "SQM8": ratio and program per pattern slot */
 
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
 
@@ -92,11 +107,10 @@ static volatile struct seqmod_state *state(void)
         return 0;
     volatile struct seqmod_state *s = (volatile struct seqmod_state *)(mem + SEQMOD_OFFSET);
     if (s->magic != MAGIC) {
-        for (int i = 0; i < SLOTS; i++) {
+        for (int i = 0; i < SLOTS; i++)
             s->ratio[i].seq = 0;
-            s->ratio[i].n = s->ratio[i].d = 1;
+        for (int i = 0; i < LANES; i++)
             s->last[i].seq = 0;
-        }
         s->hits_used = 0;
         s->bank = 0;
         s->mseq = 0;
@@ -106,52 +120,6 @@ static volatile struct seqmod_state *state(void)
         s->magic = MAGIC;
     }
     return s;
-}
-
-static int find(volatile struct seqmod_state *s, const void *seq, int create)
-{
-    int free_slot = -1;
-    for (int i = 0; i < SLOTS; i++) {
-        if (s->ratio[i].seq == seq)
-            return i;
-        if (free_slot < 0 && !s->ratio[i].seq)
-            free_slot = i;
-    }
-    if (create && free_slot >= 0) {
-        s->ratio[free_slot].seq = seq;
-        s->ratio[free_slot].n = s->ratio[free_slot].d = 1;
-    }
-    return create ? free_slot : -1;
-}
-
-/* Set a sequence's ratio; 1:1 frees its slot. Any other N:N keeps it (and plays as stock), so N and D, which arrive
-   one message at a time, never lose each other. Returns 0 when it cannot be kept (no block, no free slot). */
-int seqmod_set_ratio(const void *seq, unsigned n, unsigned d)
-{
-    volatile struct seqmod_state *s = state();
-    if (!s || n < 1 || n > 16 || d < 1 || d > 16)
-        return 0;
-    if (n == 1 && d == 1) {
-        int i = find(s, seq, 0);
-        if (i >= 0)
-            s->ratio[i].seq = 0;
-        return 1;
-    }
-    int i = find(s, seq, 1);
-    if (i < 0)
-        return 0;
-    s->ratio[i].n = (uint8_t)n;
-    s->ratio[i].d = (uint8_t)d;
-    return 1;
-}
-
-/* A sequence's ratio, 1:1 when it has none. */
-void seqmod_ratio(const void *seq, unsigned *n, unsigned *d)
-{
-    volatile struct seqmod_state *s = state();
-    int i = s ? find(s, seq, 0) : -1;
-    *n = i >= 0 ? s->ratio[i].n : 1u;
-    *d = i >= 0 ? s->ratio[i].d : 1u;
 }
 
 /* Replaces the player's 5 calls to FUN_0805cac0: the stock step, then base x D / N, rounded to the nearest tick. */
@@ -165,6 +133,43 @@ int64_t *seqmod_step_ticks(int64_t *out, uint8_t *seq)
 static unsigned clamp16(int v)
 {
     return v < 1 ? 1u : v > 16 ? 16u : (unsigned)v;
+}
+
+/* Set one value of a sequence's pattern slot: Ratio N, Ratio D, PGM, Bank or Direction. An entry back at 1:1, Forward,
+   with no program and no bank is freed;
+   any N:N keeps it (and plays as stock), so N and D, which arrive one message at a time, never lose each other.
+   Returns 0 when it cannot be kept (no block, no free entry). */
+int seqmod_set(const void *seq, unsigned slot, unsigned param, int value)
+{
+    volatile struct seqmod_state *s = state();
+    if (!s)
+        return 0;
+    int i = seqmod_entry_in(s, seq, slot);
+    if (i < 0) {
+        for (i = 0; i < SLOTS && s->ratio[i].seq; i++)
+            ;
+        if (i == SLOTS)
+            return 0;
+        s->ratio[i].n = s->ratio[i].d = 1;
+        s->ratio[i].slot = (uint8_t)slot;
+        s->ratio[i].pgm = s->ratio[i].bank = s->ratio[i].dir = 0;
+        s->ratio[i].seq = seq;
+    }
+    if (param == P_PGM || param == P_BANK) {
+        uint8_t v = (uint8_t)(value < 0 ? 0 : value > 128 ? 128 : value);
+        if (param == P_PGM)
+            s->ratio[i].pgm = v;
+        else
+            s->ratio[i].bank = v;
+    } else if (param == P_DIR)
+        s->ratio[i].dir = (uint8_t)(value > 0 && value < DIRS ? value : DIR_FWD);
+    else if (param == P_RATIO_N)
+        s->ratio[i].n = (uint8_t)clamp16(value);
+    else
+        s->ratio[i].d = (uint8_t)clamp16(value);
+    if (s->ratio[i].n == 1 && s->ratio[i].d == 1 && !s->ratio[i].pgm && !s->ratio[i].bank && !s->ratio[i].dir)
+        s->ratio[i].seq = 0;
+    return 1;
 }
 
 /* The Step Count unit under N:D: N / gcd(N, D), the steps it takes to land back on the base grid. */
@@ -192,6 +197,7 @@ int seqmod_snap(unsigned unit, int count, int old)
 
 static const char *const launch_names[LAUNCH_MODES] = {"Bar", "Step", "Cycle", "Continue"};
 static const char *const realign_names[REALIGNS] = {"Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"};
+static const char *const dir_names[DIRS] = {"Forward", "Reverse", "Ping-Pong", "Random"};
 
 void seqmod_register(void *table)                     /* from comp_register, with the other registrations */
 {
@@ -199,6 +205,10 @@ void seqmod_register(void *table)                     /* from comp_register, wit
     fw_register_num(table, P_RATIO_D, TYPE_INT, "Ratio D:", 1, 16, "ratioden");
     fw_register_list(table, P_LAUNCH, "Launch:", launch_names, LAUNCH_MODES, "launchmode");
     fw_register_list(table, P_REALIGN, "Realign:", realign_names, REALIGNS, "realign");
+    fw_register_num(table, P_PGM, TYPE_INT, "PGM:", 0, 128, "pgm");          /* 0 = none */
+    fw_register_num(table, P_BANK, TYPE_INT, "Bank:", 0, 128, "bank");       /* 0 = none */
+    fw_register_list(table, P_DIR, "Direction:", dir_names, DIRS, "direction");
+    fw_register_num(table, P_RFMT, TYPE_INT, "RFmt:", 0, 1, "ratiopat");      /* on no page: only saved and loaded */
     fw_register_num(table, P_RATCHET, TYPE_INT, "REP:", 1, RATCHET_MAX, "ratchetui");   /* ratchetui.c's readout; the colon makes
                                                                                  the label small, as VEL: / PLAY: */
 }
@@ -211,6 +221,10 @@ void seqmod_defaults(void *store, int param, int value)
     fw_store_add(store, P_RATIO_D, 1);
     fw_store_add(store, P_LAUNCH, LAUNCH_BAR);
     fw_store_add(store, P_REALIGN, 0);
+    fw_store_add(store, P_PGM, 0);
+    fw_store_add(store, P_BANK, 0);
+    fw_store_add(store, P_DIR, DIR_FWD);
+    fw_store_add(store, P_RFMT, 0);
 }
 
 /*
@@ -248,10 +262,15 @@ int64_t seqmod_launch_time(uint8_t *seq, int64_t now)
     return s ? seqcore_launch_time(s, seq, now) : SEQ_STOCK;
 }
 
-int seqmod_step_enter(uint8_t *seq, int idx, int64_t t, int count)
+/* ctx: the player's third argument (its engine context; the step's own call gets it next), for seqcore_pgm's message.
+   Returns the step to play (low half) and the step the cursor shows (high half: the one whose notes play, under
+   Direction; seqmod_play_thunk hands it to the screen). */
+int seqmod_step_enter(uint8_t *seq, int idx, int64_t t, int count, uint8_t *ctx)
 {
     seqmod_state_t *s = live_state();
-    return s ? seqcore_step_enter(s, seq, idx, t, count) : idx;
+    if (!s)
+        return (int)((uint32_t)idx & 0xffffu) | (int)((uint32_t)idx << 16);
+    return seqcore_step_enter(s, seq, idx, t, count, ctx);
 }
 
 /*
@@ -296,10 +315,13 @@ void seqmod_ratchet_load(uint8_t *event, const void *element)
         *(uint16_t *)(event + 0x14) = (uint16_t)(v > RATCHET_MAX ? RATCHET_MAX : v);
 }
 
-/* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. */
-void seqmod_msg(uint8_t *seq, unsigned param, int value)
+/* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. where = the pattern
+   slot the loop found for it (low byte) | the message's layer << 8. */
+void seqmod_msg(uint8_t *seq, unsigned param, int value, unsigned where)
 {
     if (param == P_LAUNCH || param == P_REALIGN) {
+        if (where >> 8)
+            return;                                      /* the Seq tab's: pattern A's store (B - D carry defaults) */
         int max = param == P_LAUNCH ? LAUNCH_MODES : REALIGNS;
         int i = seqmod_lane_in(state(), seq, value != 0);
         if (i < 0)
@@ -311,47 +333,63 @@ void seqmod_msg(uint8_t *seq, unsigned param, int value)
             state()->last[i].realign = v;
         return;
     }
-    if (param != P_RATIO_N && param != P_RATIO_D)
-        return;
-    unsigned n, d;
-    seqmod_ratio(seq, &n, &d);
-    if (param == P_RATIO_N)
-        n = clamp16(value);
-    else
-        d = clamp16(value);
-    seqmod_set_ratio(seq, n, d);
+    if (param == P_RATIO_N || param == P_RATIO_D || param == P_PGM || param == P_BANK || param == P_DIR)
+        seqmod_set(seq, where & 0xffu, param, value);
 }
 
 /* App task, from seqmod_layer_thunk, in the set handler's sequence branch before it stores `value` in a layer and
-   sends it to the engine. Returns the layer (low word: ours -> 0, else stock's 0xc0) and the value to store (high
-   word: Step Count snapped). A ratio change also re-snaps the four patterns' Step Counts here. */
+   sends it to the engine. Returns the layer (low word: Launch / Realign -> 0, else stock's 0xc0, the pattern being
+   edited) and the value to store (high word: Step Count snapped). A ratio change re-snaps that pattern's Step Count. */
+static unsigned unit_of(const uint8_t *store)
+{
+    return seqmod_unit(clamp16(fw_setting(store, P_RATIO_N)), clamp16(fw_setting(store, P_RATIO_D)));
+}
+
 uint64_t seqmod_ui_set(uint8_t *store0, unsigned param, int value, const uint8_t *ref)
 {
-    unsigned layer;
-    if (param == P_LAUNCH || param == P_REALIGN) {
-        layer = 0;                                       /* one launch mode per sequence, like Duty Cycle */
-    } else if (param == P_RATIO_N || param == P_RATIO_D) {
-        layer = 0;
-        unsigned n = clamp16(param == P_RATIO_N ? value : fw_setting(store0, P_RATIO_N));
-        unsigned d = clamp16(param == P_RATIO_D ? value : fw_setting(store0, P_RATIO_D));
-        unsigned unit = seqmod_unit(n, d);
-        uint16_t a = *(const uint16_t *)(ref + 4);
-        uint32_t cell = ((a >> 8) & 0x1fu) << 16 | ((a >> 4) & 0xfu) << 8 | (a & 0xfu);   /* as the handler builds it */
-        for (unsigned k = 0; k < LAYERS; k++) {
-            uint8_t *store = store0 + k * LAYER_SIZE;
-            int c = fw_setting(store, P_STEP_COUNT);
-            int s = seqmod_snap(unit, c, c);
-            if (c > 0 && s != c) {
-                fw_store_set(store, P_STEP_COUNT, s);
-                fw_send(ENGINE, cell, P_STEP_COUNT, s, 0, k);
-            }
+    if (param == P_LAUNCH || param == P_REALIGN)
+        return (uint64_t)(uint32_t)value << 32;          /* one launch mode per sequence, like Duty Cycle */
+    unsigned layer = (unsigned)fw_setting(store0, P_LAYER), k = layer & 0xffu;
+    uint8_t *store = store0 + (k < LAYERS ? k : 0) * LAYER_SIZE;
+    if (param == P_RATIO_N || param == P_RATIO_D) {
+        fw_store_set(store0, P_RFMT, 1);                 /* per pattern from now on: no migration on the next load */
+        unsigned n = clamp16(param == P_RATIO_N ? value : fw_setting(store, P_RATIO_N));
+        unsigned d = clamp16(param == P_RATIO_D ? value : fw_setting(store, P_RATIO_D));
+        int c = fw_setting(store, P_STEP_COUNT), sn = seqmod_snap(seqmod_unit(n, d), c, c);
+        if (c > 0 && sn != c && k < LAYERS) {
+            uint16_t a = *(const uint16_t *)(ref + 4);
+            uint32_t cell = ((a >> 8) & 0x1fu) << 16 | ((a >> 4) & 0xfu) << 8 | (a & 0xfu);   /* as the handler builds it */
+            fw_store_set(store, P_STEP_COUNT, sn);
+            fw_send(ENGINE, cell, P_STEP_COUNT, sn, 0, k);
         }
-    } else {
-        layer = (unsigned)fw_setting(store0, P_LAYER);
-        if (param == P_STEP_COUNT && (layer & 0xffu) < LAYERS) {
-            unsigned unit = seqmod_unit(clamp16(fw_setting(store0, P_RATIO_N)), clamp16(fw_setting(store0, P_RATIO_D)));
-            value = seqmod_snap(unit, value, fw_setting(store0 + (layer & 0xffu) * LAYER_SIZE, P_STEP_COUNT));
-        }
+    } else if (param == P_STEP_COUNT && k < LAYERS) {
+        value = seqmod_snap(unit_of(store), value, fw_setting(store, P_STEP_COUNT));
     }
     return (uint64_t)(uint32_t)value << 32 | layer;
+}
+
+/*
+ * A project loaded (stock's upload of every cell to the engine, FUN_0809cb4c, is about to start: seqmod_load_thunk at
+ * 0x0809cc84). A sequence cell from before 0c.6 has its ratio on pattern A only (and B - D at 1:1, which it never
+ * used): copy A's to B - D, as it played, and mark the cell. Runs before the upload, so the engine gets the copies.
+ * Sequence cells: app + 0x1c00 + row x 0x370 + col x 0xb0, the four pattern stores 0x2c apart (FUN_08097ce8).
+ */
+#define APP           ((uint8_t *)0x24020088u)
+#define SEQ_CELLS     0x1c00u
+
+void seqmod_migrate(void)
+{
+    for (unsigned r = 0; r < 4; r++)
+        for (unsigned c = 0; c < 5; c++) {
+            uint8_t *s0 = APP + SEQ_CELLS + r * 0x370u + c * 0xb0u;
+            if (fw_setting(s0, P_RFMT))
+                continue;
+            int n = fw_setting(s0, P_RATIO_N), d = fw_setting(s0, P_RATIO_D);
+            if (n >= 1 && d >= 1 && (n != 1 || d != 1))
+                for (unsigned k = 1; k < LAYERS; k++) {
+                    fw_store_set(s0 + k * LAYER_SIZE, P_RATIO_N, n);
+                    fw_store_set(s0 + k * LAYER_SIZE, P_RATIO_D, d);
+                }
+            fw_store_set(s0, P_RFMT, 1);
+        }
 }

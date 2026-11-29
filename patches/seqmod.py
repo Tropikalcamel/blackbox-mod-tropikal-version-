@@ -10,16 +10,25 @@ sym = symbols(os.path.join(ROOT, "out", "cave.elf"))
 STEP_TICKS = 0x0805CAC0                    # stock: a sequence's step length in ticks (Step Len x 960, whole ticks)
 PLAYER_CALLS = (0x0805D464, 0x0805D95E, 0x0805E02A, 0x0805E3BE, 0x0805E51A)
 STORE_ADD, SETTING = 0x08093EF6, 0x08093E9C
-P_RATIO_N, P_RATIO_D, P_LAUNCH, P_REALIGN = 0x166, 0x16B, 0x177, 0x185
+P_RATIO_N, P_RATIO_D, P_LAUNCH, P_REALIGN, P_PGM, P_BANK, P_DIR = 0x166, 0x16B, 0x177, 0x185, 0x187, 0x18A, 0x18B
 
 PATCHES = [(at, bl(at, STEP_TICKS), bl(at, sym["seqmod_step_ticks"])) for at in PLAYER_CALLS]
 
 # Sequence settings rows: stock's two lists, in place (36 slots each; only 0x08098f96 and 0x0809983a read them).
 # Normal: Duty Cycle, Quant Size, Step Mode, MIDI Out. MIDI: Duty Cycle, Quant Size, Step Mode, MIDI Channel.
-# Ours go after Quant Size.
+# Ours go after Quant Size: Launch and Realign (0c.6: Ratio N / D moved to the pattern tabs).
 for at, tail in ((0x080EEF28, 0x6B), (0x080EEEE0, 0x7A)):
     PATCHES.append((at, struct.pack("<9H", 0x49, 0x46, 0x88, tail, 0, 0, 0, 0, 0),
-                    struct.pack("<9H", 0x49, 0x46, P_LAUNCH, P_REALIGN, P_RATIO_N, P_RATIO_D, 0x88, tail, 0)))
+                    struct.pack("<9H", 0x49, 0x46, P_LAUNCH, P_REALIGN, 0x88, tail, 0, 0, 0)))
+# The pattern tabs (A - D: tabs 1 - 4 of the sequence page, all one list, each reading its own pattern's store; read at
+# 0x08098f4a and 0x0809980c): stock Step Len, Step Count. 0c.6: Step Len, Ratio N, Ratio D, Step Count, Direction,
+# PGM, Bank (7 rows; a page holds 8).
+PATCHES.append((0x080EEE98, struct.pack("<8H", 0x85, 0x86, 0, 0, 0, 0, 0, 0),
+                struct.pack("<8H", 0x85, P_RATIO_N, P_RATIO_D, 0x86, P_DIR, P_PGM, P_BANK, 0)))
+# PGM (0c.6): the MIDI dispatcher's jump table entry for message type 0x55 (unused: 0x0804d009, the skip) -> ours
+PATCHES.append((0x0804D040, struct.pack("<I", 0x0804D009), struct.pack("<I", sym["seqmod_pgm_case"] | 1)))
+# ... and a loaded project's ratio onto every pattern (seqmod_migrate), before stock uploads it: mov.w sl, #0
+PATCHES.append((0x0809CC84, bytes.fromhex("4ff0000a"), bl(0x0809CC84, sym["seqmod_load_thunk"])))
 
 PATCHES += [
     # the sequence cell's last default, "0x7a = 0": ours follow it
@@ -45,6 +54,9 @@ PATCHES += [
     # stage 0b, every step just before it plays (ldr r3, [sp, #0xc]; mov r2, r4 -> b.w seqmod_enter_thunk): the exact
     # loop start at every wrap, Launch Continue (enter mid-pattern) and Realign (back to step 1 on an n-bar line)
     (0x0805DDD0, bytes.fromhex("039b2246"), bw(0x0805DDD0, sym["seqmod_enter_thunk"])),
+    # 0c.7, the step's own call (bl FUN_0805cda0): the cursor shows the step whose notes play (Direction), and the
+    # player's counter (seq + 0x20) stays its own
+    (0x0805DDDC, bl(0x0805DDDC, 0x0805CDA0), bl(0x0805DDDC, sym["seqmod_play_thunk"])),
 ]
 
 # Ratchets (src/ratchet.c in bank 2, called through seqmod.c only when bank 2 is live)

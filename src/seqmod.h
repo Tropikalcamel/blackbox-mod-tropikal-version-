@@ -16,7 +16,13 @@
 #define BAR_TICKS     3840       /* 4 beats x 960 (the Step Len table is in beats, x 960: 1/16 = 240) */
 #define SEQ_STOCK     ((int64_t)1 << 63)    /* "do as stock" from the timing functions */
 
-#define SLOTS         64         /* sequence objects: 20 engine cells, room to spare */
+#define SLOTS         64         /* per-pattern entries: 16 sequences x 4 patterns */
+#define LANES         32         /* sequence objects: 20 engine cells, room to spare (64 until 0c.6) */
+#define DIRS          4          /* Direction (0c.6): Forward, Reverse, Ping-Pong, Random */
+#define DIR_FWD       0
+#define DIR_REV       1
+#define DIR_PING      2
+#define DIR_RAND      3
 #define RATCHET_HITS  32         /* hits waiting to play, all lanes together */
 #define RATCHET_MAX   8
 #define BANKS         3
@@ -24,16 +30,26 @@
 
 struct seqmod_state {
     uint32_t magic;
-    struct {
-        const void *seq;
-        uint8_t n, d, _r[2];
+    struct {                                 /* SEQ 0c.6: per sequence AND pattern slot (A - D): ratio and program */
+        const void *seq;                     /* 0 = free; kept while not 1:1 or a program is set */
+        uint8_t n, d;                        /* Ratio N:D */
+        uint8_t slot;                        /* the engine's pattern slot (seq + 0x320 + slot x 0x48) */
+        uint8_t pgm;                         /* 0 = none, 1 .. 128 = program 0 .. 127, sent as the pattern starts */
+        uint8_t bank;                        /* 0 = none, 1 .. 128 = bank 0 .. 127: CC 0 just before the program */
+        uint8_t dir;                         /* Direction: DIR_FWD .. DIR_RAND */
+        uint8_t _r[2];
     } ratio[SLOTS];
     struct {                                 /* per lane: the grid time of its last played step (0d), its launch mode */
         const void *seq;
         uint8_t mode, realign, pending, has_t;   /* launch mode; realign index; a Continue entry is due */
         int64_t t, prev;                         /* this step's grid time, the one before */
         int32_t step;                            /* the (rounded) step it last entered with; 0 = none yet */
-    } last[SLOTS];
+        int32_t pgm_t;                           /* PGM (0c.6): the time of the last step entered (low 32 bits) */
+        uint8_t pgm_slot;                        /* ... and the pattern slot it played; 0xff = none yet */
+        uint8_t _r;
+        uint16_t walk;                           /* Direction: steps since the pattern started (Ping-Pong's position) */
+        uint32_t rnd;                            /* Direction: Random's generator state */
+    } last[LANES];
     uint32_t hits_used;                      /* ratchets: how many of hit[] are taken (a quick "none") */
     struct {                                 /* ratchets: a hit still to play, 2nd .. Nth of a note */
         const void *seq;                     /* 0 = free */
@@ -47,21 +63,44 @@ struct seqmod_state {
 };
 typedef volatile struct seqmod_state seqmod_state_t;
 
+#define SEQ_PLAYING_OFF  0xc20       /* -> the playing pattern slot */
+#define SEQ_SLOT0_OFF    0x320       /* pattern slots: seq + 0x320 + i x 0x48 (the engine's message loop, 0x0805ed4a) */
+#define SEQ_SLOT_SIZE    0x48
+#define SEQ_SLOTS        32
+
+/* The playing pattern slot's index, 0 when there is none (stopped, or not set up yet). */
+static inline unsigned seqmod_slot_of(const uint8_t *seq)
+{
+    const uint8_t *p = *(const uint8_t *const *)(seq + SEQ_PLAYING_OFF);
+    if (!p || p < seq + SEQ_SLOT0_OFF)
+        return 0u;
+    unsigned i = (unsigned)(p - (seq + SEQ_SLOT0_OFF)) / SEQ_SLOT_SIZE;
+    return i < SEQ_SLOTS ? i : 0u;
+}
+
+/* The entry of (seq, slot), or -1. */
+static inline int seqmod_entry_in(seqmod_state_t *s, const void *seq, unsigned slot)
+{
+    for (int i = 0; i < SLOTS; i++)
+        if (s->ratio[i].seq == seq && s->ratio[i].slot == slot)
+            return i;
+    return -1;
+}
+
 typedef int64_t *(*seqmod_step_ticks_fn)(int64_t *out, uint8_t *seq);
 #define seqmod_fw_step_ticks ((seqmod_step_ticks_fn)(0x0805cac0u | 1u))   /* stock: Step Len x 960, whole ticks */
 
-/* A sequence's ratio, 1:1 when it has none (or there is no state). */
+/* The ratio of the pattern a sequence is playing, 1:1 when it has none (or there is no state). */
 static inline void seqmod_ratio_in(seqmod_state_t *s, const void *seq, unsigned *n, unsigned *d)
 {
     *n = *d = 1u;
     if (!s)
         return;
-    for (int i = 0; i < SLOTS; i++)
-        if (s->ratio[i].seq == seq) {
-            *n = s->ratio[i].n;
-            *d = s->ratio[i].d;
-            return;
-        }
+    int i = seqmod_entry_in(s, seq, seqmod_slot_of((const uint8_t *)seq));
+    if (i >= 0) {
+        *n = s->ratio[i].n;
+        *d = s->ratio[i].d;
+    }
 }
 
 /* The step the player uses: stock's, then base x D / N rounded to the nearest tick. */
@@ -86,7 +125,7 @@ static inline int seqmod_lane_in(seqmod_state_t *s, const void *seq, int create)
     if (!s)
         return -1;
     int free_slot = -1;
-    for (int i = 0; i < SLOTS; i++) {
+    for (int i = 0; i < LANES; i++) {
         if (s->last[i].seq == seq)
             return i;
         if (free_slot < 0 && !s->last[i].seq)
@@ -98,6 +137,10 @@ static inline int seqmod_lane_in(seqmod_state_t *s, const void *seq, int create)
         s->last[free_slot].pending = 0;
         s->last[free_slot].has_t = 0;
         s->last[free_slot].step = 0;
+        s->last[free_slot].pgm_t = 0;
+        s->last[free_slot].pgm_slot = 0xff;
+        s->last[free_slot].walk = 0;
+        s->last[free_slot].rnd = 0;
         s->last[free_slot].seq = seq;
         return free_slot;
     }
@@ -108,7 +151,7 @@ static inline int seqmod_lane_in(seqmod_state_t *s, const void *seq, int create)
 int64_t seqcore_snap_time(seqmod_state_t *s, uint8_t *seq, uint32_t step, int64_t t);
 int64_t seqcore_pattern_time(seqmod_state_t *s, uint8_t *seq, int64_t now);
 int64_t seqcore_launch_time(seqmod_state_t *s, uint8_t *seq, int64_t now);
-int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int count);
+int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int count, uint8_t *ctx);
 /* ratchet.c, in bank 2 too */
 void ratchet_note(seqmod_state_t *s, uint8_t *seq, uint32_t voice, uint8_t *frame);
 void ratchet_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, int64_t limit);

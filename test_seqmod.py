@@ -15,7 +15,7 @@ import struct
 import sys
 
 from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R2, UC_ARM_REG_R5, UC_ARM_REG_R7, \
-    UC_ARM_REG_R11, UC_ARM_REG_SP
+    UC_ARM_REG_R11, UC_ARM_REG_SP, UC_ARM_REG_R3
 
 from emu import STACK, Emu
 sys.path.insert(0, "patches")
@@ -33,6 +33,7 @@ e.w32(0x38800F74, BLOCK ^ 0x5052534D)
 e.uc.mem_write(BLOCK + 0x56800 + 0x3E110, bytes(0x1000))
 fails = 0
 P_N, P_D, P_COUNT, P_LAYER, P_L, P_R = 0x166, 0x16B, 0x86, 0xC0, 0x177, 0x185
+P_PGM, P_BANK, P_DIR, P_RFMT = 0x187, 0x18A, 0x18B, 0x192
 
 
 def check(name, ok, detail=""):
@@ -64,9 +65,13 @@ def ticks(seq, b):
     return struct.unpack("<q", bytes(e.uc.mem_read(OUT, 8)))[0]
 
 
-def set_ratio(seq, n, d):
-    e.call(e.sym["seqmod_set_ratio"], seq, n, d)
+def set_val(seq, slot, param, v):
+    e.call(e.sym["seqmod_set"], seq, slot, param, v)
     return r0()
+
+
+def set_ratio(seq, n, d, slot=0):                # 0c.6: per pattern slot; these lanes play slot 0
+    return set_val(seq, slot, P_N, n) and set_val(seq, slot, P_D, d)
 
 
 def snap(unit, c, old):
@@ -99,7 +104,25 @@ check("7:4 on 1/16 = 137 (137.14 rounded)", set_ratio(SEQ_A, 7, 4) and ticks(SEQ
 check("3:2 on 8 bars (30720) stays in range", set_ratio(SEQ_A, 3, 2) and ticks(SEQ_A, 30720) == 20480)
 check("N:N plays as stock", set_ratio(SEQ_A, 4, 4) and ticks(SEQ_A, 240) == 240)
 check("1:1 frees the slot: stock again", set_ratio(SEQ_A, 1, 1) and ticks(SEQ_A, 240) == 240)
-check("out-of-range ratio refused", set_ratio(SEQ_A, 0, 3) == 0 and set_ratio(SEQ_A, 17, 3) == 0)
+check("out-of-range ratio clamped to 1 .. 16 (0:3 -> 1:3 = 720, 17:1 -> 16:1 = 15)",
+      set_ratio(SEQ_A, 0, 3) and ticks(SEQ_A, 240) == 720 and set_ratio(SEQ_A, 17, 1) and ticks(SEQ_A, 240) == 15)
+set_ratio(SEQ_A, 1, 1)
+# 0c.6: per pattern slot. The ratio used is the PLAYING slot's (seq + 0xc20 -> seq + 0x320 + slot x 0x48)
+SEQ_S = 0x24067000
+set_ratio(SEQ_S, 5, 4, slot=1)
+e.w32(SEQ_S + 0xC20, SEQ_S + 0x320)
+check("ratio on pattern slot 1, slot 0 playing: stock (240)", ticks(SEQ_S, 240) == 240)
+e.w32(SEQ_S + 0xC20, SEQ_S + 0x320 + 0x48)
+check("... slot 1 playing: 5:4 (192)", ticks(SEQ_S, 240) == 192, ticks(SEQ_S, 240))
+set_ratio(SEQ_S, 3, 2, slot=0)
+e.w32(SEQ_S + 0xC20, SEQ_S + 0x320)
+check("... slot 0 with its own 3:2 (160), slot 1 keeps 5:4", ticks(SEQ_S, 240) == 160 and (
+      e.w32(SEQ_S + 0xC20, SEQ_S + 0x368) or ticks(SEQ_S, 240) == 192))
+set_val(SEQ_S, 1, P_PGM, 7)
+set_ratio(SEQ_S, 1, 1, slot=1)
+check("an entry at 1:1 with a program is kept (slot 1 still found)", ticks(SEQ_S, 240) == 240 and set_val(SEQ_S, 1, P_PGM, 0))
+set_ratio(SEQ_S, 1, 1, slot=0)
+e.w32(SEQ_S + 0xC20, 0)
 
 # ---- Step Count snapping ----
 check("unit 5:4 = 5, 6:4 = 3, 4:4 = 1, 1:3 = 1, 16:12 = 4",
@@ -113,18 +136,23 @@ check("Step Count with unit 1 is untouched", snap(1, 13, 12) == 13)
 # ---- the rows ----
 for lst, tail, name in ((0x080EEF28, 0x6B, "Normal"), (0x080EEEE0, 0x7A, "MIDI")):
     ids = struct.unpack("<9H", at(lst, 18))
-    check(f"{name} settings list: Duty, Quant, Launch, Realign, Ratio N, Ratio D, Step Mode, {tail:#x}, end (8 rows)",
-          ids == (0x49, 0x46, P_L, P_R, P_N, P_D, 0x88, tail, 0), [hex(i) for i in ids])
+    check(f"{name} Seq tab: Duty, Quant, Launch, Realign, Step Mode, {tail:#x}, end (Ratio moved to the pattern tabs)",
+          ids == (0x49, 0x46, P_L, P_R, 0x88, tail, 0, 0, 0), [hex(i) for i in ids])
+ids = struct.unpack("<8H", at(0x080EEE98, 16))
+check("pattern tabs A - D: Step Len, Ratio N, Ratio D, Step Count, Direction, PGM, Bank, end",
+      ids == (0x85, P_N, P_D, P_COUNT, P_DIR, P_PGM, P_BANK, 0), [hex(i) for i in ids])
 regs.clear()
 lists.clear()
 e.call(e.sym["seqmod_register"], 0x24050000)
-check("registered: Ratio N / Ratio D, integers 1..16, saved as rationum / ratioden; the Event editor's REP: 1..8",
-      [r[:5] for r in regs] == [(P_N, 1, "Ratio N:", 1, 16), (P_D, 1, "Ratio D:", 1, 16), (0x193, 1, "REP:", 1, 8)],
+check("registered: Ratio N / D 1..16, PGM 0..128, Bank 0..128, the ratio marker 0..1, the Event editor's REP: 1..8",
+      [r[:5] for r in regs] == [(P_N, 1, "Ratio N:", 1, 16), (P_D, 1, "Ratio D:", 1, 16), (P_PGM, 1, "PGM:", 0, 128),
+                                (P_BANK, 1, "Bank:", 0, 128), (P_RFMT, 1, "RFmt:", 0, 1), (0x193, 1, "REP:", 1, 8)],
       regs)
-check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden", "ratchetui"])
+check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden", "pgm", "bank", "ratiopat", "ratchetui"])
 check("registered: Launch: Bar / Step / Cycle / Continue (launchmode), Realign: Off .. 16 bars (realign)",
       lists == [(P_L, "Launch:", ["Bar", "Step", "Cycle", "Continue"], "launchmode"),
-                (P_R, "Realign:", ["Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"], "realign")], lists)
+                (P_R, "Realign:", ["Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"], "realign"),
+                (P_DIR, "Direction:", ["Forward", "Reverse", "Ping-Pong", "Random"], "direction")], lists)
 
 # ---- the store: four layer stores 0x2c apart, items in RAM, as stock lays them out ----
 STORE0, ITEMS = 0x24040000, 0x24041000
@@ -148,17 +176,19 @@ def get(store, p):
 check("defaults hook at 0x08094426", at(0x08094426, 4) == bl(0x08094426, e.sym["seqmod_defaults"]))
 s0 = make_store(0, [])
 e.call(e.sym["seqmod_defaults"], s0, 0x7A, 0)
-check("defaults: stock's 0x7a = 0, then Ratio N = 1, Ratio D = 1, Launch = Bar, Realign = Off",
-      e.r16(s0 + 0xA) == 5 and (get(s0, 0x7A), get(s0, P_N), get(s0, P_D), get(s0, P_L), get(s0, P_R)) == (0, 1, 1, 0, 0))
+check("defaults: stock's 0x7a = 0, then Ratio 1:1, Launch Bar, Realign Off, PGM / Bank none, Forward, marker 0",
+      e.r16(s0 + 0xA) == 9 and [get(s0, p) for p in (0x7A, P_N, P_D, P_L, P_R, P_PGM, P_BANK, P_DIR, P_RFMT)]
+      == [0, 1, 1, 0, 0, 0, 0, 0, 0])
 
 # ---- the engine thunk: entered by the b.w at 0x0805ed64 with r2 = param, r5 = seq, the value at [sp + 0x28] ----
 check("engine loop @0x0805ed64 branches to seqmod_msg_thunk (+ nop)",
       at(0x0805ED64, 6) == bw(0x0805ED64, e.sym["seqmod_msg_thunk"]) + b"\x00\xbf")
 
 
-def msg(seq, param, value):
+def msg(seq, param, value, slot=0, layer=0):
     sp = STACK - 0x100
-    e.uc.mem_write(sp + 0x28, struct.pack("<i", value))
+    e.uc.mem_write(sp + 0x28, struct.pack("<iH", value, layer))
+    e.uc.reg_write(UC_ARM_REG_R3, slot)           # the slot the loop's search found
     e.uc.reg_write(UC_ARM_REG_SP, sp)
     e.uc.reg_write(UC_ARM_REG_R2, param)
     e.uc.reg_write(UC_ARM_REG_R5, seq)
@@ -179,6 +209,15 @@ msg(SEQ_C, P_D, 1)
 check("back to 1:1: stock", ticks(SEQ_C, 240) == 240)
 msg(SEQ_C, 0x1C0, 7)
 check("someone else's param: ignored", ticks(SEQ_C, 240) == 240)
+msg(SEQ_S, P_N, 3, slot=1, layer=1)
+msg(SEQ_S, P_D, 2, slot=1, layer=1)
+e.w32(SEQ_S + 0xC20, SEQ_S + 0x368)
+check("0c.6: a Ratio message for pattern B (slot 1) sets slot 1's ratio: 3:2 = 160 while it plays",
+      ticks(SEQ_S, 240) == 160, ticks(SEQ_S, 240))
+e.w32(SEQ_S + 0xC20, SEQ_S + 0x320)
+check("... and not slot 0's", ticks(SEQ_S, 240) == 240)
+msg(SEQ_S, P_N, 1, slot=1, layer=1)
+msg(SEQ_S, P_D, 1, slot=1, layer=1)
 sp = STACK - 0x100
 e.uc.reg_write(UC_ARM_REG_SP, sp)
 e.uc.reg_write(UC_ARM_REG_R2, 0x49)
@@ -192,9 +231,12 @@ e.uc.mem_write(REF, struct.pack("<HHH", 0, 0, 0x0123))          # a sequence cel
 
 
 def layout(n, d, counts, editing):
-    make_store(0, [(0x85, 10), (P_COUNT, counts[0]), (P_LAYER, editing), (P_N, n), (P_D, d)])
+    """the ratio n:d on the pattern being edited (0c.6), 1:1 on the others"""
+    make_store(0, [(0x85, 10), (P_COUNT, counts[0]), (P_LAYER, editing), (P_N, n if editing == 0 else 1),
+                   (P_D, d if editing == 0 else 1), (P_RFMT, 0)])
     for k in (1, 2, 3):
-        make_store(k, [(0x85, 10), (P_COUNT, counts[k]), (P_LAYER, 0), (P_N, 1), (P_D, 1)])
+        make_store(k, [(0x85, 10), (P_COUNT, counts[k]), (P_LAYER, 0), (P_N, n if k == editing else 1),
+                       (P_D, d if k == editing else 1), (P_RFMT, 0)])
 
 
 def ui(param, value):
@@ -221,18 +263,22 @@ check("nothing sent for a Step Count edit (stock sends it after)", not sent)
 
 layout(1, 1, [16, 16, 13, 3], 2)
 lay, val = ui(P_N, 5)
-check("Ratio N edit goes to layer 0 although pattern 3 is being edited", (lay, val) == (0, 5))
-check("Ratio N 5 (D 1): the four Step Counts 16 16 13 3 re-snap to 15 15 10 5", counts() == [15, 15, 10, 5], counts())
-check("... and each change is sent to the engine: (engine, cell 0x10203, 0x86, value, 0, layer)",
-      sent == [(0x2400A9C0, 0x10203, P_COUNT, 15, 0, 0), (0x2400A9C0, 0x10203, P_COUNT, 15, 0, 1),
-               (0x2400A9C0, 0x10203, P_COUNT, 10, 0, 2), (0x2400A9C0, 0x10203, P_COUNT, 5, 0, 3)],
-      [tuple(hex(x) for x in s) for s in sent])
+check("0c.6: a Ratio N edit goes to the pattern being edited (3, layer 2), as Step Len does", (lay, val) == (2, 5))
+check("Ratio N 5 (D 1) on pattern 3: only its Step Count re-snaps, 13 -> 10", counts() == [16, 16, 10, 3], counts())
+check("... sent to the engine for that layer only: (engine, cell 0x10203, 0x86, 10, 0, 2)",
+      sent == [(0x2400A9C0, 0x10203, P_COUNT, 10, 0, 2)], [tuple(hex(x) for x in s) for s in sent])
+check("... and the cell is marked per pattern (P_RFMT = 1 in pattern A's store)", get(STORE0, P_RFMT) == 1)
 layout(6, 1, [16, 16, 16, 16], 0)
 ui(P_D, 4)
-check("Ratio D 4 with N 6 (3:2): counts snap to 15", counts() == [15, 15, 15, 15], counts())
+check("Ratio D 4 with N 6 (3:2) on pattern 1: its count snaps to 15, the others stay", counts() == [15, 16, 16, 16], counts())
 layout(4, 1, [16, 13, 16, 16], 0)
 ui(P_D, 4)
 check("Ratio D 4 with N 4 (4:4): no snapping, nothing sent", counts() == [16, 13, 16, 16] and not sent)
+layout(5, 4, [16, 16, 16, 16], 1)
+check("Step Count 13 (down from 16) on pattern 2 snaps to pattern 2's own 5:4: 10", ui(P_COUNT, 13) == (1, 10))
+layout(1, 1, [16, 16, 16, 16], 3)
+check("PGM / Bank / Direction edits: the pattern being edited (4), value as given",
+      (ui(P_PGM, 12), ui(P_BANK, 3), ui(P_DIR, 2)) == ((3, 12), (3, 3), (3, 2)))
 
 # ---- stage 0c: the step grid (seqmod_snap_time, through the firmware's own __aeabi_ldivmod) ----
 from unicorn.arm_const import UC_ARM_REG_R1, UC_ARM_REG_R10
@@ -303,7 +349,7 @@ check("thunk: the step in sl and [sp + 0x2c], as stock leaves them",
 set_ratio(SEQ_G, 1, 1)
 
 # ---- stage 0d: a pattern change starts at the lane's own loop end (seqmod_pattern_time) ----
-from unicorn.arm_const import UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R6, UC_ARM_REG_R8
+from unicorn.arm_const import UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R6, UC_ARM_REG_R8, UC_ARM_REG_IP
 PAT = 0x24068000
 STOCK = -(1 << 63)
 
@@ -435,10 +481,14 @@ def notes(starts, stepmode=True):
     e.uc.mem_write(SEQ_E + 0x5E, bytes([1 if stepmode else 0]))
 
 
-def enter(idx, t, count):
+shown = {"m": None}
+
+
+def enter(idx, t, count, ctx=0, seq=None):
     e.w32(STACK, count)                          # the 5th argument: e.call starts with sp = STACK
-    e.call(e.sym["seqmod_step_enter"], SEQ_E, idx, t & 0xFFFFFFFF, t >> 32)
-    k = struct.unpack("<i", struct.pack("<I", r0()))[0]
+    e.w32(STACK + 4, ctx)                        # the 6th (0c.6): the player's engine context
+    e.call(e.sym["seqmod_step_enter"], seq or SEQ_E, idx, t & 0xFFFFFFFF, t >> 32)
+    k, shown["m"] = r0() & 0xFFFF, r0() >> 16       # 0c.7: the step to play | the step the cursor shows << 16
     return k, struct.unpack("<q", bytes(e.uc.mem_read(PAT_E + 0x38, 8)))[0], e.r32(PAT_E + 0x14)
 
 
@@ -456,6 +506,7 @@ enter(4, 960, 16)                                # 7:4 -> 1:1 is a step change: 
 e.w32(PAT_E + 0x14, 0)
 check("a plain step (not 0, nothing set): index kept, loop start and note pointer untouched",
       enter(5, 1200, 16)[0] == 5 and e.r32(PAT_E + 0x14) == 0)
+check("0c.7: Forward, the cursor shows the player's own step", shown["m"] == 5, shown)
 # Continue: launched with Launch = Continue at 5000 on a 1:1 16-step lane of 1/16: steps are 240 apart
 lane(SEQ_E, 1, 1, 16, -1)
 notes([0, 960, 2880, 5760, 9600, 14400])         # steps 0, 1, 3, 6, 10, 15
@@ -524,6 +575,175 @@ check("thunk: on to 0x0805ddd4 with r4 = r2 = the index, r3 = [sp + 0xc], sp, r7
       and e.uc.reg_read(UC_ARM_REG_R2) == 5 and e.uc.reg_read(UC_ARM_REG_R3) == 0xC0FFEE
       and e.uc.reg_read(UC_ARM_REG_SP) == sp and e.uc.reg_read(UC_ARM_REG_R7) == 16
       and e.uc.reg_read(UC_ARM_REG_R11) == SEQ_E)
+check("0c.7 thunk: ip = 0x5e000000 | the step the cursor shows (5, Forward)",
+      e.uc.reg_read(UC_ARM_REG_IP) == 0x5E000005, hex(e.uc.reg_read(UC_ARM_REG_IP)))
+
+# ---- SEQ 0c.6: PGM / Bank as a pattern starts (seqcore_step_enter with the player's engine context) ----
+posted = []
+e.stub(0x0804F504, lambda: posted.append((e.arg(0), struct.unpack("<6I", bytes(e.uc.mem_read(e.arg(1), 24))))))
+CTX, Q = 0x24050000, 0x24050000 + 0x15238
+base["ticks"] = 240
+lane(SEQ_E, 1, 1, 4, -1)
+notes([0, 960, 1920, 2880])                      # steps 0 .. 3
+e.uc.mem_write(SEQ_E + 0x44, b"\x01")           # MIDI Out on
+e.uc.mem_write(SEQ_E + 0x68, b"\x01\x03")       # port 1, channel 4 (3)
+set_val(SEQ_E, 0, P_PGM, 5)
+set_val(SEQ_E, 0, P_BANK, 2)
+posted.clear()
+enter(0, 0, 4, CTX)
+check("a start with PGM 5 / Bank 2: CC 0 = bank 1 (value 1 << 7, stock's CC 0x53) then the program 4 (0x55)",
+      posted == [(Q, (0x53, 0, 1, 3, 0, 1 << 7)), (Q, (0x55, 0, 1, 3, 4, 0))], posted)
+posted.clear()
+for i, t in ((1, 240), (2, 480), (3, 720), (0, 960), (1, 1200)):
+    enter(i, t, 4, CTX)
+check("the steps after it and the loop coming round: nothing more", not posted, posted)
+enter(0, 0, 4, CTX)
+check("a restart (time back to 0): sent again", len(posted) == 2, posted)
+posted.clear()
+enter(1, 240, 4, CTX)
+enter(0, 240 * 40, 4, CTX)
+check("a gap of more than two steps (stopped, launched again): sent again", len(posted) == 2, posted)
+posted.clear()
+e.w32(SEQ_E + 0xC20, SEQ_E + 0x368)              # pattern B (slot 1): no program there
+enter(1, 240 * 41, 4, CTX)
+check("pattern B starts, no program on it: nothing", not posted, posted)
+e.w32(SEQ_E + 0xC20, PAT_E)
+enter(2, 240 * 42, 4, CTX)
+check("... back to A: a start again, sent", len(posted) == 2, posted)
+posted.clear()
+set_val(SEQ_E, 0, P_BANK, 0)
+enter(0, 0, 4, CTX)
+check("Bank none: only the program", [m[1][0] for m in posted] == [0x55], posted)
+posted.clear()
+e.uc.mem_write(SEQ_E + 0x44, b"\x00")
+enter(0, 240 * 100, 4, CTX)
+enter(0, 0, 4, CTX)
+check("MIDI Out off: nothing", not posted, posted)
+e.uc.mem_write(SEQ_E + 0x44, b"\x01")
+enter(0, 240 * 100, 4, 0)
+check("no engine context: nothing (and no fault)", not posted)
+set_val(SEQ_E, 0, P_PGM, 0)
+del e.stubs[0x0804F504]
+
+# the program change itself: the dispatcher's table entry for 0x55, and its case run on a real builder
+check("MIDI dispatcher table entry 0x55 (@0x0804d040) -> seqmod_pgm_case",
+      struct.unpack("<I", at(0x0804D040, 4))[0] == e.sym["seqmod_pgm_case"] | 1)
+BUF, OWN = 0x24051000, 0x24052000
+sends = []
+e.stub(0x08044A0E, lambda: sends.append((e.arg(0), bytes(e.uc.mem_read(e.arg(1), 5)), e.arg(2), e.arg(3))))
+from unicorn.arm_const import UC_ARM_REG_R8
+
+
+def dispatch(entry, words):
+    e.uc.mem_write(BUF, bytes(8))
+    e.uc.mem_write(OWN + 0x68B, b"\x11\x00\x22")
+    sp = STACK - 0x200
+    e.uc.mem_write(sp + 0x48, struct.pack("<6I", *words))
+    for reg, v in ((UC_ARM_REG_SP, sp), (UC_ARM_REG_R8, BUF), (UC_ARM_REG_R7, OWN)):
+        e.uc.reg_write(reg, v)
+    sends.clear()
+    e.uc.emu_start(entry | 1, 0x0804D008, count=100_000)
+    return e.uc.reg_read(UC_ARM_REG_PC), list(sends), e.uc.reg_read(UC_ARM_REG_SP) == sp
+
+
+pc, out, sp_ok = dispatch(e.sym["seqmod_pgm_case"], (0x55, 0, 1, 5, 9, 0))
+check("pgm case: C5 09 (2 bytes) to the MIDI port 0x24002e88 with the dispatcher's flags, then on to 0x0804d008",
+      pc == 0x0804D008 and sp_ok and out == [(0x24002E88, bytes([0xC5, 9, 0, 0, 2]), 0x11, 0x22)], (hex(pc), out))
+pc, out, sp_ok = dispatch(0x0804CFCC, (0x53, 0, 1, 5, 0, 2 << 7))
+check("stock's CC case with what the bank sends (controller 0, value 2 << 7): B5 00 02",
+      pc == 0x0804D008 and out and out[0][1][:3] == bytes([0xB5, 0, 2]) and out[0][1][4] == 3, (hex(pc), out))
+del e.stubs[0x08044A0E]
+
+# ---- SEQ 0c.6: Direction (the mapped step's notes; the player's own index goes on forward) ----
+lane(SEQ_E, 1, 1, 4, -1)
+notes([0, 960, 1920, 2880])
+set_val(SEQ_E, 0, P_DIR, 1)
+
+
+def mapped(idx, t, cursor=True):
+    k, b0, n = enter(idx, t, 4)
+    if cursor:                                   # 0c.7: the cursor shows the step whose notes play
+        assert shown["m"] == (t - b0) // 240, (shown, t, b0)
+    return k, (t - b0) // 240, n
+
+
+enter(3, 0, 4)                                   # a start
+check("Reverse: index 0 plays step 3's notes (loop start t - 3 steps, pointer 3), the index stays 0",
+      mapped(0, 3840) == (0, 3, 3), mapped(0, 3840))
+check("Reverse: index 1 -> step 2, index 3 -> step 0", (mapped(1, 4080), mapped(3, 4560)) == ((1, 2, 2), (3, 0, 0)))
+set_val(SEQ_E, 0, P_DIR, 2)
+enter(0, 0, 4)                                   # a restart: the walk starts again
+walk = [mapped(i % 4, 240 * i)[1] for i in range(1, 9)]
+check("Ping-Pong over 4 steps: 0 1 2 3 2 1 0 1 2 (no step twice at the ends)", [0] + walk == [0, 1, 2, 3, 2, 1, 0, 1, 2],
+      [0] + walk)
+set_val(SEQ_E, 0, P_DIR, 3)
+rand = [mapped(i % 4, 240 * (20 + i))[1] for i in range(24)]
+check("Random: every step one of 0 .. 3, and not always the same", all(0 <= m < 4 for m in rand) and len(set(rand)) > 1,
+      rand)
+set_val(SEQ_E, 0, P_DIR, 0)
+mapped(1, 240 * 50, cursor=False)             # Forward: not re-laid, the loop start says nothing
+e.w32(PAT_E + 0x14, 0)
+check("back to Forward: a plain step is not re-laid", enter(2, 240 * 51, 4)[0] == 2 and e.r32(PAT_E + 0x14) == 0)
+check("... and the cursor shows the player's step again", shown["m"] == 2, shown)
+
+# ---- SEQ 0c.7: the step's own call (FUN_0805cda0: seq + 0x20 and the cursor message) gets the shown step ----
+check("step call @0x0805dddc -> seqmod_play_thunk", at(0x0805DDDC, 4) == bl(0x0805DDDC, e.sym["seqmod_play_thunk"]))
+got = []
+
+
+def fake_step():
+    sp_ = e.uc.reg_read(UC_ARM_REG_SP)
+    got.append((e.arg(0), e.arg(1), e.arg(2), e.arg(3), e.r32(sp_), sp_ % 8))
+    e.w32(e.arg(0) + 0x20, e.arg(2))             # as stock: the step into seq + 0x20
+
+
+e.stub(0x0805CDA0, fake_step)
+
+
+def step_call(k, ip):
+    got.clear()
+    e.w32(STACK, 0xC0FFEE)                       # the 5th argument, as the player stores it at [sp]
+    e.uc.reg_write(UC_ARM_REG_IP, ip)
+    e.call(e.sym["seqmod_play_thunk"], SEQ_E, 0x1111, k, 0x3333)
+    return got, e.r32(SEQ_E + 0x20)
+
+
+g, c = step_call(1, 0x5E000002)
+check("tagged: the step call gets step 2 (and seq, r1, r3, the 5th argument as they came, sp 8-aligned); "
+      "seq + 0x20 back to the player's 1 after it", g == [(SEQ_E, 0x1111, 2, 0x3333, 0xC0FFEE, 0)] and c == 1, (g, c))
+g, c = step_call(7, 0x12345678)
+check("no tag: as stock (step 7)", g == [(SEQ_E, 0x1111, 7, 0x3333, 0xC0FFEE, 0)] and c == 7, (g, c))
+del e.stubs[0x0805CDA0]
+
+# ---- SEQ 0c.6: a project from before keeps its ratio on every pattern (seqmod_migrate, at the upload's start) ----
+check("upload loop @0x0809cc84 calls seqmod_load_thunk", at(0x0809CC84, 4) == bl(0x0809CC84, e.sym["seqmod_load_thunk"]))
+APPC = 0x24020088 + 0x1C00
+
+
+def cell_stores(r, c, ratios, mark):
+    s0 = APPC + r * 0x370 + c * 0xB0
+    for k, (n, d) in enumerate(ratios):
+        items = 0x24053000 + (r * 5 + c) * 0x200 + k * 0x80
+        e.uc.mem_write(s0 + k * 0x2C, bytes(0x2C))
+        e.w32(s0 + k * 0x2C + 4, items)
+        ent = [(P_N, n), (P_D, d), (P_RFMT, mark if k == 0 else 0)]
+        e.uc.mem_write(s0 + k * 0x2C + 0xA, struct.pack("<HH", len(ent), 64))
+        for i, (p_, v) in enumerate(ent):
+            e.uc.mem_write(items + 8 * i, struct.pack("<HHi", p_, 0, v))
+    return s0
+
+
+old = cell_stores(0, 0, [(5, 4), (1, 1), (1, 1), (1, 1)], 0)
+new = cell_stores(1, 2, [(3, 2), (1, 1), (1, 1), (1, 1)], 1)
+plain = cell_stores(2, 1, [(1, 1)] * 4, 0)
+e.uc.reg_write(UC_ARM_REG_R10, 0x1234)
+e.call(e.sym["seqmod_load_thunk"])
+check("load thunk: sl = 0 after it (the instruction it replaced)", e.uc.reg_read(UC_ARM_REG_R10) == 0)
+check("an old project's 5:4 on A is copied to B - D, and the cell marked",
+      [(get(old + k * 0x2C, P_N), get(old + k * 0x2C, P_D)) for k in range(4)] == [(5, 4)] * 4 and get(old, P_RFMT) == 1)
+check("a cell already per pattern (marked): B - D left at 1:1",
+      [(get(new + k * 0x2C, P_N), get(new + k * 0x2C, P_D)) for k in range(4)] == [(3, 2)] + [(1, 1)] * 3)
+check("a 1:1 cell: nothing copied, marked", get(plain + 0x2C, P_N) == 1 and get(plain, P_RFMT) == 1)
 
 # SEQ 0b.7: the timing core is in bank 2, the thunks' wrappers in bank 1
 for f in ("snap_time", "pattern_time", "launch_time", "step_enter"):
@@ -538,7 +758,7 @@ for f in ("snap_time", "pattern_time", "launch_time", "step_enter"):
     e.stub(e.sym[f"seqcore_{f}"] & ~1, lambda f=f: called.append(f))
 check("bank 2 not live: the step snap leaves the time alone (958 stays 958)", grid(SEQ_E, 240, 137, 958) == 958)
 check("bank 2 not live: pattern change and launch as stock", ptime(SEQ_E, 4650) == STOCK and ltime(SEQ_E, 4650) == STOCK)
-check("bank 2 not live: a step keeps its index", enter(5, 1200, 7)[0] == 5)
+check("bank 2 not live: a step keeps its index", enter(5, 1200, 7)[0] == 5 and shown["m"] == 5, shown)
 check("bank 2 not live: nothing in seqcore was called", called == [], called)
 for f in ("snap_time", "pattern_time", "launch_time", "step_enter"):
     del e.stubs[e.sym[f"seqcore_{f}"] & ~1]
@@ -548,7 +768,7 @@ msg(SEQ_E, P_L, 0)
 
 # ---- ratchets (ratchet.c in bank 2; seqmod.c's wrappers and the three thunks in bank 1) ----
 STATE = BLOCK + 0x56800 + 0x3E110
-HITS = STATE + 2576                              # hits_used at 2568, hit[32] x 24 bytes from 2576 (seqmod.h)
+HITS = STATE + 2064                              # hits_used at 2056, hit[32] x 24 bytes from 2064 (seqmod.h, 0c.6 layout)
 FRAME, CLOCK, SEQ_R = 0x24072000, 0x24073000, 0x24066000
 from unicorn.arm_const import UC_ARM_REG_LR
 check("ratchet_note / ratchet_tick in bank 2", e.sym["ratchet_note"] >= 0x08100000 and e.sym["ratchet_tick"] >= 0x08100000)
@@ -583,7 +803,7 @@ e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)
 check("ratchet 4 on a 480-tick note: the note itself cut to 120", struct.unpack("<q", bytes(e.uc.mem_read(FRAME + 0x10, 8)))[0] == 120)
 check("... and 3 more hits 120 apart (10120, 10240, 10360), gate 120, same voice / chan / velocity",
       hits() == [(SEQ_R, 0xABC, 10000 + 120 * j, 120, 3, 90) for j in (1, 2, 3)], hits())
-check("hits_used = 3", e.r32(STATE + 2568) == 3)
+check("hits_used = 3", e.r32(STATE + 2056) == 3)
 # the note-off table and the firmware calls a hit makes, stubbed: sample offset = time - 10000 (a block from 10000)
 played, cut = [], []
 e.stub(0x0805CEF4, lambda: played.append((e.arg(1), e.arg(2), e.arg(3), *struct.unpack(
@@ -611,7 +831,7 @@ tick(SEQ_R, 10130)
 check("block to 10130: the hit at 10120 plays at sample 120 (voice, velocity 90, chan 3, 5th arg)",
       played == [(0xABC, 90, 120, 3, 0x55)], played)
 check("... its note-off booked: chan 3, voice, at 10120 + 120", offs(SEQ_R) == [(1, 3, 0xABC, 10240)], offs(SEQ_R))
-check("... and it is gone from the pending list (2 left, hits_used 2)", len(hits()) == 2 and e.r32(STATE + 2568) == 2)
+check("... and it is gone from the pending list (2 left, hits_used 2)", len(hits()) == 2 and e.r32(STATE + 2056) == 2)
 played.clear()
 tick(SEQ_R, 10250)
 check("block to 10250: the note still sounding (off at 10240) is cut first, then the hit at 10240 plays",
@@ -620,7 +840,7 @@ check("... the table holds the new hit's note-off only", offs(SEQ_R) == [(1, 3, 
 played.clear()
 tick(SEQ_R, 10360 + 481)
 check("a hit left more than 480 ticks behind (the transport stopped): dropped, not played", played == [] and hits() == [])
-check("hits_used back to 0", e.r32(STATE + 2568) == 0)
+check("hits_used back to 0", e.r32(STATE + 2056) == 0)
 duty(SEQ_R, 0.5)
 frame(3, 240)                                    # 480 ticks at Duty 50 %: the player gives 240
 e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)

@@ -194,13 +194,47 @@ int64_t seqcore_launch_time(seqmod_state_t *s, uint8_t *seq, int64_t now)
 typedef int (*list_get_fn)(void *list, uint32_t i, void *event);
 #define fw_list_get   ((list_get_fn)FN(0x08063d08))
 
-int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int count)
+
+/*
+ * SEQ 0c.6, per pattern (A - D): PGM, Bank and Direction, worked out as each step is entered.
+ * A pattern START: another slot than the last step's, or a restart (time went back, or more than two steps since the
+ * last step entered: it was stopped, or launched). Looping the same pattern is not a start.
+ * PGM / Bank: at a start, when the pattern has a program and the sequence's MIDI Out is on, Bank (CC 0, if set) then
+ * the Program Change go out on its channel, before the step's notes. Both join the engine's queue (ctx + 0x15238) as
+ * the note-on's 0x50 does (FUN_0805cef4): the bank as stock's own CC message, 0x53 (controller at +0x10, a 14-bit
+ * value at +0x14: the data byte is value >> 7), the program as type 0x55, which stock's dispatcher skips and
+ * seqmod_pgm_case (bank 1) sends as 0xC0 | channel, program.
+ * Direction: the player's own counter runs forward as stock (so the loop end, the wrap and a pattern change stay its);
+ * what changes is which step's notes are laid down: the loop start and the note pointer go to the mapped step, the
+ * way Launch Continue and Realign enter a step. Reverse plays step count - 1 - k; Ping-Pong walks 0 .. n-1 .. 1 from
+ * the pattern's start (no step played twice at the ends); Random any step.
+ */
+#define SEQ_MIDI_ON   0x44       /* MIDI Out on (param 0x6b != 0, or a MIDI-mode sequence) */
+#define SEQ_MIDI_PORT 0x68
+#define SEQ_MIDI_CHAN 0x69       /* 0 .. 15 */
+#define MSG_PGM       0x55
+#define QUEUE_OFF     0x15238u
+typedef void (*post_fn)(void *queue, const void *msg);
+#define fw_post ((post_fn)FN(0x0804f504))
+
+static void post(uint8_t *ctx, uint32_t type, const uint8_t *seq, uint32_t a, uint32_t b)
+{
+    uint32_t m[6] = {type, 0, seq[SEQ_MIDI_PORT], seq[SEQ_MIDI_CHAN], a, b};
+    fw_post(ctx + QUEUE_OFF, m);
+}
+
+#define MSG_CC        0x53
+
+/* Returns the player's step k (low half) and the step whose notes play, m (high half: the cursor shows it). */
+#define SHOWN(k, m)   ((int)(((uint32_t)(k) & 0xffffu) | ((uint32_t)(m) & 0xffffu) << 16))
+
+int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int count, uint8_t *ctx)
 {
     uint8_t *pat = *(uint8_t **)(seq + SEQ_PLAYING);
     if (!pat || count < 1)
-        return idx;
+        return SHOWN(idx, idx);
     int k = idx, enter = idx == 0;
-    int i = seqmod_lane_in(s, seq, 0);
+    int i = seqmod_lane_in(s, seq, 1);
     int64_t den, step;
     seqmod_step_in(s, &step, seq);
     int64_t num = step_exact(s, seq, (uint32_t)step, &den);
@@ -223,12 +257,43 @@ int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int 
             enter = 1;                                  /* Step Len changed: keep the index, re-lay for the new step */
         s->last[i].step = (int32_t)step;
     }
+    int m = k;                                          /* the step whose notes play */
+    if (i >= 0) {
+        unsigned slot = seqmod_slot_of(seq);
+        int32_t now = (int32_t)t, last = s->last[i].pgm_t, st = step > 0 && step < 0x7fffffff ? (int32_t)step : 240;
+        int fresh = s->last[i].pgm_slot != slot || now < last || now - last > 2 * st;
+        s->last[i].pgm_t = now;
+        s->last[i].pgm_slot = (uint8_t)slot;
+        s->last[i].walk = fresh ? 0 : (uint16_t)(s->last[i].walk + 1);
+        int e = seqmod_entry_in(s, seq, slot);
+        unsigned dir = e >= 0 ? s->ratio[e].dir : DIR_FWD;
+        if (fresh && e >= 0 && s->ratio[e].pgm && ctx && seq[SEQ_MIDI_ON]) {
+            if (s->ratio[e].bank)
+                post(ctx, MSG_CC, seq, 0, (uint32_t)(s->ratio[e].bank - 1u) << 7);
+            post(ctx, MSG_PGM, seq, s->ratio[e].pgm - 1u, 0);
+        }
+        if (dir == DIR_REV) {
+            m = count - 1 - k;
+        } else if (dir == DIR_PING) {
+            int period = 2 * count - 2, w = period > 0 ? s->last[i].walk % period : 0;
+            m = w < count ? w : period - w;
+        } else if (dir == DIR_RAND) {
+            uint32_t x = s->last[i].rnd ? s->last[i].rnd : (uint32_t)now * 2654435761u + 1u;
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+            s->last[i].rnd = x;
+            m = (int)(x % (uint32_t)count);
+        }
+        if (m < 0 || m >= count)
+            m = k;
+        if (dir != DIR_FWD)
+            enter = 1;                                  /* every step: the mapped step's notes */
+    }
     if (!enter || step <= 0)
-        return k;
-    int64_t into = (int64_t)k * step;                   /* where step k sits from the loop start, as the notes count */
+        return SHOWN(k, m);
+    int64_t into = (int64_t)m * step;                   /* where step k sits from the loop start, as the notes count */
     *(int64_t *)(pat + PAT_BASE) = t - into;
     uint32_t n = 0;
-    if (k > 0) {
+    if (m > 0) {
         struct { uint8_t type, cond; uint16_t chan; uint32_t start, len, id; uint16_t pitch, vel; uint32_t x; } ev;
         int steps = seq[SEQ_STEPMODE] != 0;
         while (fw_list_get(pat + PAT_LIST, n, &ev)
@@ -236,5 +301,5 @@ int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int 
             n++;
     }
     *(uint32_t *)(pat + PAT_INDEX) = n;
-    return k;
+    return SHOWN(k, m);
 }
