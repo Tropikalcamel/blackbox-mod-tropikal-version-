@@ -13,6 +13,9 @@ import sys
 from emu import Emu
 
 e = Emu("out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+fx2+munchi+master+fault+cave/BLACKBOX.bin", "out/cave.elf")
+e.uc.mem_map(0x38800000, 0x1000)                 # backup SRAM and its registers: b2_live() reads them
+e.uc.mem_map(0x58024000, 0x1000)
+e.call("b2_live", count=400_000_000)            # the position knobs' acceleration is in bank 2 (0c.5): one scan first
 
 VIEW, MARKERS, MSG = 0x24060000, 0x24068000, 0x24069000
 BL, TR, BR = VIEW + 0x950, VIEW + 0xC30, VIEW + 0xF10

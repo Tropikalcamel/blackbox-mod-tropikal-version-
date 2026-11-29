@@ -9,6 +9,10 @@
  * slice at 0 when beat one is later than that (otherwise the audio before it could not be played as a slice).
  * CPU: none on the audio side but the attack scan (chop_dsp.c); here one pass over at most 128 x 1024 hits when asked
  * (GUI task, ~1 M instructions, ~2 ms once).
+ *
+ * BANK 2 (SEQ 0c.5, for room in bank 1): every entry point here is called through its bank-1 stand-in in chopmode.c,
+ * which runs it only when b2_live() and hands it the SDRAM area (stretch.c's, in bank 1: bank 2 may not call the cave
+ * and has no RAM of its own). Without bank 2 ChopShop does nothing, as before: its attack scan (chop_dsp.c) was there.
  */
 #include <stdint.h>
 #include "chop.h"
@@ -208,9 +212,8 @@ int chop_random(int32_t *out, int want, const struct chop_job *j, uint32_t seed)
  * past a chop).
  */
 #include "stretch.h"
-struct str_bank *stretch_bank(void);
-void sel_ask_pad(int q);
-int sel_take_pad(int q, float *bpm, float *phase, unsigned *frate);
+void sel_ask_pad_b2(struct str_bank *b, int q);                                      /* clipsel2.c */
+int sel_take_pad_b2(struct str_bank *b, int q, float *bpm, float *phase, unsigned *frate);
 typedef int (*src_int_fn)(void *src);
 typedef void (*set_fn)(void *store, int param, int value);
 typedef void (*eng_param_fn)(uint32_t engine, uint32_t pad, int param, int value, int a, int b);
@@ -250,9 +253,8 @@ static int scanned(struct str_bank *b, int q, void *obj, int32_t upto)
     return b->cj.state == CHOP_DONE && b->cj.pad == q && b->cj.obj == obj && b->cj.len >= upto;
 }
 
-void chop_request(int q, int op, int unit, int want)
+void chop_request_b2(struct str_bank *b, int q, int op, int unit, int want)
 {
-    struct str_bank *b = stretch_bank();
     if (!b || q < 0 || q > 15 || op <= CHOP_OP_NONE || op > CHOP_OP_RANDOM)
         return;
     struct chop_run *r = &b->cr;
@@ -279,14 +281,13 @@ void chop_request(int q, int op, int unit, int want)
         return;
     }
     r->phase = CHOP_PH_TEMPO;
-    sel_ask_pad(q);
+    sel_ask_pad_b2(b, q);
 }
 
 /* a new sample on pad q: its last scan is the old file's, so the next Find / Random scans again (a re-roll would place
    the old file's beats: zero slices on a shorter file, glass 10-25) */
-void chop_forget(int q)
+void chop_forget_b2(struct str_bank *b, int q)
 {
-    struct str_bank *b = stretch_bank();
     if (b && b->cr.pad == q)
         b->cr.fpb = 0.0f;
     if (b && b->cj.pad == q) {
@@ -357,9 +358,8 @@ static const char *dice_frame(uint32_t seed, int t, char *buf)
 
 /* The Roll row's text for pad q: tumbling dice, "Rolling..", the result, then a resting die. ASCII only: the font
    draws 0x20..0x7f (research, 10-26). buf holds at least 16. */
-const char *chop_roll_text(int q, char *buf)
+const char *chop_roll_text_b2(struct str_bank *b, int q, char *buf)
 {
-    struct str_bank *b = stretch_bank();
     const struct chop_run *r = b ? &b->cr : 0;
     if (r && q == CHOP_ANY_PAD)
         q = r->pad;
@@ -452,9 +452,8 @@ static void with_tempo(struct str_bank *b, struct chop_run *r, int q, void *obj)
 /* The Tempo row went from code old to code new on pad q (the store already holds new). With this pad's detection in
    hand, chop again at the corrected tempo without the detector (Beats at once, Find / Random rescan); 0 = no detection
    to reuse: the caller requests a normal chop, whose detection then reads the new code. */
-int chop_retempo(int q, int old, int new_code)
+int chop_retempo_b2(struct str_bank *b, int q, int old, int new_code)
 {
-    struct str_bank *b = stretch_bank();
     if (!b || q < 0 || q > 15)
         return 0;
     struct chop_run *r = &b->cr;
@@ -471,9 +470,8 @@ int chop_retempo(int q, int old, int new_code)
     return 1;
 }
 
-void chop_poll(void)
+void chop_poll_b2(struct str_bank *b)
 {
-    struct str_bank *b = stretch_bank();
     if (!b)
         return;
     struct chop_run *r = &b->cr;
@@ -497,7 +495,7 @@ void chop_poll(void)
     if (r->phase == CHOP_PH_TEMPO) {
         float bpm, phase;
         unsigned frate;
-        int t = sel_take_pad(q, &bpm, &phase, &frate);
+        int t = sel_take_pad_b2(b, q, &bpm, &phase, &frate);
         if (!t)
             return;
         void *obj = pad_obj(b, q);

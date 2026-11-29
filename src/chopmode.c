@@ -50,12 +50,58 @@ typedef void (*app_post_fn)(uint8_t *queue, void *msg);
 #define P_CHOP_TEMPO 0x162      /* Tempo: 1/2, x1, x2 on the detected tempo (10-27: the detector can read a song at half time).
                                    No store entry of its own: kept in P_SEL_BEATS (chop.c), which Slicer pads never read */
 #define P_SEL_BEATS  0x15e
-int chop_retempo(int q, int old, int new_code);         /* chop.c */
+int chop_retempo(int q, int old, int new_code);         /* below: chop.c's, through bank 1 */
 #define MODE_SLICER  2
 #define POS_CHOP     3          /* the list position of ChopShop */
 
-void chop_request(int q, int op, int unit, int want);
-void chop_forget(int q);
+/* chop.c is in bank 2 (SEQ 0c.5). Its entry points, for bank 1: run only when b2_live(), handed stretch.c's area.
+   Without bank 2: no chop, the Roll row's resting die, and chop_retempo's "nothing to reuse". */
+struct str_bank;
+struct str_bank *stretch_bank(void);                    /* stretch.c */
+int b2_live(void);                                      /* cpu.c */
+void chop_request_b2(struct str_bank *b, int q, int op, int unit, int want);
+void chop_forget_b2(struct str_bank *b, int q);
+int chop_retempo_b2(struct str_bank *b, int q, int old, int new_code);
+void chop_poll_b2(struct str_bank *b);
+const char *chop_roll_text_b2(struct str_bank *b, int q, char *buf);
+
+static struct str_bank *chop_bank(void)                 /* 0 = leave it: no bank 2, or no area */
+{
+    return b2_live() ? stretch_bank() : 0;
+}
+
+void chop_request(int q, int op, int unit, int want)
+{
+    struct str_bank *b = chop_bank();
+    if (b)
+        chop_request_b2(b, q, op, unit, want);
+}
+
+void chop_forget(int q)
+{
+    struct str_bank *b = chop_bank();
+    if (b)
+        chop_forget_b2(b, q);
+}
+
+int chop_retempo(int q, int old, int new_code)
+{
+    struct str_bank *b = chop_bank();
+    return b ? chop_retempo_b2(b, q, old, new_code) : 0;
+}
+
+void chop_poll(void)                                    /* theme.c, every GUI frame */
+{
+    struct str_bank *b = chop_bank();
+    if (b)
+        chop_poll_b2(b);
+}
+
+const char *chop_roll_text(int q, char *buf)
+{
+    struct str_bank *b = chop_bank();
+    return b ? chop_roll_text_b2(b, q, buf) : "[:.:]";
+}
 
 /* the stock names (pointers read from the table at 0x080ec87c), ChopShop after Slicer */
 const char *const chop_mode_names[7] = {

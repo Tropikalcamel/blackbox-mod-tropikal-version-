@@ -93,7 +93,9 @@ while off < len(deployed) - 4:
                                                                  # to decode as a branch points nowhere near it)
             off += 4
             continue
-    off += 2
+    # any other 32-bit instruction is stepped over whole: its second half and the next one's first can decode as a
+    # branch (SEQ 0c.5, chop.c in bank 2: `sdiv r6, r3, r5; mls ...` read from +2 is `bl 0x0800c300`)
+    off += 4 if (h1 & 0xF800) in (0xE800, 0xF000, 0xF800) else 2
 check("no branch in bank 2 lands in the cave", not leaving, {hex(t): [hex(x) for x in sites] for t, sites in leaving.items()})
 check("...and none leaves bank 2 at all: it is leaf DSP, calling only itself", not outside,
       {hex(t): [hex(x) for x in sites] for t, sites in outside.items()})
