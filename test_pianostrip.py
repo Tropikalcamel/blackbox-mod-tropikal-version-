@@ -9,6 +9,7 @@ on the roll (FUN_080ba9ec), pf_set (pianofold.c: what Fold asks for), the drawin
 NOT run: the glass (how the strip and menus look, where the menus open, real touch timing), the app doing the edits.
 """
 import struct
+from unicorn.arm_const import UC_ARM_REG_R0
 import sys
 
 from emu import Emu
@@ -37,7 +38,8 @@ for a in (0x38800000, 0x58024000):
     e.uc.mem_map(a, 0x1000)
 e.uc.mem_map(SDRAM, 0xA0000)
 posted, cleared, folds = [], [], []
-e.stub(0x080AED14, lambda: posted.append(e.r16(e.arg(1))))
+full = []
+e.stub(0x080AED14, lambda: (posted.append(e.r16(e.arg(1))), full.append(bytes(e.uc.mem_read(e.arg(1), 0x18)))))
 for a in (0x0806381C, 0x08063814, 0x08097D48, 0x0808EA22, 0x0808E994, 0x0808EA7E, 0x0808F23C, 0x080AEAF8):
     e.stub(a, value=0)
 e.stub(0x080996B0, value=1)
@@ -202,6 +204,38 @@ msg(2, 0x27, 21030)
 check("BACK with EDIT's menu open: stays on the page, and the next frame closes it",
       key(0x0C, 21040) == [] and (e.w32(TICKS, 21050) or tick() or e.r8(V + 0xBC10 + 0x30) == 1))
 check("a message that is not the strip's goes on to stock", msg(1, 0x7F, 16000) is not None)
+
+# --- SEQ 0f: Clear double tap = one Undo (stock's, as the main page's UNDO) ---
+e.uc.mem_write(V + 0xB494, b"\x05\x01")                  # sequence 6 (index 5)
+full.clear()
+out1 = tap(ID + 2, 30000)
+check("Clear tapped once: its box opens, no Undo", e.r8(MENU + 0x1310 + 0x30) == 0 and 0x11E not in out1, out1)
+full.clear()
+out2 = tap(ID + 2, 30250)
+undo = [m for m in full if struct.unpack_from("<H", m)[0] == 0x11E]
+check("a second tap 250 ms later: the box closes and one UNDO (0x11e) goes up",
+      e.r8(MENU + 0x1310 + 0x30) == 1 and out2.count(0x11E) == 1 and e.r8(BTN + 2 * 0xB4 + 0x96) == 0, out2)
+check("... as the main page posts it: + 4 the click target, + 8 the sequence | 0x100, the rest 0",
+      bool(undo) and struct.unpack_from("<HHIHHIII", undo[0]) == (0x11E, 0, 0x080CFBA4, 0x105, 0, 0, 0, 0),
+      undo[0].hex() if undo else None)
+out3 = tap(ID + 2, 30450)
+check("a third tap right after: not a second Undo, the box opens again",
+      0x11E not in out3 and e.r8(MENU + 0x1310 + 0x30) == 0, out3)
+tap(ID + 2, 31500)
+check("two taps a second apart: open, close, no Undo", e.r8(MENU + 0x1310 + 0x30) == 1 and 0x11E not in posted)
+check("Copy's double tap still cuts after the kit rebuild", 0x29 in tap(ID + 1, 32000) and 0x28 in tap(ID + 1, 32200))
+tap(ID + 1, 33500)
+
+# --- the title bar is stock's (0f's roll-only double tap was too thin to tap twice: removed) ---
+vt_hit = struct.unpack_from("<I", img, 0x080F0764 - 0x08040000)[0]
+check("the screen root's hit test is stock's", vt_hit == 0x080AB5F3, hex(vt_hit))
+EVBTN = V + 0xB81C
+e.uc.mem_write(EVBTN + 0x96, b"\x01")                 # the Event bar on
+e.call(0x080C0480, V, 1)
+check("Event on: the strip above the 16 px band, the roll 48 .. 182", rect(R) == (0, 48, 320, 134), rect(R))
+e.uc.mem_write(EVBTN + 0x96, b"\x00")
+e.call(0x080C0480, V, 0)
+check("Event off: the roll 32 .. 182 over the strip", rect(R) == (0, 32, 320, 150), rect(R))
 
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)

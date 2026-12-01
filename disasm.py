@@ -3,7 +3,7 @@ import sys
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
 
 BASE = 0x08040000
-fw = open(__file__.rsplit("/", 1)[0] + "/firmware/BLACKBOX-3.1.9.bin", "rb").read()
+fw = open(__import__("os").path.join(__import__("os").path.dirname(__import__("os").path.abspath(__file__)), "firmware", "BLACKBOX-3.1.9.bin"), "rb").read()
 s, e = (int(x, 16) for x in sys.argv[1:3])
 md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
 for i in md.disasm(fw[s - BASE:e - BASE], s):

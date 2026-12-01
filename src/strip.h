@@ -1,0 +1,66 @@
+/*
+ * The bottom-strip kit (SEQ 0f): what every page's strip of four buttons is built from. The piano roll's
+ * (pianostrip.c) is the first; KEYS, MIX, FX, the Pads page and Song build theirs from the same pieces.
+ *
+ *   buttons   stock's button (FUN_080a3d34): a press posts type 1, a release type 2, its id at msg + 0xc, to the
+ *             parent's message handler, so the page's own handler sees them.
+ *   boxes     stock's menu (FUN_080bd2e4) as a small centred pop-up: one column of items, hidden until opened.
+ *   gestures  every strip follows the same rules (plan, 2026-11-30): tap = the main action or the next value;
+ *             double tap = the alternate (Copy -> Cut, Clear -> Undo); long press = the deeper one (Double ->
+ *             Import, knob -> reset); hold = live while held, snaps back on release.
+ *   hiding    stock's hidden flag (+ 0x30, FUN_080ae586): a hidden widget is not drawn and takes no touch.
+ *
+ * Geometry is stock's: y goes up, a page is 320 x 220 under the 20 px title bar (220 .. 240).
+ * GUI task only.
+ */
+#ifndef STRIP_KIT_H
+#define STRIP_KIT_H
+#include <stdint.h>
+
+struct rect { int32_t x, y, w, h; };
+
+#define STRIP_BTN_BYTES 0xb4                /* stock's button is 0xa0; room kept as pianostrip.c always had */
+#define STRIP_BOX_BYTES 0x1310              /* stock's menu */
+#define STRIP_H         32
+#define STRIP_BTN_W     80                  /* four across the page */
+#define STRIP_ROW_H     36                  /* a box's row: items ROW_H - 4 high */
+#define STRIP_BOX_W     (STRIP_BTN_W + 8)
+#define STRIP_TAP2_MS   400                 /* the second tap of a double tap comes within this */
+#define STRIP_LONG_MS   500                 /* a press held this long is a long press */
+
+#define W_HIDDEN        0x30                /* stock's widget flags */
+#define W_DIRTY         0x31
+#define BTN_PRESSED     0x96
+
+typedef uint8_t strip_btn[STRIP_BTN_BYTES];
+
+/* the time a button went down and its last tap, for the gestures */
+struct tap { uint32_t down, last; };
+
+uint32_t strip_now(void);                                   /* 1 ms ticks */
+
+/* n buttons, ids first_id .. first_id + n - 1, appended to the view's children (under menus and panels) */
+void strip_buttons(uint8_t *view, strip_btn *btn, int n, int first_id, const char *const *names);
+/* side by side from x, at y, STRIP_BTN_W x STRIP_H each */
+void strip_place(strip_btn *btn, int n, int32_t x, int32_t y);
+void strip_label(uint8_t *btn, const char *s);
+void strip_pressed(uint8_t *btn, int on);
+void strip_hide(uint8_t *w, int hidden);                    /* any widget */
+void strip_hide_all(strip_btn *btn, int n, int hidden);
+/* a widget and everything in its child list (a row of stock's header buttons) */
+void strip_hide_tree(uint8_t *w, int hidden);
+
+/* a box of n items (ids first_id ..), centred over area, at the front of the view, hidden */
+void strip_box(uint8_t *view, uint8_t *box, const char *const *items, int n, int first_id, struct rect area);
+int strip_box_open(const uint8_t *box);
+/* open or close a box and show its button down / up with it */
+void strip_box_show(uint8_t *box, uint8_t *btn, int open);
+
+/* gestures, on a button's press (type 1) and release (type 2) */
+void strip_down(struct tap *t, uint32_t now);
+int strip_long(const struct tap *t, uint32_t now);         /* on the release: it was held STRIP_LONG_MS or more */
+/* on the release: 1 = this is the second tap of a double tap. A third tap starts again (it is not a second
+   double tap), so tap, tap, tap = double, then single. */
+int strip_double(struct tap *t, uint32_t now);
+
+#endif
