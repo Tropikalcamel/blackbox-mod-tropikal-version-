@@ -78,6 +78,15 @@ PATCHES = [
     hook(0x080C17BA, 0x080BBBC4, "pf_pitch"),                   # BR: scale steps, re-centred detents
     hook(0x080C08B8, 0x080BD5B8, "pf_menu_add"),                # EDIT: + Fold Notes, Fold Scale (5 per column)
     (0x080F1688, word(0x080C0A41), word(sym["pf_view_msg"] | 1)),
+    # Piano roll strip (src/pianostrip.c, SEQ 0c.8): the roll's rect, from the view constructor and both halves of
+    # the bottom-16 px shrink (FUN_080c0480), loses its bottom 32 px to the strip once the strip is built
+    *[hook(at, 0x080BB388, "ps_roll_rect") for at in (0x080C04A2, 0x080C04D6, 0x080C064C)],
+    # ... a touch on the roll while one of its boxes is open closes the box and goes no further (the roll's vtable,
+    # slots 4 .. 6: down, move, up), and BACK there closes the box and stays on the page (the app's key handler)
+    (0x080F13EC, word(0x080BA631), word(sym["ps_roll_down"] | 1)),
+    (0x080F13F0, word(0x080BB571), word(sym["ps_roll_move"] | 1)),
+    (0x080F13F4, word(0x080BC581), word(sym["ps_roll_up"] | 1)),
+    hook(0x080A23CC, 0x080A2E60, "ps_key"),
     # Pitch range 1..127 (stock 24..96 = C1..C7): Keys min base, the vertical scroll widget's count (unread: kept
     # in step), the pitch knob's count, the scroll bar's range, the drag scroll's top (0x61 - rows -> 0x80 - rows)
     (0x080BA0C2, bytes.fromhex("1823"), bytes.fromhex("0123")),

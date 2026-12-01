@@ -168,8 +168,8 @@ static int index_of(uint8_t *roll, int pitch)
     return i;
 }
 
-/* mode 0 off, 1 notes, 2 scale */
-static void pf_set(uint8_t *roll, int mode)
+/* mode 0 off, 1 notes, 2 scale (also pianostrip.c's Fold menu) */
+void pf_set(uint8_t *roll, int mode)
 {
     if (mode == 2 && roll[PADS])
         mode = 0;
@@ -206,8 +206,12 @@ void pf_tap(uint8_t *roll)
 /* The roll's per-frame tick (vtable 0x080f13dc slot 0). Folded, a drag scrolls the fold list: stock's own tick runs
    with the fold index in the base's place and no lower limit, and its result goes to the fold scroll. Unfolded, the
    view is kept inside the pitch range (a pinch or the auto-fit can push it out). */
+void ps_tick(uint8_t *roll);                    /* pianostrip.c */
+int ps_msg(uint8_t *view, const uint16_t *msg);
+
 void pf_tick(uint8_t *roll, uint8_t *dirty)
 {
+    ps_tick(roll);                              /* the strip: built on the first frame, labels kept in step */
     int base = BASE, moved;
     if (roll[FOLD] && (uint8_t)(roll[TOUCH] - 2) < 3) {
         int min = MIN_BASE;
@@ -316,6 +320,8 @@ void pf_menu_add(uint8_t *menu, const char *label, int id, int style)
 /* The view's notify handler (vtable 0x080f1658 + 0x30, FUN_080c0a40): our two entries. */
 int pf_view_msg(uint8_t *view, const uint16_t *msg)
 {
+    if (ps_msg(view, msg))                      /* the strip's buttons and menus */
+        return 0;
     unsigned id = msg[6];                       /* a button's id, in types 1 (press) and 2 (click) */
     if ((unsigned)(msg[0] - 1) > 1 || (id != ID_NOTES && id != ID_SCALE))
         return fw_view_msg(view, msg);

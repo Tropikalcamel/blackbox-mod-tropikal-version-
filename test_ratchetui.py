@@ -161,14 +161,35 @@ check("bl @0x080aab6e goes to ratchet_place", bytes(e.uc.mem_read(0x080AAB6E, 4)
 placed = []
 e.stub(0x080AFEB2, lambda: placed.append((e.arg(0), struct.unpack("<iiii", bytes(e.uc.mem_read(e.arg(1), 16))))))
 RECT = 0x24071000
-e.uc.mem_write(RECT, struct.pack("<iiii", 100 + 160, 200, 160, 40))   # as the layout hands it: x + w/2 already
+e.uc.mem_write(RECT, struct.pack("<iiii", 100 + 160, 200, 160, 40))   # as the layout hands it: x + w/2, the upper row's y
+e.uc.mem_write(PANEL + 0x318 + 4, struct.pack("<iiii", 100, 157, 160, 40))  # VEL, placed before: its row's y = 157
 e.uc.mem_write(PANEL + 0x5F8 + 0x32, b"\x03")                        # the layout's anchor for it: right
 e.call("ratchet_place", PANEL + 0x5F8, RECT)
-check("REP placed from 18 px before the bar's middle (260 - 18 = 242), same y, w, h",
-      placed == [(PANEL + 0x5F8, (242, 200, 160, 40))], placed)
-check("... left-aligned (anchor 1), not right-aligned over PLAY", e.r8(PANEL + 0x5F8 + 0x32) == 1)
+check("REP placed from 18 px before the bar's middle (260 - 18 = 242), on VEL's y (157), same w, h",
+      placed == [(PANEL + 0x5F8, (242, 157, 160, 40))], placed)
+check("... bottom-left like VEL (anchor 2), not right-aligned over PLAY", e.r8(PANEL + 0x5F8 + 0x32) == 2)
 check("... and the rect given back as it came (PLAY's placement reads it next)",
       struct.unpack("<iiii", bytes(e.uc.mem_read(RECT, 16))) == (260, 200, 160, 40))
+
+# The real thing, on the unit's own rect: stock's panel layout (FUN_080aaada, called at 0x080c0678 with
+# {x, y, 320, 16}) and stock's readout placement (FUN_080afeb2), with ratchet_place in between. The stub above hid
+# where REP lands: 0c.8 drew it above VEL / PLAY and 0c.9 below the 16-px bar (gone), both with that check passing.
+# What is read: each readout's text rect at +0xf8 {x, y, w, h}, set by the placement for anchors 1 - 4.
+del e.stubs[0x080AFEB2]
+e.stub(0x080AEC44)                                   # child-list append: nothing to draw here
+VEL_W, REP_W, PLAY_W = PANEL + 0x318, PANEL + 0x5F8, PANEL + 0x8D8
+for bx, by in ((0, 0), (0, 166)):                    # the bar where the view puts it, and anywhere else
+    e.uc.mem_write(PANEL, bytes(0xC00))
+    e.uc.mem_write(RECT, struct.pack("<iiii", bx, by, 320, 16))
+    e.call(0x080AAADA, PANEL, RECT)
+    vel, rep, play = (struct.unpack("<iiii", bytes(e.uc.mem_read(w + 0xF8, 16))) for w in (VEL_W, REP_W, PLAY_W))
+    at = f"bar at y {by}"
+    check(f"{at}: REP's text on VEL's and PLAY's line", rep[1] == vel[1] == play[1], (vel, rep, play))
+    check(f"{at}: ... and inside the 16-px bar, where the screen shows it", by <= rep[1] < by + 16, rep)
+    check(f"{at}: ... between VEL (left) and PLAY (right), about the middle", vel[0] < rep[0] < bx + 160 < play[0] + play[2]
+          and abs(rep[0] + 18 - (bx + 160)) <= 12, (vel, rep, play))
+    check(f"{at}: ... REP bottom-left like VEL, the panel's rect untouched",
+          e.r8(REP_W + 0x32) == 2 and struct.unpack("<iiii", bytes(e.uc.mem_read(RECT, 16))) == (bx, by, 320, 16))
 
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)

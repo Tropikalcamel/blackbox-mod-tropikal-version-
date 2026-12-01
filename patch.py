@@ -32,6 +32,13 @@ for name in names:
         data[o:o + len(new)] = new
         print(f"{name}: {addr:#010x} {old.hex()} -> {new.hex()}")
 
+# The SD installer says "unable to verify" (yet installs) whenever the image's size is 31 mod 32: its last 32-byte
+# flash word one byte short. Seen with 0b (0xBF1BF), 0c.3's long build (0xBFC1F), 0c.8 and 0c.9 (0xBE5FF); every
+# image of another size verified. Four erased-flash bytes move it to 3 mod 32, a size that has always verified.
+if len(data) % 32 == 31:
+    data += b"\xff" * 4
+assert len(data) % 32 != 31 and BASE + len(data) <= 0x080FFC00, "image size the installer will not verify"
+
 out_dir = os.path.join(ROOT, "out", "+".join(names))
 os.makedirs(out_dir, exist_ok=True)
 out = os.path.join(out_dir, "BLACKBOX.bin")

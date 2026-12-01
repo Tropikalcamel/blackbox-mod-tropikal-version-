@@ -138,7 +138,7 @@ int b2_live(void);               /* cpu.c: is bank 2, where prism_block lives, t
 #define PRISM_MEM   (*(volatile uint32_t *)0x38800f70u)
 #define PRISM_CHECK (*(volatile uint32_t *)0x38800f74u)
 #define PRISM_KEY   0x5052534du
-#define EXTRA_BYTES 0x3f110u      /* behind Prism's: (+ 0x1000 at 0x3e110: seqmod.c's state, SEQMOD_OFFSET) (+ 0x10 at 0x3e100: stretch.c's pointer word, STR_PTR_OFFSET) lfo.c's state (0x1000), usbdev.c's audio ring (0x6000), filter.c's S950 bank (0x4000), insert.c's bank (0x22000), comp.c's clipper (0x100), the EQ screen's RTA (0x10000, rta.h), the filter's switch crossfade (0x1000, filter.h) */
+#define EXTRA_BYTES 0x42110u      /* behind Prism's: (+ 0x3000 at 0x3f110: pianostrip.c's buttons and menus, STRIP_OFFSET) (+ 0x1000 at 0x3e110: seqmod.c's state, SEQMOD_OFFSET) (+ 0x10 at 0x3e100: stretch.c's pointer word, STR_PTR_OFFSET) lfo.c's state (0x1000), usbdev.c's audio ring (0x6000), filter.c's S950 bank (0x4000), insert.c's bank (0x22000), comp.c's clipper (0x100), the EQ screen's RTA (0x10000, rta.h), the filter's switch crossfade (0x1000, filter.h) */
 
 /* which master page the knob screen shows, and whether it is showing one (backup SRAM, next to munchi's words) */
 struct master_ui {
@@ -497,6 +497,7 @@ void master_alloc(int *line, int floats)
         *(volatile uint32_t *)(mem + PRISM_BYTES + 0x2d000u) = 0;   /* comp.c's clipper */
         *(volatile uint32_t *)(mem + PRISM_BYTES + 0x2d100u) = 0;   /* rta_dsp.c */
         *(volatile uint32_t *)(mem + PRISM_BYTES + 0x3e110u) = 0;   /* seqmod.c */
+        *(volatile uint32_t *)(mem + PRISM_BYTES + 0x3f110u) = 0;   /* pianostrip.c: built again on the first frame */
     }
     stretch_alloc(mem ? (uint8_t *)mem : 0);                 /* stretch.c: its own allocation, after this one */
 }
