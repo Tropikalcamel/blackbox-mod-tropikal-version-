@@ -98,7 +98,7 @@ struct strip {
     uint8_t close;                                /* BACK asked (app task): close the boxes, show it all */
     uint8_t eat;                                  /* a roll touch that closed a box: its move / up are not the roll's */
     strip_btn btn[BUTTONS];
-    uint8_t menu[MENUS][STRIP_BOX_BYTES];
+    strip_menu menu[MENUS];
     struct tap tap[BUTTONS];
 };
 _Static_assert(sizeof(struct strip) <= 0x3000, "master.c's EXTRA_BYTES gives the strip 0x3000");
@@ -136,7 +136,7 @@ static void stock(uint8_t *view, unsigned id)
 
 static void undo(uint8_t *view)
 {
-    uint16_t m[12] = {E_UNDO};                    /* as FUN_080b4dec posts UNDO's release */
+    uint16_t m[12] __attribute__((aligned(4))) = {E_UNDO};                  /* as FUN_080b4dec posts UNDO's release */
     *(uint32_t *)(m + 2) = MSG_TARGET;
     m[4] = (uint16_t)(view[VIEW_SEQ] | 0x100);
     fw_post(view, m);

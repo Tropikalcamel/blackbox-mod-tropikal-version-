@@ -325,7 +325,7 @@ def slot_b(target, slot, source, amount):
 def layer_param(off, layer, base=0.5):
     """Give the layer's parameter object a base value and limits 0..1, as stock's copy would."""
     p = PADB + off + layer * 0x410
-    b = 0x2406F000 + layer * 0x40 + off // 4
+    b = 0x2406F000 + layer * 0x40 + (off // 4 & ~3)   # word-aligned, as stock's are: it reads + 4 with vldr
     e.uc.mem_write(b + 4, struct.pack("<f", base))
     e.w32(p, b)
     e.uc.mem_write(p + 4, struct.pack("<f", 1.0))

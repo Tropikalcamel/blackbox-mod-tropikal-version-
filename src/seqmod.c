@@ -84,6 +84,14 @@ typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int z
 #define P_BANK        0x18a      /* Bank per pattern (0c.6): CC 0 before the program; free id, as P_LAUNCH */
 #define P_DIR         0x18b      /* Direction per pattern (0c.6): Forward / Reverse / Ping-Pong / Random */
 #define P_RFMT        0x192      /* in pattern A's store: 1 = the ratio is per pattern (0c.6 or later) */
+#define P_HOLD        0x165      /* 0g: the SEQS page's holds, app -> engine only (never stored or registered) */
+#define P_ROLE        0x163      /* 0g: the sequence's role (Mode Matrix), saved as "role"; 0k: per pattern (A .. D) */
+#define P_MSEQ        0x181      /* 0i: the Mode Matrix's master: sequence 1..16, its pattern A..D, the circle the others
+                                    follow (Off / 4th / 5th): GEN's constraints. Every pattern store has them; Seq 1's
+                                    are the project's (0k: per pattern, as the roles). Free ids (test_param_ids.py; not
+                                    0x19f: master.c's P_PR_FX block) */
+#define P_MPAT        0x182
+#define P_CIRCLE      0x183
 #define P_STEP_COUNT  0x86
 #define P_LAYER       0xc0       /* in layer 0: the pattern being edited */
 #define TYPE_INT      1          /* as chopmode.c's Roll */
@@ -96,7 +104,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
 #define SEQMOD_BYTES  0x1000u
-#define MAGIC         0x53514d38u            /* "SQM8": ratio and program per pattern slot */
+#define MAGIC         0x53514d39u            /* "SQM9": + the SEQS page's holds per lane (0g) */
 
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
 
@@ -198,6 +206,21 @@ int seqmod_snap(unsigned unit, int count, int old)
 static const char *const launch_names[LAUNCH_MODES] = {"Bar", "Step", "Cycle", "Continue"};
 static const char *const realign_names[REALIGNS] = {"Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"};
 static const char *const dir_names[DIRS] = {"Forward", "Reverse", "Ping-Pong", "Random"};
+const char *const seqmod_role_names[13] = {"None", "Chords", "Bass", "Melody", "Perc", "Kick", "Snare", "Hihat",
+                                           "Clap", "Acid", "Pad", "Drone", "Glitch"};
+static const char *const mpat_names[4] = {"A", "B", "C", "D"};
+static const char *const circle_names[3] = {"Off", "4th", "5th"};
+/* The Mode Matrix's rows (seqpage.c): one registered list per sequence, label "Seq n:", never stored - each row is
+   its sequence's P_ROLE in the pattern the matrix shows. Ids free in stock's registry and ours (test_param_ids.py). */
+const uint16_t seqmod_role_rows[16] = {0x14e, 0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x155,
+                                       0x156, 0x157, 0x158, 0x159, 0x15a, 0x15b, 0x15f, 0x160};
+static const char *const row_xml[16] = {"mmrow1", "mmrow2", "mmrow3", "mmrow4", "mmrow5", "mmrow6", "mmrow7", "mmrow8",
+                                        "mmrow9", "mmrow10", "mmrow11", "mmrow12", "mmrow13", "mmrow14", "mmrow15",
+                                        "mmrow16"};        /* never stored (no store entry): unique, as every xml name
+                                                              is (test_prism.py) */
+static const char *const row_labels[16] = {"Seq 1:", "Seq 2:", "Seq 3:", "Seq 4:", "Seq 5:", "Seq 6:", "Seq 7:",
+                                           "Seq 8:", "Seq 9:", "Seq 10:", "Seq 11:", "Seq 12:", "Seq 13:", "Seq 14:",
+                                           "Seq 15:", "Seq 16:"};
 
 void seqmod_register(void *table)                     /* from comp_register, with the other registrations */
 {
@@ -209,6 +232,12 @@ void seqmod_register(void *table)                     /* from comp_register, wit
     fw_register_num(table, P_BANK, TYPE_INT, "Bank:", 0, 128, "bank");       /* 0 = none */
     fw_register_list(table, P_DIR, "Direction:", dir_names, DIRS, "direction");
     fw_register_num(table, P_RFMT, TYPE_INT, "RFmt:", 0, 1, "ratiopat");      /* on no page: only saved and loaded */
+    fw_register_list(table, P_ROLE, "Role:", seqmod_role_names, 13, "role");
+    fw_register_num(table, P_MSEQ, TYPE_INT, "Master Seq:", 1, 16, "mastseq");
+    fw_register_list(table, P_MPAT, "Master Pat:", mpat_names, 4, "mastpat");
+    fw_register_list(table, P_CIRCLE, "Circle:", circle_names, 3, "circle");
+    for (int i = 0; i < 16; i++)
+        fw_register_list(table, seqmod_role_rows[i], row_labels[i], seqmod_role_names, 13, row_xml[i]);
     fw_register_num(table, P_RATCHET, TYPE_INT, "REP:", 1, RATCHET_MAX, "ratchetui");   /* ratchetui.c's readout; the colon makes
                                                                                  the label small, as VEL: / PLAY: */
 }
@@ -225,6 +254,10 @@ void seqmod_defaults(void *store, int param, int value)
     fw_store_add(store, P_BANK, 0);
     fw_store_add(store, P_DIR, DIR_FWD);
     fw_store_add(store, P_RFMT, 0);
+    fw_store_add(store, P_ROLE, 0);
+    fw_store_add(store, P_MSEQ, 1);
+    fw_store_add(store, P_MPAT, 0);
+    fw_store_add(store, P_CIRCLE, 0);
 }
 
 /*
@@ -319,6 +352,17 @@ void seqmod_ratchet_load(uint8_t *event, const void *element)
    slot the loop found for it (low byte) | the message's layer << 8. */
 void seqmod_msg(uint8_t *seq, unsigned param, int value, unsigned where)
 {
+    if (param == P_HOLD) {                               /* 0g: Double / Half / Random held on the SEQS page */
+        volatile struct seqmod_state *s = state();
+        int i = seqmod_lane_in(s, seq, value != 0);
+        if (i < 0)
+            return;
+        unsigned old = s->last[i].hold, now = (unsigned)value & HOLD_ALL;
+        s->last[i].hold = (uint8_t)now;
+        if ((old & (HOLD_X2 | HOLD_HALF)) != (now & (HOLD_X2 | HOLD_HALF)) && !(now & (HOLD_X2 | HOLD_HALF)))
+            s->last[i].rephase = 1;                      /* back to its own speed: in phase again at the next step */
+        return;
+    }
     if (param == P_LAUNCH || param == P_REALIGN) {
         if (where >> 8)
             return;                                      /* the Seq tab's: pattern A's store (B - D carry defaults) */
@@ -339,7 +383,10 @@ void seqmod_msg(uint8_t *seq, unsigned param, int value, unsigned where)
 
 /* App task, from seqmod_layer_thunk, in the set handler's sequence branch before it stores `value` in a layer and
    sends it to the engine. Returns the layer (low word: Launch / Realign -> 0, else stock's 0xc0, the pattern being
-   edited) and the value to store (high word: Step Count snapped). A ratio change re-snaps that pattern's Step Count. */
+   edited; the Mode Matrix's settings -> the pattern the matrix shows, SEQ 0k) and the value to store (high word: Step
+   Count snapped). A ratio change re-snaps that pattern's Step Count. */
+unsigned sp_pattern(void);                            /* seqpage.c */
+
 static unsigned unit_of(const uint8_t *store)
 {
     return seqmod_unit(clamp16(fw_setting(store, P_RATIO_N)), clamp16(fw_setting(store, P_RATIO_D)));
@@ -348,7 +395,9 @@ static unsigned unit_of(const uint8_t *store)
 uint64_t seqmod_ui_set(uint8_t *store0, unsigned param, int value, const uint8_t *ref)
 {
     if (param == P_LAUNCH || param == P_REALIGN)
-        return (uint64_t)(uint32_t)value << 32;          /* one launch mode per sequence, like Duty Cycle */
+        return (uint64_t)(uint32_t)value << 32;          /* one per sequence, like Duty Cycle: pattern A's store */
+    if (param == P_ROLE || param == P_MSEQ || param == P_MPAT || param == P_CIRCLE)
+        return (uint64_t)(uint32_t)value << 32 | sp_pattern();   /* only the matrix edits them: its pattern's store */
     unsigned layer = (unsigned)fw_setting(store0, P_LAYER), k = layer & 0xffu;
     uint8_t *store = store0 + (k < LAYERS ? k : 0) * LAYER_SIZE;
     if (param == P_RATIO_N || param == P_RATIO_D) {

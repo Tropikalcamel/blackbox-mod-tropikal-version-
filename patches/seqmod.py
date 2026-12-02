@@ -3,7 +3,7 @@ registration hook registers Ratio N / D)."""
 import os
 import struct
 
-from thumb import ROOT, bl, bw, symbols
+from thumb import ROOT, bl, bw, symbols, word
 
 sym = symbols(os.path.join(ROOT, "out", "cave.elf"))
 
@@ -79,4 +79,22 @@ PATCHES += [
 PATCHES += [
     # the panel's layout: the RATCHET readout in the middle of the bottom row, not its right half
     (0x080AAB6E, bl(0x080AAB6E, 0x080AFEB2), bl(0x080AAB6E, sym["ratchet_place"])),
+]
+
+# SEQ 0g, the SEQS page (src/seqpage.c): a third side menu (All / Double / Half / Random) on the bottom-right knob
+PATCHES += [
+    (0x080F0E90, word(0x080B55F5), word(sym["sp_tick"] | 1)),        # the page's tick (slot 0): build, keep in step
+    (0x080F0EC0, word(0x080B4DED), word(sym["sp_msg"] | 1)),         # its message handler (slot 12): our buttons
+    (0x080F0EC4, word(0x080B5285), word(sym["sp_note"] | 1)),        # its notifications (slot 13): the knob
+]
+# ... and the Mode Matrix: SEQS on the SEQS page opens stock's settings list as the 16 sequences' roles
+PATCHES += [
+    (0x080A3292, bl(0x080A3292, 0x0809EAEC), bl(0x080A3292, sym["sp_seqs"])),          # the SEQS button
+    (0x0808BB44, bl(0x0808BB44, 0x080A7230), bl(0x0808BB44, sym["sp_list_cell"])),     # the list given its cell
+    (0x080A7314, bl(0x080A7314, 0x08098D40), bl(0x080A7314, sym["sp_rows"])),          # its rows
+    (0x080F00B4, word(0x080A7469), word(sym["sp_list_msg"] | 1)),                     # its row edits, tab taps
+    (0x080AB7B2, bl(0x080AB7B2, 0x0809BBF8), bl(0x080AB7B2, sym["sp_title"])),          # the title bar's text
+    # SEQ 0j: the pads' template, Main / Follow tabs (tapped); the knobs stay stock's, the title names the last
+    (0x080A7344, bl(0x080A7344, 0x080996B0), bl(0x080A7344, sym["sp_tabs"])),          # the tabs' labels
+    (0x080F00B8, word(0x080A789D), word(sym["sp_list_note"] | 1)),                    # its notifications: shown, knob
 ]

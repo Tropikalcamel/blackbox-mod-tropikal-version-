@@ -27,6 +27,10 @@
 #define RATCHET_MAX   8
 #define BANKS         3
 #define RATCHET_STALE 480        /* ticks: a hit this far behind the clock is dropped (the transport stopped) */
+#define HOLD_X2       1          /* SEQ 0g: the SEQS page's Double held: the lane plays at twice its speed */
+#define HOLD_HALF     2          /* Half held: half its speed (both: as it was) */
+#define HOLD_RAND     4          /* Random held: Direction Random */
+#define HOLD_ALL      7
 
 struct seqmod_state {
     uint32_t magic;
@@ -46,9 +50,12 @@ struct seqmod_state {
         int32_t step;                            /* the (rounded) step it last entered with; 0 = none yet */
         int32_t pgm_t;                           /* PGM (0c.6): the time of the last step entered (low 32 bits) */
         uint8_t pgm_slot;                        /* ... and the pattern slot it played; 0xff = none yet */
-        uint8_t _r;
+        uint8_t hold;                            /* SEQ 0g, the SEQS page held: HOLD_X2 | HOLD_HALF | HOLD_RAND */
         uint16_t walk;                           /* Direction: steps since the pattern started (Ping-Pong's position) */
         uint32_t rnd;                            /* Direction: Random's generator state */
+        uint8_t lastdir;                         /* the Direction of the last step entered (0g: a change re-enters) */
+        uint8_t rephase;                         /* a speed hold let go: the next running step goes back in phase */
+        uint8_t _r2[2];
     } last[LANES];
     uint32_t hits_used;                      /* ratchets: how many of hit[] are taken (a quick "none") */
     struct {                                 /* ratchets: a hit still to play, 2nd .. Nth of a note */
@@ -90,7 +97,17 @@ static inline int seqmod_entry_in(seqmod_state_t *s, const void *seq, unsigned s
 typedef int64_t *(*seqmod_step_ticks_fn)(int64_t *out, uint8_t *seq);
 #define seqmod_fw_step_ticks ((seqmod_step_ticks_fn)(0x0805cac0u | 1u))   /* stock: Step Len x 960, whole ticks */
 
-/* The ratio of the pattern a sequence is playing, 1:1 when it has none (or there is no state). */
+/* What the SEQS page holds on a lane (SEQ 0g): HOLD_* bits, 0 for none. */
+static inline unsigned seqmod_hold_in(seqmod_state_t *s, const void *seq)
+{
+    for (int i = 0; i < LANES; i++)
+        if (s->last[i].seq == seq)
+            return s->last[i].hold;
+    return 0u;
+}
+
+/* The ratio of the pattern a sequence is playing, 1:1 when it has none (or there is no state). A speed hold (0g) on
+   top: Double doubles N, Half doubles D, never reduced, so the stored ratio comes back exactly on release. */
 static inline void seqmod_ratio_in(seqmod_state_t *s, const void *seq, unsigned *n, unsigned *d)
 {
     *n = *d = 1u;
@@ -101,6 +118,11 @@ static inline void seqmod_ratio_in(seqmod_state_t *s, const void *seq, unsigned 
         *n = s->ratio[i].n;
         *d = s->ratio[i].d;
     }
+    unsigned h = seqmod_hold_in(s, seq);
+    if (h & HOLD_X2)
+        *n *= 2u;
+    if (h & HOLD_HALF)
+        *d *= 2u;
 }
 
 /* The step the player uses: stock's, then base x D / N rounded to the nearest tick. */
@@ -141,6 +163,9 @@ static inline int seqmod_lane_in(seqmod_state_t *s, const void *seq, int create)
         s->last[free_slot].pgm_slot = 0xff;
         s->last[free_slot].walk = 0;
         s->last[free_slot].rnd = 0;
+        s->last[free_slot].hold = 0;
+        s->last[free_slot].lastdir = DIR_FWD;
+        s->last[free_slot].rephase = 0;
         s->last[free_slot].seq = seq;
         return free_slot;
     }

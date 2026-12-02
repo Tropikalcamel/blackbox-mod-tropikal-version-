@@ -238,6 +238,13 @@ int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int 
     int64_t den, step;
     seqmod_step_in(s, &step, seq);
     int64_t num = step_exact(s, seq, (uint32_t)step, &den);
+    if (i >= 0 && s->last[i].rephase) {                 /* 0g: a speed hold let go */
+        s->last[i].rephase = 0;
+        int32_t st0 = step > 0 && step < 0x7fffffff ? (int32_t)step : 240;
+        int32_t gap = (int32_t)t - s->last[i].pgm_t;
+        if (s->last[i].pgm_t && gap >= 0 && gap <= 2 * st0)
+            s->last[i].pending = 1;                     /* running on: back in phase, as Launch Continue enters */
+    }
     if (i >= 0 && num > 0) {
         if (s->last[i].pending) {
             s->last[i].pending = 0;
@@ -267,6 +274,11 @@ int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int 
         s->last[i].walk = fresh ? 0 : (uint16_t)(s->last[i].walk + 1);
         int e = seqmod_entry_in(s, seq, slot);
         unsigned dir = e >= 0 ? s->ratio[e].dir : DIR_FWD;
+        if (s->last[i].hold & HOLD_RAND)
+            dir = DIR_RAND;                             /* 0g: Random held on the SEQS page */
+        if (dir != s->last[i].lastdir)
+            enter = 1;                                  /* 0g: a Direction change (back to Forward too) re-lays the step */
+        s->last[i].lastdir = (uint8_t)dir;
         if (fresh && e >= 0 && s->ratio[e].pgm && ctx && seq[SEQ_MIDI_ON]) {
             if (s->ratio[e].bank)
                 post(ctx, MSG_CC, seq, 0, (uint32_t)(s->ratio[e].bank - 1u) << 7);

@@ -215,6 +215,8 @@ Several of them hold the firmware's DSP against a build of the same C for the co
 for macOS). They test the new functions, not a full boot. The first power-on of any build is the real test.
 
 `ghidra/`, `disasm.py`, `findbl.py`, `findref.py` are the helpers used to find things in your own copy of the image.
+[research/gui-pages.md](research/gui-pages.md) is how a page plugs into stock's GUI: knobs, list rows, menus, draw order,
+and `preview.py`, which draws a page with stock's own code before it goes on the unit.
 
 ## What is and isn't in this repository
 

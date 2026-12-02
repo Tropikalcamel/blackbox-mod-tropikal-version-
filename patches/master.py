@@ -87,7 +87,6 @@ PATCHES = [
     (0x080F13F0, word(0x080BB571), word(sym["ps_roll_move"] | 1)),
     (0x080F13F4, word(0x080BC581), word(sym["ps_roll_up"] | 1)),
     hook(0x080A23CC, 0x080A2E60, "ps_key"),
-    # ... and (SEQ 0f) the screen root's hit test, to see a double tap on the title bar: roll only on / off
     # Pitch range 1..127 (stock 24..96 = C1..C7): Keys min base, the vertical scroll widget's count (unread: kept
     # in step), the pitch knob's count, the scroll bar's range, the drag scroll's top (0x61 - rows -> 0x80 - rows)
     (0x080BA0C2, bytes.fromhex("1823"), bytes.fromhex("0123")),

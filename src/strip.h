@@ -32,7 +32,11 @@ struct rect { int32_t x, y, w, h; };
 #define W_DIRTY         0x31
 #define BTN_PRESSED     0x96
 
-typedef uint8_t strip_btn[STRIP_BTN_BYTES];
+/* 4-aligned: stock writes a button's rect with strd, which faults on an unaligned address (SEQ 0g boot loop: seqpage.c's
+   buttons sat 41 bytes into its struct). The emulator does not trap that, so the alignment is in the type. */
+typedef uint8_t strip_btn[STRIP_BTN_BYTES] __attribute__((aligned(4)));
+typedef uint8_t strip_menu[STRIP_BOX_BYTES] __attribute__((aligned(4)));     /* a box (stock's menu): the same rule */
+_Static_assert(STRIP_BTN_BYTES % 4 == 0 && STRIP_BOX_BYTES % 4 == 0, "strip buttons and boxes keep 4-byte alignment in arrays");
 
 /* the time a button went down and its last tap, for the gestures */
 struct tap { uint32_t down, last; };
@@ -44,14 +48,23 @@ void strip_buttons(uint8_t *view, strip_btn *btn, int n, int first_id, const cha
 /* side by side from x, at y, STRIP_BTN_W x STRIP_H each */
 void strip_place(strip_btn *btn, int n, int32_t x, int32_t y);
 void strip_label(uint8_t *btn, const char *s);
+/* one button's rect, set as stock sets it: its set-rect also lays out the label (written straight in, the label is
+   never placed and the button draws blank: SEQ 0h's side menu) */
+void strip_rect(uint8_t *btn, struct rect r);
 void strip_pressed(uint8_t *btn, int on);
 void strip_hide(uint8_t *w, int hidden);                    /* any widget */
 void strip_hide_all(strip_btn *btn, int n, int hidden);
 /* a widget and everything in its child list (a row of stock's header buttons) */
 void strip_hide_tree(uint8_t *w, int hidden);
+/* a child of view moved to the front: drawn last (over what stock draws, e.g. a header's background), touched first */
+void strip_front(uint8_t *view, uint8_t *w);
 
 /* a box of n items (ids first_id ..), centred over area, at the front of the view, hidden */
 void strip_box(uint8_t *view, uint8_t *box, const char *const *items, int n, int first_id, struct rect area);
+/* ... at rect r, its items col_w wide (r.w = col_w + 8), one column of n, (r.h - 4) / n apart */
+void strip_box_at(uint8_t *view, uint8_t *box, const char *const *items, int n, int first_id, struct rect r, int col_w);
+/* item k of a box's n lit (the current one, as the piano roll's A - D shows its pattern); -1: none */
+void strip_box_current(uint8_t *box, int n, int k);
 int strip_box_open(const uint8_t *box);
 /* open or close a box and show its button down / up with it */
 void strip_box_show(uint8_t *box, uint8_t *btn, int open);

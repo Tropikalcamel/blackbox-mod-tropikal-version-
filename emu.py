@@ -1,14 +1,18 @@
 """Unicorn harness for running the patched image's functions against fake objects."""
+import bisect
+import ctypes
 import os
 import struct
 import subprocess
 import zlib
 
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB, Uc
+from capstone import CS_ARCH_ARM, CS_MODE_MCLASS, CS_MODE_THUMB, Cs
+from capstone import arm_const as cs_arm
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE, UC_MODE_THUMB, Uc
 from unicorn import arm_const
 from unicorn.arm_const import UC_CPU_ARM_MAX
-from unicorn.arm_const import (UC_ARM_REG_C1_C0_2, UC_ARM_REG_FPEXC, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
-                               UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP)
+from unicorn.arm_const import (UC_ARM_REG_C1_C0_2, UC_ARM_REG_CPSR, UC_ARM_REG_FPEXC, UC_ARM_REG_LR, UC_ARM_REG_PC,
+                               UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP)
 
 BASE = 0x08040000
 # The bank 2 payload the suites run against: the one programmed on the unit this tree is developed on, when there is
@@ -39,10 +43,31 @@ class _Stubs(dict):
         super().__setitem__(addr, fn)
 
 
+class AlignmentFault(Exception):
+    """An access the Cortex-M7 would answer with a UsageFault (CFSR UNALIGNED, 0x01000000) and Unicorn lets through."""
+
+
+# Instructions that need a word-aligned address on the M7 whatever the memory (ARMv7-M ARM A3.2.1): the multiples, the
+# doublewords and the FP loads and stores. The exclusives need natural alignment. Plain LDR / STR / LDRH / STRH may be
+# unaligned to Normal memory (stock relies on it); to Device and Strongly-ordered memory nothing may.
+_WORD_OPS = {getattr(cs_arm, f"ARM_INS_{n}") for n in (
+    "LDRD STRD LDM LDMDA LDMDB LDMIB STM STMDA STMDB STMIB PUSH POP "
+    "VLDMIA VLDMDB VSTMIA VSTMDB VPUSH VPOP VLDR VSTR FLDMIAX FLDMDBX FSTMIAX FSTMDBX").split()}
+_EXCL_OPS = {getattr(cs_arm, f"ARM_INS_{n}") for n in
+             "LDREX LDREXH LDREXD STREX STREXH STREXD LDAEX LDAEXH LDAEXD STLEX STLEXH STLEXD".split()}
+_PLAIN, _WORD, _EXCL = 0, 1, 2
+_IT_BITS = 0x0600FC00                                 # CPSR IT[1:0] (26:25), IT[7:2] (15:10)
+CAVE_END = 0x08100000                                 # bank 2 from here
+
+
 class Emu:
-    def __init__(self, image, elf):
-        self.sym = {l.split()[2]: int(l.split()[0], 16) for l in subprocess.run(
-            ["arm-none-eabi-nm", elf], capture_output=True, text=True, check=True).stdout.splitlines()}
+    def __init__(self, image, elf, align_check=True):
+        nm = [l.split() for l in subprocess.run(
+            ["arm-none-eabi-nm", elf], capture_output=True, text=True, check=True).stdout.splitlines()]
+        self.sym = {f[2]: int(f[0], 16) for f in nm if len(f) == 3}
+        code = sorted((int(f[0], 16), f[2]) for f in nm if len(f) == 3 and f[1] in "tT" and int(f[0], 16) >= 0x08000000)
+        self._code_at, self._code_name = [a for a, _ in code], [n for _, n in code]
+        self.cave_start = code[0][0] if code else CAVE_END
         self.uc = uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         uc.ctl_set_cpu_model(UC_CPU_ARM_MAX)          # needs FPv5 (vfma, vsel) like the Cortex-M7
         uc.mem_map(0x08000000, 0x200000)
@@ -71,6 +96,124 @@ class Emu:
         uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
         self.stubs, self.calls = _Stubs(uc), []
         self._primask_ops(image)
+        # Alignment (SEQ 0g's boot loop): the M7 faults on what Unicorn lets through. On by default; align_check=False
+        # only for a fault in stock code that is the test's own doing, and say so where it is used.
+        self.align_check, self.align_fault = align_check, None
+        if align_check:
+            self._cs = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_MCLASS)
+            self._akind, self._akind_text = {}, {}
+            self._align_hooks()
+            start = uc.emu_start
+
+            def emu_start(*a, **k):
+                """Raises the fault itself, not whatever the run went on to hit before the stop took."""
+                self.align_fault = None
+                try:
+                    start(*a, **k)
+                except Exception:
+                    if self.align_fault:
+                        raise self.align_fault from None
+                    raise
+                if self.align_fault:
+                    raise self.align_fault
+            uc.emu_start = emu_start                   # suites that call uc.emu_start themselves get it too
+
+    def where(self, pc):
+        """What an address is: 'stock firmware', or 'name+0x12 (cave)' / '(bank 2)'."""
+        if not 0x08000000 <= pc < 0x08200000:
+            return "not flash"
+        if pc < self.cave_start:
+            return "stock firmware"
+        i = bisect.bisect_right(self._code_at, pc) - 1
+        name = f"{self._code_name[i]}+0x{pc - self._code_at[i]:x}" if i >= 0 else "?"
+        return f"{name} ({'bank 2' if pc >= CAVE_END else 'cave'})"
+
+    def _align_hooks(self):
+        """A memory hook on every data access but the two that never meet the bug and are most of them: flash
+        (constants and literal pools, laid out by the compiler, and Normal memory) and the top 16 KB of the stack the
+        calls run on (sp is always word-aligned, locals are laid out by the compiler). Measured on test_master.py
+        they are 54% (stack) and 19% (flash) of all accesses. The hook is a raw ctypes callback, not uc.hook_add's
+        wrapper, and reads registers through uc_reg_read itself: the binding's own path costs ~3x as much per access.
+        Bytes, halfwords at even addresses and words at word addresses leave after the IT fix-up below; the rest
+        go to _align_slow.
+
+        The IT fix-up undoes a Unicorn 2.1 bug that any memory hook brings: to give the hook an exact PC it restores
+        the CPU state from the TB (cpu_restore_state), and inside an IT block that leaves the IT bits set in env,
+        where nothing clears them once the block ends. The next TB is then translated as if still in the IT block:
+        its instructions conditional, and no exit check after a code hook, so a stub's PC write is ignored and the
+        stubbed function's own body runs (test_clipsel.py: `strge` / `strlt` just before a `bl` to a stub). The
+        instructions left in the current block were translated with their conditions already, so clearing the bits
+        here changes nothing for them; a TB that ends inside the block writes the right state back itself. Accesses
+        outside the hooked ranges do not restore the state, so they need no fix-up."""
+        from unicorn.unicorn_py3.unicorn import HOOK_MEM_ACCESS_CFUNC, uclib
+        uch, rd, wr = self.uc._uch, uclib.uc_reg_read, uclib.uc_reg_write
+        cpsr = ctypes.c_uint32()
+        ref = ctypes.byref(cpsr)
+        slow = self._align_slow
+
+        def hook(_h, access, addr, size, _value, _user):
+            rd(uch, UC_ARM_REG_CPSR, ref)
+            if cpsr.value & _IT_BITS:
+                cpsr.value &= ~_IT_BITS
+                wr(uch, UC_ARM_REG_CPSR, ref)
+            if addr & (3 if size > 2 else size - 1):    # unaligned: an odd halfword, a word off 4
+                slow(access, addr, size)
+
+        self._align_cb = HOOK_MEM_ACCESS_CFUNC(hook)  # kept: the C side holds only the pointer
+        for begin, end in ((0, 0x07FFFFFF), (0x10000000, STACK - 0x4000 - 1), (STACK, 0xFFFFFFFF)):
+            self.uc._Uc__do_hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self._align_cb, begin, end)
+
+    def _align_slow(self, access, addr, size):
+        """An unaligned halfword or word: what the instruction is (decoded once per PC), and whether the M7 faults."""
+        try:
+            self._align_judge(access, addr, size)
+        except Exception as x:                         # a ctypes callback cannot raise: report it as the fault
+            self.align_fault = self.align_fault or x
+            self.uc.emu_stop()
+
+    def _align_judge(self, access, addr, size):
+        uc = self.uc
+        pc = uc.reg_read(UC_ARM_REG_PC)
+        kind = self._akind.get(pc)
+        if kind is None:
+            kind = self._akind[pc] = self._classify(pc)
+        if kind == _WORD:
+            why = "this instruction needs a word-aligned address"
+        elif kind == _EXCL and addr % size:
+            why = "an exclusive access needs natural alignment"
+        elif (0x40000000 <= addr < 0x60000000 or addr >= 0xE0000000) and addr & (min(size, 4) - 1):
+            why = "unaligned access to Device / Strongly-ordered memory"
+        else:
+            return                                     # plain LDR / STR / LDRH / STRH to Normal memory: legal
+        if self.align_fault is None:
+            lr = uc.reg_read(UC_ARM_REG_LR) & ~1
+            self.align_fault = AlignmentFault(
+                f"UNALIGNED (the M7 UsageFaults, CFSR 0x01000000): pc {pc:08x} [{self.where(pc)}] "
+                f"`{self._akind_text[pc]}` {'writes' if access == UC_MEM_WRITE else 'reads'} {size} bytes at "
+                f"{addr:08x}: {why}. lr {lr:08x} [{self.where(lr)}]{self._cave_caller(pc)}")
+        uc.emu_stop()
+
+    def _cave_caller(self, pc):
+        """For a fault in stock code: the first cave return address on the stack, which is most often who passed
+        the bad pointer in (a guess from the stack, said as one)."""
+        if self.cave_start <= pc < CAVE_END:
+            return ""
+        sp = self.uc.reg_read(UC_ARM_REG_SP)
+        for a in range(sp, min(sp + 0x100, STACK), 4):
+            try:
+                w = struct.unpack("<I", self.uc.mem_read(a, 4))[0]
+            except Exception:
+                break
+            if w & 1 and self.cave_start <= w & ~1 < CAVE_END:
+                return f"; cave return address on the stack at {a:08x}: {w & ~1:08x} [{self.where(w & ~1)}]"
+        return ""
+
+    def _classify(self, pc):
+        insn = next(self._cs.disasm(bytes(self.uc.mem_read(pc, 4)), pc, 1), None)
+        self._akind_text[pc] = f"{insn.mnemonic} {insn.op_str}" if insn else "(undecodable)"
+        if insn is None:
+            return _PLAIN
+        return _WORD if insn.id in _WORD_OPS else _EXCL if insn.id in _EXCL_OPS else _PLAIN
 
     def _primask_ops(self, image):
         """The A-profile core here has no PRIMASK: `mrs rd, primask`, `cpsid i` and `msr primask, rn` (cpu.c's

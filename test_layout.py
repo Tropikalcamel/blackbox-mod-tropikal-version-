@@ -1,0 +1,416 @@
+"""Static layout check: stock objects in our memory sit where stock's own code can touch them (no hardware, no emulator).
+
+Why: SEQ 0g boot-looped with a UsageFault, CFSR 0x01000000 (UNALIGNED). seqpage.c's struct held four stock buttons
+(strip_btn, storage stock's button constructor fills in) 41 bytes in; stock writes a button's rect with strd, which
+faults on an address that is not a multiple of 4. No test ran that path on an unaligned block, and the emulator does
+not trap it. This looks at the compiled layout instead, so a badly placed object fails here even in code no test runs.
+
+How: every src/*.c compiled with build.sh's own CFLAGS plus -g into a temp dir (filter.c again with SLICE_DIAG=1 and
+prof.c with CPU_PROF=1, the debug-only SDRAM blocks), the DWARF read with arm-none-eabi-objdump --dwarf=info (no
+pyelftools in the venv), the offset macros with gcc -E -dM. Never writes into out/.
+Checks:
+  1. every struct member that is storage for a stock object - a strip_btn, a byte array of 0x20 bytes or more, or one
+     of the audited members in STOCK_MEMBERS - is at a multiple of 4 within its outermost struct, and an array of
+     them has a stride that is a multiple of 4. A struct holding one is a "holder".
+  2. every SDRAM sub-block in master.c's block (`mem + X_OFFSET`, every file) is at a multiple of 8 and of its
+     struct's alignment, lies inside PRISM_BYTES + EXTRA_BYTES, and overlaps no other (by sizeof); each one EXTRA_BYTES'
+     comment reserves room for is where the comment says and fits in it; master.c's boot-time clears hit block starts.
+  3. every struct at a fixed address ((struct x *)0x...) is at a multiple of its alignment (of 8 for a holder).
+  4. no `*(T *)(p + CONST)` in src/ has a CONST that is not a multiple of T's size (up to 4), p's element size counted.
+NOT checked: the alignment stock's allocator gives the block (FUN_0804436c rounds every size up to 16, so 16 while the
+pool starts aligned), stack buffers (gcc's ARM LOCAL_ALIGNMENT word-aligns local arrays and structs), C++ (munchi).
+
+python3 test_layout.py [--src DIR]   (DIR: a copy of src/ to check instead, e.g. to prove a check still bites)
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+T0 = time.time()
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(ROOT, "src")
+if "--src" in sys.argv:
+    SRC = os.path.abspath(sys.argv[sys.argv.index("--src") + 1])
+fails = 0
+
+
+def check(name, ok, detail=""):
+    global fails
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"  {detail}"))
+    fails += 0 if ok else 1
+
+
+# The audit (2026-12-02): members that hold a stock object, (struct, member, what). Each must exist and be 4-aligned.
+STOCK_MEMBERS = [("seqpage", "seqpage", "btn", "4 stock buttons"),
+                 ("pianostrip", "strip", "btn", "4 stock buttons"),
+                 ("pianostrip", "strip", "menu", "2 stock menus"),
+                 ("b2load", "src", "file", "a FatFs FIL that f_open fills")]
+# SDRAM sub-blocks that are not a struct cast: macro -> size expression (in macros)
+PLAIN_REGIONS = {"PS_OFFSET": "40",                  # filter_dsp.c: 20 pads x 2 bytes
+                 "XF_OFFSET": "2 * XF_FRAMES * 4",   # filter.h: 2 x XF_FRAMES floats
+                 "STR_PTR_OFFSET": "0x10"}           # stretch.h: the pointer word (EXTRA_BYTES gives 0x10)
+# debug-only blocks that exclude each other (prof.c #errors on both)
+EXCLUSIVE = {frozenset({"SD_OFFSET", "PROF_OFFSET"})}
+VARIANTS = {"filter": ["-DSLICE_DIAG=1"], "prof": ["-DCPU_PROF=1"]}
+
+
+# ---- build.sh's CFLAGS ----
+build = open(os.path.join(ROOT, "build.sh"), encoding="utf-8").read()
+m = re.search(r'^CFLAGS="([^"]*)"', build, re.M)
+CFLAGS = m.group(1).replace("$B2_ID", "0x0").replace("${B2LOAD_WRITE:-1}", "1").split()
+check("build.sh's CFLAGS found", "-mcpu=cortex-m7" in CFLAGS and "-Os" in CFLAGS, str(CFLAGS))
+GCC, OBJDUMP = "arm-none-eabi-gcc", "arm-none-eabi-objdump"
+
+tmp = tempfile.mkdtemp(prefix="test_layout_")
+cfiles = sorted(f[:-2] for f in os.listdir(SRC) if f.endswith(".c"))
+jobs = [(b, b, []) for b in cfiles] + [(b + "_dbg", b, fl) for b, fl in VARIANTS.items() if b in cfiles]
+
+
+def compile_one(job):
+    obj, base, extra = job
+    out = os.path.join(tmp, obj + ".o")
+    r = subprocess.run([GCC, *CFLAGS, *extra, "-g", "-c", "-o", out, os.path.join(SRC, base + ".c")],
+                       capture_output=True, text=True)
+    if r.returncode:
+        return obj, None, r.stderr.strip().splitlines()[:3]
+    d = subprocess.run([OBJDUMP, "--dwarf=info", out], capture_output=True, text=True)
+    return obj, d.stdout, None
+
+
+def macros_of(base, extra=()):
+    r = subprocess.run([GCC, *CFLAGS, *extra, "-E", "-dM", os.path.join(SRC, base + ".c")], capture_output=True, text=True)
+    defs = {}
+    for line in r.stdout.splitlines():
+        mm = re.match(r"#define (\w+) (.*)$", line)
+        if mm:
+            defs[mm.group(1)] = mm.group(2)
+    return defs
+
+
+def evaluate(expr, defs, depth=0):
+    """an integer expression over object-like macros, or None"""
+    if depth > 20:
+        return None
+    e = re.sub(r"\b(0x[0-9a-fA-F]+|\d+)[uUlL]+\b", r"\1", expr)
+    e = re.sub(r"\(\s*(?:u?int\d+_t|unsigned|int)\s*\)", "", e)
+    names = set(re.findall(r"\b[A-Za-z_]\w*\b", e))
+    for n in names:
+        if n not in defs:
+            return None
+        v = evaluate(defs[n], defs, depth + 1)
+        if v is None:
+            return None
+        e = re.sub(r"\b%s\b" % n, str(v), e)
+    try:
+        return int(eval(e.replace("/", "//"), {"__builtins__": {}}))
+    except Exception:
+        return None
+
+
+# ---- DWARF ----
+DIE = re.compile(r"^\s*<(\d+)><([0-9a-f]+)>: Abbrev Number: (\d+)(?: \((\w+)\))?")
+ATTR = re.compile(r"^\s*<[0-9a-f]+>\s+(DW_AT_\w+)\s*:\s*(.*)$")
+
+
+def parse_dwarf(text):
+    dies, stack = {}, []
+    cur = None
+    for line in text.splitlines():
+        mm = DIE.match(line)
+        if mm:
+            level, off, abbrev, tag = int(mm.group(1)), int(mm.group(2), 16), int(mm.group(3)), mm.group(4)
+            del stack[level:]
+            if abbrev == 0:
+                cur = None
+                continue
+            cur = {"tag": tag, "off": off, "kids": [], "at": {}}
+            dies[off] = cur
+            if stack:
+                stack[-1]["kids"].append(cur)
+            stack.append(cur)
+            continue
+        ma = ATTR.match(line)
+        if ma and cur is not None:
+            name, val = ma.group(1), ma.group(2).strip()
+            if name == "DW_AT_name":
+                val = val.split("): ", 1)[1] if val.startswith("(indirect") else val
+            cur["at"][name] = val
+    return dies
+
+
+def num(v):
+    mm = re.search(r"(?:DW_OP_plus_uconst: )?(0x[0-9a-f]+|\d+)\)?$", v) if v else None
+    return int(mm.group(1), 0) if mm else None
+
+
+class Types:
+    def __init__(self, dies):
+        self.d = dies
+
+    def ref(self, die):
+        v = die["at"].get("DW_AT_type")
+        return self.d.get(int(v.strip("<>"), 16)) if v else None
+
+    def strip(self, t):
+        """follow typedef / const / volatile; the typedef names on the way"""
+        names = []
+        while t is not None and t["tag"] in ("DW_TAG_typedef", "DW_TAG_const_type", "DW_TAG_volatile_type"):
+            if t["tag"] == "DW_TAG_typedef":
+                names.append(t["at"].get("DW_AT_name"))
+            t = self.ref(t)
+        return t, names
+
+    def dims(self, arr):
+        out = []
+        for k in arr["kids"]:
+            if k["tag"] == "DW_TAG_subrange_type":
+                c = num(k["at"].get("DW_AT_count"))
+                ub = num(k["at"].get("DW_AT_upper_bound"))
+                out.append(c if c is not None else (ub + 1 if ub is not None else 0))
+        return out
+
+    def size(self, t):
+        if t is None:
+            return 0
+        s = num(t["at"].get("DW_AT_byte_size"))
+        if t["tag"] in ("DW_TAG_typedef", "DW_TAG_const_type", "DW_TAG_volatile_type"):
+            return self.size(self.ref(t))
+        if t["tag"] == "DW_TAG_pointer_type":
+            return 4
+        if t["tag"] == "DW_TAG_array_type":
+            n = 1
+            for x in self.dims(t):
+                n *= x
+            return n * self.size(self.ref(t))
+        return s or 0
+
+    def align(self, t):
+        if t is None:
+            return 1
+        a = num(t["at"].get("DW_AT_alignment"))
+        if a:
+            return a
+        tag = t["tag"]
+        if tag in ("DW_TAG_typedef", "DW_TAG_const_type", "DW_TAG_volatile_type", "DW_TAG_array_type"):
+            return self.align(self.ref(t))
+        if tag == "DW_TAG_pointer_type":
+            return 4
+        if tag in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+            return max([self.align(self.ref(k)) for k in t["kids"] if k["tag"] == "DW_TAG_member"] or [1])
+        return min(self.size(t) or 1, 8)
+
+    def elem(self, t):
+        """(innermost element type, stride of the first index, typedef names met, is an array, dims)"""
+        st, names = self.strip(t)
+        dims = []
+        while st is not None and st["tag"] == "DW_TAG_array_type":
+            dims += self.dims(st)
+            st, n2 = self.strip(self.ref(st))
+            names += n2
+        if not dims:
+            return st, self.size(t), names, False, dims
+        return st, self.size(t) // max(dims[0], 1), names, True, dims
+
+
+def stock_members(T, struct, base=0, path=""):
+    """(path, offset, stride, why) for each stock-object member, through nested structs"""
+    out = []
+    for k in struct["kids"]:
+        if k["tag"] != "DW_TAG_member":
+            continue
+        name = k["at"].get("DW_AT_name", "?")
+        off = base + (num(k["at"].get("DW_AT_data_member_location")) or 0)
+        t = T.ref(k)
+        el, stride, names, is_arr, dims = T.elem(t)
+        full = path + name
+        why = None
+        if "strip_btn" in names or "strip_menu" in names:
+            why = "strip_btn" if "strip_btn" in names else "strip_menu"
+        elif is_arr and el is not None and el["tag"] == "DW_TAG_base_type" and T.size(el) == 1 and T.size(t) >= 0x20:
+            why = "byte array " + "".join(f"[{d:#x}]" for d in dims)
+        if why:
+            # a stride only for an array OF objects (two or more dims): one strip_btn / strip_menu / byte array is
+            # itself a byte array, its "stride" 1 (SEQ 0k's single pat_btn and pat_box)
+            out.append((full, off, stride if is_arr and len(dims) > 1 else None, why))
+        if el is not None and el["tag"] in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+            inner = stock_members(T, el, off, full + ("[0]." if is_arr else "."))
+            out += inner
+            if is_arr and inner:
+                out.append((full, off, stride, "array of structs holding stock objects"))
+    return out
+
+
+# ---- compile ----
+with ThreadPoolExecutor(max(4, os.cpu_count() or 4)) as ex:
+    results = list(ex.map(compile_one, jobs))
+cus = {}
+for obj, text, err in results:
+    check(f"{obj}.c compiles with build.sh's CFLAGS + -g", err is None, " / ".join(err or []))
+    if text is not None:
+        cus[obj] = Types(parse_dwarf(text))
+print(f"     ({len(cus)} objects compiled and read in {time.time() - T0:.1f} s)")
+
+
+def struct_in(obj, name):
+    T = cus.get(obj)
+    if T:
+        for die in T.d.values():
+            if die["tag"] == "DW_TAG_structure_type" and die["at"].get("DW_AT_name") == name and die["kids"]:
+                return T, die
+    return None, None
+
+
+def struct_anywhere(name, prefer=()):
+    for obj in list(prefer) + sorted(cus):
+        T, s = struct_in(obj, name)
+        if s:
+            return obj, T, s
+    return None, None, None
+
+
+# ---- 1. stock objects inside our structs ----
+holders, seen = set(), set()
+for obj in sorted(cus):
+    T = cus[obj]
+    for die in T.d.values():
+        if die["tag"] != "DW_TAG_structure_type" or not die["kids"]:
+            continue
+        sname = die["at"].get("DW_AT_name", "<anon>")
+        for full, off, stride, why in stock_members(T, die):
+            key = (sname, full, off, stride)
+            holders.add(sname)
+            if key in seen:
+                continue
+            seen.add(key)
+            check(f"struct {sname}.{full} ({why}, {obj}.c) at offset {off} is a multiple of 4", off % 4 == 0,
+                  f"offset {off} = {off:#x}: stock's strd / ldm on it would fault (UNALIGNED)")
+            if stride is not None:
+                check(f"struct {sname}.{full} array stride {stride:#x} is a multiple of 4", stride % 4 == 0)
+for cfile, sname, member, what in STOCK_MEMBERS:
+    T, s = struct_in(cfile, sname)
+    off = None
+    if s:
+        for k in s["kids"]:
+            if k["tag"] == "DW_TAG_member" and k["at"].get("DW_AT_name") == member:
+                off = num(k["at"].get("DW_AT_data_member_location")) or 0
+    check(f"audited stock object {sname}.{member} ({what}, {cfile}.c) exists and is at a multiple of 4",
+          off is not None and off % 4 == 0, f"offset {off}" if off is not None else "member not found: audit stale")
+    holders.add(sname)
+
+# ---- 2. SDRAM sub-blocks of master.c's block ----
+mdefs = macros_of("master")
+PRISM, EXTRA = evaluate("PRISM_BYTES", mdefs), evaluate("EXTRA_BYTES", mdefs)
+check("master.c: PRISM_BYTES and EXTRA_BYTES evaluate", PRISM is not None and EXTRA is not None)
+TOTAL = (PRISM or 0) + (EXTRA or 0)
+PLACE = re.compile(r"\(\s*((?:volatile\s+|const\s+)*)struct\s+(\w+)\s*\*\s*\)\s*\(\s*\w+\s*\+\s*([A-Z_][A-Z0-9_]*_OFFSET)\s*\)")
+USE = re.compile(r"\b(?:mem|m)\s*\+\s*([A-Z_][A-Z0-9_]*_OFFSET)\b")
+regions = {}                                          # macro -> (offset, size, what, file)
+for base in cfiles:
+    text = open(os.path.join(SRC, base + ".c"), encoding="utf-8", errors="replace").read()
+    uses = set(USE.findall(text))
+    if not uses:
+        continue
+    obj = base + "_dbg" if base in VARIANTS else base
+    defs = macros_of(base, VARIANTS.get(base, ()))
+    structs = {mm.group(3): mm.group(2) for mm in PLACE.finditer(text)}
+    for mac in sorted(uses):
+        off = evaluate(mac, defs)
+        if off is None:
+            check(f"{base}.c: {mac} evaluates", False)
+            continue
+        if mac in structs:
+            T, s = struct_in(obj, structs[mac]) if obj in cus else struct_in(base, structs[mac])
+            if s is None:
+                check(f"{base}.c: struct {structs[mac]} ({mac}) found in the DWARF", False)
+                continue
+            size, align, what = T.size(s), T.align(s), f"struct {structs[mac]}"
+        elif mac in PLAIN_REGIONS:
+            size, align, what = evaluate(PLAIN_REGIONS[mac], defs), 4, "plain"
+        else:
+            check(f"{base}.c: {mac} is a struct cast or in PLAIN_REGIONS (its size known)", False)
+            continue
+        if mac in regions and regions[mac][:2] != (off, size):
+            check(f"{mac} the same in {regions[mac][3]} and {base}.c", False, f"{regions[mac][:2]} vs {(off, size)}")
+        regions[mac] = (off, size, what, base + ".c", align)
+
+for mac, (off, size, what, f, align) in sorted(regions.items(), key=lambda kv: kv[1][0]):
+    need = max(8, align)
+    check(f"SDRAM {mac} ({what}, {f}) at {off:#x} - PRISM {off - (PRISM or 0):#x} - is a multiple of {need}",
+          off % need == 0, f"{off:#x} % {need} = {off % need}")
+    check(f"SDRAM {mac} ({what}, {size:#x} bytes) inside the block's {TOTAL:#x}", off >= (PRISM or 0)
+          and off + size <= TOTAL, f"{off:#x} .. {off + size:#x}")
+items = sorted(regions.items(), key=lambda kv: kv[1][0])
+overlaps = []
+for i, (a, ra) in enumerate(items):
+    for b, rb in items[i + 1:]:
+        if frozenset({a, b}) in EXCLUSIVE:
+            continue
+        if ra[0] < rb[0] + rb[1] and rb[0] < ra[0] + ra[1]:
+            overlaps.append(f"{a} {ra[0]:#x}+{ra[1]:#x} / {b} {rb[0]:#x}+{rb[1]:#x}")
+check(f"SDRAM sub-blocks ({len(items)}) do not overlap", not overlaps, "; ".join(overlaps))
+mtext = open(os.path.join(SRC, "master.c"), encoding="utf-8", errors="replace").read()
+for size, at, mac in re.findall(r"\(\+ (0x[0-9a-f]+) at (0x[0-9a-f]+): [^()]*?(\w+_OFFSET)\)", mtext):
+    size, at = int(size, 16), int(at, 16) + (PRISM or 0)
+    r = regions.get(mac)
+    check(f"EXTRA_BYTES' comment: {mac} at PRISM + {at - (PRISM or 0):#x}, {size:#x} bytes", r is not None and r[0] == at
+          and r[1] <= size, f"code has {r[0]:#x} + {r[1]:#x}" if r else "not used in code")
+starts = {r[0] for r in regions.values()}
+for expr in re.findall(r"\*\(volatile uint32_t \*\)\(mem \+ (PRISM_BYTES[^)]*)\) = 0", mtext):
+    v = evaluate(expr, mdefs)
+    check(f"master.c clears a block's first word at {expr.replace('u', '')}", v is not None and v % 4 == 0 and v in starts,
+          f"{v:#x} is not a sub-block's start" if v is not None else "does not evaluate")
+
+# ---- 3. structs at fixed addresses ----
+FIXED = re.compile(r"\(\s*(?:volatile\s+|const\s+)*struct\s+(\w+)\s*\*\s*\)\s*(0x[0-9a-fA-F]+)u?\b")
+for f in sorted(os.listdir(SRC)):
+    if not f.endswith((".c", ".h")):
+        continue
+    for ln, line in enumerate(open(os.path.join(SRC, f), encoding="utf-8", errors="replace"), 1):
+        for mm in FIXED.finditer(line):
+            name, addr = mm.group(1), int(mm.group(2), 16)
+            obj, T, s = struct_anywhere(name, [f[:-2]] if f.endswith(".c") else [])
+            if s is None:
+                check(f"{f}:{ln}: struct {name} at {addr:#x} found in the DWARF", False)
+                continue
+            need = max(T.align(s), 8 if name in holders else 1)
+            check(f"{f}:{ln}: struct {name} at {addr:#010x} is a multiple of {need}", addr % need == 0)
+
+# ---- 4. constant-offset word casts in the source ----
+ELEM = {"8": 1, "16": 2, "32": 4, "64": 8}
+CAST = re.compile(r"\*\s*\(\s*(?:const\s+|volatile\s+)*(u?int(?:16|32|64)_t|float|double|struct rect|unsigned|int|"
+                  r"[\w ]+?\s*\*)\s*(?:const\s+|volatile\s+)*\*\s*\)\s*\(\s*(?:\(\s*(?:const\s+)?u?int8_t\s*\*\s*\)\s*)?([A-Za-z_]\w*)\s*\+\s*([^()]+?)\s*\)")
+TSIZE = {"uint16_t": 2, "int16_t": 2, "uint64_t": 8, "int64_t": 8, "double": 8}
+bad, casts = [], 0
+for f in sorted(os.listdir(SRC)):
+    if not f.endswith((".c", ".h")):
+        continue
+    text = open(os.path.join(SRC, f), encoding="utf-8", errors="replace").read()
+    defs = None
+    for ln, line in enumerate(text.splitlines(), 1):
+        for mm in CAST.finditer(line):
+            t, base, expr = mm.group(1).strip(), mm.group(2), mm.group(3)
+            if defs is None:
+                defs = macros_of(f[:-2]) if f.endswith(".c") else {}
+            off = evaluate(expr, defs)
+            if off is None:
+                continue
+            casts += 1
+            decl = None                                   # the base's element size: the nearest declaration above
+            for dm in re.finditer(r"\b(?:u?int(8|16|32|64)_t|(char)|(float))\s+(?:const\s+)?\*?\s*(?:const\s+)?%s\s*[\[;=,)]"
+                                  % re.escape(base), "\n".join(text.splitlines()[:ln])):
+                decl = dm
+            scale = 1 if decl is None else (ELEM[decl.group(1)] if decl.group(1) else 1 if decl.group(2) else 4)
+            size = min(TSIZE.get(t, 4), 4)
+            if (off * scale) % size:
+                bad.append(f"{f}:{ln} {t} at {base} + {expr.strip()} = byte {off * scale:#x}")
+check(f"no word / halfword cast at a constant offset ({casts} of them) that is not a multiple of its size", not bad, "; ".join(bad))
+
+shutil.rmtree(tmp, ignore_errors=True)
+print(f"     ({time.time() - T0:.1f} s)")
+print(f"{fails} failure(s)")
+sys.exit(fails)

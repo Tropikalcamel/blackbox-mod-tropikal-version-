@@ -11,3 +11,4 @@ ghidra/*.rep/
 ghidra/*.gpr
 ghidra/out_*.c
 *.dylib
+preview/

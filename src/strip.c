@@ -27,6 +27,9 @@ typedef uint32_t (*ticks_fn)(void);
 #define NEXT          0x24                        /* the next one */
 #define MENU_ROWS     0x1308
 #define MENU_COL_W    0x130c
+#define MENU_ITEMS    0x34                        /* its item buttons, 0xa0 apart (FUN_080bd25c) */
+#define MENU_ITEM_B   0xa0
+#define MENU_CUR      0x12f8                      /* the lit item (-1: none); a press puts that one out first */
 
 uint32_t strip_now(void)
 {
@@ -50,6 +53,11 @@ void strip_place(strip_btn *btn, int n, int32_t x, int32_t y)
         struct rect r = {x + i * STRIP_BTN_W, y, STRIP_BTN_W, STRIP_H};
         fw_rect(btn[i], &r);
     }
+}
+
+void strip_rect(uint8_t *btn, struct rect r)
+{
+    fw_rect(btn, &r);
 }
 
 void strip_label(uint8_t *btn, const char *s)
@@ -81,19 +89,36 @@ void strip_hide_tree(uint8_t *w, int hidden)
         strip_hide(c, hidden);
 }
 
-void strip_box(uint8_t *view, uint8_t *box, const char *const *items, int n, int first_id, struct rect area)
+void strip_front(uint8_t *view, uint8_t *w)
 {
-    int h = n * STRIP_ROW_H + 4;
+    fw_to_front(view, w);
+}
+
+void strip_box_at(uint8_t *view, uint8_t *box, const char *const *items, int n, int first_id, struct rect r, int col_w)
+{
     fw_menu(box);
-    *(struct rect *)(box + 4) = (struct rect){area.x + (area.w - STRIP_BOX_W) / 2, area.y + (area.h - h) / 2,
-                                              STRIP_BOX_W, h};
+    *(struct rect *)(box + 4) = r;
     *(int32_t *)(box + MENU_ROWS) = n;            /* one column */
-    *(int32_t *)(box + MENU_COL_W) = STRIP_BTN_W;
+    *(int32_t *)(box + MENU_COL_W) = col_w;
     for (int i = 0; i < n; i++)
         fw_menu_add(box, items[i], first_id + i, 0xf);
     fw_add_child(view, box);
     fw_menu_hide(box, 1);
     fw_to_front(view, box);                       /* over the roll, the header and the panels */
+}
+
+void strip_box(uint8_t *view, uint8_t *box, const char *const *items, int n, int first_id, struct rect area)
+{
+    int h = n * STRIP_ROW_H + 4;
+    strip_box_at(view, box, items, n, first_id, (struct rect){area.x + (area.w - STRIP_BOX_W) / 2,
+                                                              area.y + (area.h - h) / 2, STRIP_BOX_W, h}, STRIP_BTN_W);
+}
+
+void strip_box_current(uint8_t *box, int n, int k)
+{
+    for (int i = 0; i < n; i++)
+        fw_pressed(box + MENU_ITEMS + i * MENU_ITEM_B, i == k);
+    *(int32_t *)(box + MENU_CUR) = k;
 }
 
 int strip_box_open(const uint8_t *box)
