@@ -1,0 +1,990 @@
+/*
+ * The Keys screen's strip (SEQ 0l, batch 3), bank 2 half: four buttons along the bottom, ARP | Latch | Clear | Chords,
+ * and one box that lists either the arp's settings or the chord shapes.
+ *   ARP     tap: the arp on / off (lit while on). Long press: the arp strip, ARP | GTE | OCT | SPD (the type, gate,
+ *           octaves and speed); ARP held there again: back.
+ *   Latch   tap: on / off (lit): the keys let go keep playing (keystrip.c holds their key-ups back) until the next
+ *           press after every key is up, or Latch off.
+ *   Clear   tap: the sequence cleared, all four patterns (the SEQS page's CLR: stock snapshots it first; keystrip.c's
+ *           ks_clr_gate lets stock's clear run from the Keys screens). Long press: that snapshot back (UNDO).
+ *   Chords  tap = chord mode (the grid's squares named as chords, see "chord mode" below; knob 1 the inversion, knob
+ *           2 row 4's voicing, each shown a moment in the middle box); long press = the box of chord.c's shapes.
+ * INFO (key 0x0c; 0l had it as 7, which is BACK on the unit): the INFO strip; again: back. BACK (key 7) closes what is
+ * open, then goes back to the main strip.
+ * The number box and the list are marked for drawing every frame they are up: the piano repaints its keys each
+ * frame, and on the unit its black keys covered the box (0l, GTE / OCT / SPD).
+ * The arp strip: ARP lists the types (stock's menu, four rows, scrolled, centred over the keys as Fold's is; a type
+ * tapped is picked and the list closes). GTE (0 .. 127), OCT (0 .. 3) and SPD (the sequencer's Step Len values) are a
+ * number alone in a box in the middle.
+ * The INFO strip: Ratch | Chance | - | -, each a number in the middle box (Ratch Off, 2 .. 8; Chance 0 .. 100 % in
+ * tens), Ratch's up as it opens. The arp's N : D are the sequence's own Ratio, not set here.
+ * Knobs as the user names them (stock's index: 0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right; the user's
+ * "knob 3" is the bottom-right one, as on Follow and the piano roll's menus; KNOB_NUMBER, KNOB_LIST):
+ *   knob 3  (bottom-right) a number: on the main strip (grid page) the scale, as stock's scale list sets it (0x6e, cell 0x233,
+ *           param 0x89); on the arp strip GTE / OCT / SPD (the one open, else the last one, opened).
+ *   knob 4  (top-right) the choice in the arp types' list (opened if shut), taken as it turns.
+ *   knobs 1, 2 on the piano (stock's four all scroll its keys there): the sequence's Length (1 .. 256) and Step Mode
+ *           (right On, left Off), shown a moment in the middle box (SEQ 0m).
+ * The arp's engine is the next build: here its settings are kept (not yet saved with the project) and shown.
+ *
+ * Stock pieces: the Keys view (ctor FUN_080ae1a0, GUI + 0x6ebe8, vtable 0x080f0978: tick slot 0, messages slot 12
+ * FUN_080adaac, notifications slot 13 FUN_080adf4c). Its two key grids (+ 0x34 the keyboard, + 0xe30 a slicer's
+ * slices) are 320 x 182 at 0, 0; the header row (+ 0x1c34) is 182 .. 220. A grid lays its keys out from its own rect
+ * (FUN_080ad03e, base note at + 0xc64), so the strip takes the bottom 32 px by giving both grids {0, 32, 320, 150}.
+ * The view's cell (the pad, 0x100 | row << 4 | col) is at + 0x1c30: Clear and Undo go up with it as the SEQS page's do
+ * (type 0x26 / 0x11e, tag 0x080cfba4, cell at + 8, through FUN_080aed14).
+ * KEYS shows the piano first (pressed again: this grid view), a view of its own (GUI + 0x57780, ctor FUN_080af910,
+ * vtable 0x080f0c48, cell at + 0x38, pad overlay + 0xce0): the same strip moves there (stock's remove / add child) with its settings, and the
+ * piano's keys, laid out 182 tall by stock on every scroll, are fitted above it each frame.
+ * Bank 2: calls only the firmware and strip2.c (strip.h under STRIP_B2). GUI task.
+ */
+#include "keystrip.h"
+
+#define FN(addr) ((addr) | 1u)
+
+typedef int (*post_fn)(uint8_t *w, const uint16_t *msg);
+typedef void (*layout_fn)(uint8_t *grid, int base);
+#define fw_post     ((post_fn)FN(0x080aed14))
+#define fw_layout   ((layout_fn)FN(0x080ad03e))
+
+#define TAG         0x080cfba4u
+#define MSG_PRESS   1
+#define MSG_RELEASE 2
+#define MSG_KNOB    0x32
+#define MSG_CLEAR   0x26                          /* the SEQS page's CLR (panel + 0x174) */
+#define MSG_UNDO    0x11e                         /* ... and UNDO (panel + 0xd4) */
+#define W_ID        0x14
+#define VIEW_CELL   0x1c30
+#define GRID_KEYS   0x34
+#define GRID_SLICES 0xe30
+#define GRID_BASE   0xc64
+#define KV_PADS     0x2080                        /* the pad overlay (vtable 0x080f09b8; its SEQ button id 0x104) */
+#define KV_ROOTS    0x2d64                        /* the root list, stock's pop-up menu (id 0x142) */
+#define KV_SCALES   0x4118                        /* the scale list (id 0x143) */
+/* the piano (the first Keys page): its own view, GUI + 0x57780, ctor FUN_080af910 */
+#define PIANO_VT    0x080f0c48u
+#define PV_CELL     0x38
+#define PV_PADS     0xce0                         /* its pad overlay, as the grid view's */
+#define PV_KEYBOARD 0x3b4                         /* the keyboard (vtable 0x080f0c08, layout FUN_080af610) */
+#define KB_KEYS     0x34                          /* its keys: 0x38 bytes each, + 0x740 of them */
+#define KB_KEY_SIZE 0x38
+#define KB_COUNT    0x740
+#define KB_FULL     182                           /* stock's key heights: white the page, black its top half */
+#define KB_BLACK    91
+#define W_SET_RECT  0x20                          /* vtable slot: set the rect (stock's own, laying out the label) */
+
+typedef void (*child_fn)(uint8_t *parent, uint8_t *child);
+typedef void (*rect_fn)(uint8_t *w, const int32_t *r);
+#define fw_add_child ((child_fn)FN(0x080aec44))
+#define fw_remove    ((child_fn)FN(0x080aec62))
+#define fw_to_front  ((child_fn)FN(0x080aec90))
+
+static int piano(const uint8_t *view)
+{
+    return *(const uint32_t *)view == PIANO_VT;
+}
+#define PAGE_W      320
+#define PAGE_H      182                           /* under the header row */
+#define COUNTS      400                           /* a knob's counts a step: chord.c's feel */
+#define KNOB_NUMBER 3                             /* "knob 3" (bottom-right): a number (the scale, GTE / OCT / SPD) */
+#define KNOB_LIST   2                             /* "knob 4" (top-right): the choice in a list (the arp types) */
+#define KNOB_INV    0                             /* "knob 1" (top-left): chord mode's inversion */
+#define KNOB_VOICING 1                            /* "knob 2" (bottom-left): chord mode's row-4 voicing */
+#define KNOB_LENGTH 0                             /* on the piano: "knob 1" the sequence's Length, */
+#define KNOB_STEPMODE 1                           /* "knob 2" its Step Mode */
+#define P_LENGTH    0x86                          /* Step Count: 1 .. 256 */
+#define P_STEPMODE  0x88
+#define LEN_MIN     1
+#define LEN_MAX     256
+#define MSG_EDIT    0x6e                          /* a setting to the app: cell + 8, param + 0xc, value + 0x10 */
+#define KEYS_CELL   0x233                         /* the Keys settings' cell (stock's root / scale) */
+#define P_SCALE     0x89
+#define VIEW_SLICES 0x4550                        /* the grid shows a slicer's slices: no scale */
+#define LINE        12                            /* a row's characters: 12 x 12 px, 6 px each side */
+#define COL_W       (LINE * 12 + 12)
+#define BOX_W       (COL_W + 8)
+#define BOX_H       (KS_SHOWN * STRIP_ROW_H + 4)
+#define VAL_W       120                           /* the number box, in the middle of the keys */
+#define VAL_H       40
+
+typedef int (*param_get_fn)(uint8_t *app, const void *ctx, unsigned param, unsigned *out);
+typedef unsigned (*param_count_fn)(unsigned param);
+#define fw_param_get   ((param_get_fn)FN(0x08099504))
+#define fw_param_count ((param_count_fn)FN(0x0808e2a4))
+#define APP            ((uint8_t *)0x24020088u)
+
+static const char *const names[KS_BUTTONS] = {"ARP", "Latch", "Clear", "Chords"};
+static const char *const arp_names[KS_BUTTONS] = {"ARP", "GTE", "OCT", "SPD"};
+static const uint8_t param_row[KS_BUTTONS] = {[KS_P_ARP] = ARP_TYPE, [KS_P_GTE] = ARP_GATE, [KS_P_OCT] = ARP_OCT,
+                                              [KS_P_SPD] = ARP_RATE};
+/* the INFO strip: the arp's ratchets (its N : D are the sequence's own); two buttons, two blank */
+static const char *const info_names[KS_BUTTONS] = {"Ratch", "Chance", "", ""};
+static const uint8_t info_row[KS_BUTTONS] = {[KS_P_RATCH] = ARP_RATCH, [KS_P_CHANCE] = ARP_CHANCE};
+#define INFO_SHOWN  2
+static const char *const blank[KS_SHOWN] = {"", "", "", ""};
+
+/* MicroMonsta 2's directions in its order, then the others agreed on (2026-12-02) */
+static const char *const types[] = {"Up", "3 Up", "Down", "3 Down", "Up/Dn", "Random", "Played", "Dn/Up", "Conv",
+                                    "Diverg", "Thumb", "Pinky", "Walk", "Chord"};
+/* SPD: the sequencer's own Step Len values, stock's names (8 bars .. 1/64; the beats are the floats at 0x080eca6c) */
+#define STEP_NAMES  ((const char *const *)0x080eca30u)
+#define STEP_COUNT  15
+#define STEP_1_16   10
+#define N_OF(a) ((int)(sizeof a / sizeof a[0]))
+
+enum { SHOW_NAME, SHOW_NUM, SHOW_PLUS1, SHOW_TENS, SHOW_RATCH };
+static const struct row {
+    const char *label;
+    const char *const *names;
+    uint8_t count, def, show, counts;             /* counts: a knob's counts a step (0: COUNTS) */
+} rows[ARP_ROWS] = {
+    [ARP_TYPE] = {"Type", types, N_OF(types), 0, SHOW_NAME},
+    [ARP_RATE] = {"SPD", STEP_NAMES, STEP_COUNT, STEP_1_16, SHOW_NAME, 0},   /* the sequencer's Step Len values */
+    [ARP_OCT] = {"OCT", 0, 4, 0, SHOW_NUM, 0},                       /* 0 .. 3 octaves above */
+    [ARP_GATE] = {"GTE", 0, 128, 64, SHOW_NUM, 100},                 /* 0 .. 127: finer counts, 100 a step */
+    [ARP_RATCH] = {"Ratch", 0, 8, 0, SHOW_RATCH},                    /* Off, 2 .. 8 */
+    [ARP_CHANCE] = {"RChance", 0, 11, 10, SHOW_TENS},                /* 0 .. 100 %: how often a step ratchets */
+    [ARP_N] = {"N", 0, 16, 0, SHOW_PLUS1},                           /* the sequencer's Ratio N : D, 1 .. 16 */
+    [ARP_D] = {"D", 0, 16, 0, SHOW_PLUS1},
+};
+
+/* the arp setting a strip button stands for, on the strip showing */
+static int row_of(const struct keystrip *k, int p)
+{
+    return (k->mode == KS_INFO_STRIP ? info_row : param_row)[p];
+}
+
+/* chord.c's shapes, named in full (its own names are three characters for the root button) */
+static const char *const chords[] = {"Off", "Triad", "7th", "9th", "Sus2", "Sus4", "6th", "Add9", "Power", "Octave",
+                                     "Open", "Shell", "Quartal", "m7 par", "m9 par", "Maj7 par"};
+
+/* ---- text ---- */
+
+static int put(char *s, int n, const char *t)
+{
+    while (*t && n < LINE)
+        s[n++] = *t++;
+    return n;
+}
+
+static int put_num(char *s, int n, int v)
+{
+    char d[4];
+    int k = 0;
+    do {
+        d[k++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v && k < 4);
+    while (k && n < LINE)
+        s[n++] = d[--k];
+    return n;
+}
+
+/* one of a setting's values, as its list shows it */
+static void value_text(int r, int v, char *s)
+{
+    const struct row *w = &rows[r];
+    int n;
+    if (w->show == SHOW_NAME)
+        n = put(s, 0, w->names[v]);
+    else if (w->show == SHOW_NUM)
+        n = put_num(s, 0, v);
+    else if (w->show == SHOW_PLUS1)
+        n = put_num(s, 0, v + 1);
+    else if (w->show == SHOW_TENS)
+        n = put(s, put_num(s, 0, v * 10), "%");
+    else
+        n = v ? put_num(s, 0, v + 1) : put(s, 0, "Off");
+    s[n] = 0;
+}
+
+static void chord_text(int r, char *s)
+{
+    int n = r < N_OF(chords) ? put(s, 0, chords[r]) : put_num(s, put(s, 0, "Shape "), r);
+    s[n] = 0;
+}
+
+/* ---- the box ---- */
+
+static int count(const struct keystrip *k)
+{
+    return k->kind == KS_BOX_ARP ? rows[row_of(k, k->param)].count : k->shapes;
+}
+
+static void fill(struct keystrip *k)
+{
+    char s[LINE + 1];
+    int n = count(k);
+    if (k->sel >= n)
+        k->sel = (uint8_t)(n ? n - 1 : 0);
+    if (k->sel < k->top)
+        k->top = k->sel;
+    if (k->sel >= k->top + KS_SHOWN)
+        k->top = (uint8_t)(k->sel - KS_SHOWN + 1);
+    if (k->top + KS_SHOWN > n)
+        k->top = (uint8_t)(n > KS_SHOWN ? n - KS_SHOWN : 0);
+    for (int i = 0; i < KS_SHOWN; i++) {
+        int r = k->top + i;
+        s[0] = 0;
+        if (r < n) {
+            if (k->kind == KS_BOX_ARP)
+                value_text(row_of(k, k->param), r, s);
+            else
+                chord_text(r, s);
+        }
+        strip_label(k->box + 0x34 + i * 0xa0, s);
+    }
+    strip_box_current(k->box, KS_SHOWN, k->sel - k->top);
+}
+
+static void lights(struct keystrip *k)
+{
+    if (k->mode != KS_MAIN) {                     /* the arp / INFO strip: the parameter whose list or number is up */
+        for (int i = 0; i < KS_BUTTONS; i++)
+            strip_pressed(k->btn[i], (k->kind == KS_BOX_ARP || k->kind == KS_NUMBER) && k->param == i);
+        k->lit_shape = k->shape;
+        return;
+    }
+    strip_pressed(k->btn[KS_ARP], k->arp_on);
+    strip_pressed(k->btn[KS_LATCH], k->latch);
+    strip_pressed(k->btn[KS_CHORDS], k->chord_on || k->shape != 0 || k->kind == KS_BOX_CHORDS);
+    k->lit_shape = k->shape;
+}
+
+static uint8_t *box_btn(struct keystrip *k)
+{
+    return k->btn[k->kind == KS_BOX_ARP ? k->param : KS_CHORDS];
+}
+
+static void close_box(struct keystrip *k)
+{
+    if (k->kind == KS_NUMBER || k->kind == KS_READOUT)
+        strip_hide(k->val, 1);
+    else if (k->kind != KS_CLOSED)
+        strip_box_show(k->box, box_btn(k), 0);
+    k->kind = KS_CLOSED;
+    lights(k);
+}
+
+/* the number box: GTE / OCT / SPD's (INFO: Ratch / Chance's) value, alone in the middle; knob 3 turns it */
+static void show_number(struct keystrip *k)
+{
+    char s[LINE + 1];
+    int r = row_of(k, k->param);
+    value_text(r, k->arp[r], s);
+    strip_label(k->val, s);
+}
+
+static void open_number(struct keystrip *k, int p)
+{
+    close_box(k);
+    k->kind = KS_NUMBER;
+    k->param = (uint8_t)p;
+    if (k->mode == KS_INFO_STRIP)
+        k->info_number = (uint8_t)p;
+    else
+        k->number = (uint8_t)p;
+    show_number(k);
+    strip_pressed(k->val, 1);
+    strip_hide(k->val, 0);
+    lights(k);
+}
+
+/* the chord box, or the arp strip's parameter p's values, the one in use lit */
+static void open_box(struct keystrip *k, int kind, int p)
+{
+    close_box(k);
+    k->kind = (uint8_t)kind;
+    k->param = (uint8_t)p;
+    k->top = 0;
+    k->sel = kind == KS_BOX_CHORDS ? k->shape : k->arp[row_of(k, p)];
+    fill(k);
+    strip_box_show(k->box, box_btn(k), 1);
+    lights(k);
+}
+
+static void set_mode(struct keystrip *k, int mode)
+{
+    close_box(k);
+    k->mode = (uint8_t)mode;
+    for (int i = 0; i < KS_BUTTONS; i++)
+        strip_label(k->btn[i], (mode == KS_ARP_STRIP ? arp_names : mode == KS_INFO_STRIP ? info_names : names)[i]);
+    lights(k);
+}
+
+/* ---- chord mode: the grid's squares named as chords (the plan's target 1, modelled on Scaler) ----
+   The scale grid: rows of octaves, columns the scale's degrees (I .. VII, then I an octave up). In chord mode each
+   square is a chord built on its own note from the scale's notes: rows, bottom to top, the triad, its parallel
+   (major <-> minor), the 7th, the 7th in row 4's voicing (knob 2). The bottom row also names the degree (I, ii ..),
+   the top row the voicing. Scales of 3 .. 8 notes; chromatic stays stock. Named only (the playing is next). */
+#define CELL_FIRST  0x34                          /* the grid's squares: 52 of 0x3c from + 0x34, note at + 0x38 */
+#define CELL_SIZE   0x3c
+#define CELL_COUNT  52
+#define CELL_NOTE   0x38
+#define CELL_LIT    0x35                          /* stock lights a held square only with this set */
+#define CHORD_ROWS  4
+#define SCALES      ((const uint8_t *)0x24015a38u) /* stock's scale table: 0x1c each, offsets at + 1, count + 0x10 */
+#define SCALE_SIZE  0x1c
+#define SCALE_TABLE 24
+#define COL_TEXT    0x0e                          /* stock's label colours: on a square, on a lit square */
+#define COL_TEXT_LIT 0x0f
+#define RO_MS       1500                          /* a knob's value shows this long */
+
+typedef int (*held_fn)(int note);
+typedef void (*text_fn)(const char *s, const int32_t *at, int colour, void *canvas);
+#define fw_note_held  ((held_fn)FN(0x080ba3fc))
+#define fw_text_small ((text_fn)FN(0x0808f23c))   /* 6 x 8, from {x, y}, clipped to its w, h (a rect, as stock's) */
+#define fw_text_big   ((text_fn)FN(0x0808ee54))   /* 12 x 16, in {x, y, w, h} */
+
+static const char *const note_names[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+static const char *const romans[7] = {"I", "II", "III", "IV", "V", "VI", "VII"};
+static const char *const inv_names[4] = {"Root", "1st inv", "2nd inv", "3rd inv"};
+static const char *const voicing_names[5] = {"Close", "Drop 2", "Open", "Spread", "Shell"};
+static const char *const voicing_tags[5] = {"Cls", "Dr2", "Opn", "Spr", "Shl"};
+enum { Q_MAJ, Q_MIN, Q_DIM, Q_AUG, Q_OTHER };
+#define NAME_FITS 6                               /* small letters a square holds */
+
+static const uint8_t *scale_of(const struct keystrip *k, int *n)
+{
+    const uint8_t *e = SCALES + (k->scale_now < SCALE_TABLE ? k->scale_now : 0) * SCALE_SIZE;
+    *n = e[0x10];
+    return e + 1;
+}
+
+/* a degree's note above the scale's root, d past the top wrapping into the octaves above */
+static int degree(const uint8_t *off, int n, int d)
+{
+    return off[d % n] + 12 * (d / n);
+}
+
+static int quality(int third, int fifth)
+{
+    if (fifth == 7 && (third == 4 || third == 3))
+        return third == 4 ? Q_MAJ : Q_MIN;
+    return fifth == 6 && third == 3 ? Q_DIM : fifth == 8 && third == 4 ? Q_AUG : Q_OTHER;
+}
+
+/* the chord's name after its root, spelled from its intervals: m, 7 / M7 / 6, s2 / s4, b5 / #5.
+   seventh < 0: the triad alone. Odd scales (Hijaz Kar's E G# Bb) come out as E(b5), E7b5 */
+static int suffix(char *s, int third, int fifth, int seventh)
+{
+    int m = 0;
+    if (third == 3 && fifth == 6 && seventh != 10)
+        return put(s, 0, seventh == 9 ? "o7" : seventh == 11 ? "oM7" : "o");
+    if (third == 4 && fifth == 8)
+        return put(s, 0, seventh == 10 ? "+7" : seventh == 11 ? "+M7" : "+");
+    if (third == 3)
+        m = put(s, m, "m");
+    m = put(s, m, seventh == 11 ? "M7" : seventh == 10 ? "7" : seventh == 9 ? "6" : "");
+    m = put(s, m, third == 2 ? "s2" : third == 5 ? "s4" : third == 3 || third == 4 ? "" : "?");
+    const char *f = fifth == 6 ? "b5" : fifth == 8 ? "#5" : fifth == 7 ? "" : "?";
+    if (m == 0 && *f) {                           /* E(b5), not Eb5, which reads as E flat */
+        m = put(s, m, "(");
+        m = put(s, m, f);
+        return put(s, m, ")");
+    }
+    return put(s, m, f);
+}
+
+/* the square's row and column in the grid; 0 if it is not one of the chord grid's */
+static int place(const struct keystrip *k, const uint8_t *cell, int *row, int *col)
+{
+    const uint8_t *g = k->view + GRID_KEYS;
+    unsigned at = (unsigned)(cell - (g + CELL_FIRST));
+    if (at >= CELL_COUNT * CELL_SIZE || at % CELL_SIZE)
+        return 0;
+    const int32_t *gr = (const int32_t *)(g + 4), *cr = (const int32_t *)(cell + 4);
+    if (cr[2] <= 0 || cr[3] <= 0)
+        return 0;
+    *col = (cr[0] - gr[0]) / cr[2];
+    *row = (cr[1] - gr[1]) / cr[3];
+    return *row >= 0 && *row < CHORD_ROWS;
+}
+
+int kc_ours_b2(const struct keystrip *k, const uint8_t *cell)
+{
+    int n, row, col;
+    if (!k->chord_on || !k->view || piano(k->view) || k->view[VIEW_SLICES])
+        return 0;
+    scale_of(k, &n);
+    return n >= 3 && n <= 8 && place(k, cell, &row, &col) && col <= n;
+}
+
+/* the square's chord name (s) and, in the bottom row the degree, in the top row the voicing (tag) */
+static void chord_of(const struct keystrip *k, const uint8_t *cell, char *s, char *tag)
+{
+    int n, row, col;
+    const uint8_t *off = scale_of(k, &n);
+    place(k, cell, &row, &col);
+    int d = col % n, r0 = degree(off, n, d);
+    int third = degree(off, n, d + 2) - r0, fifth = degree(off, n, d + 4) - r0;
+    int q = quality(third, fifth);
+    int m = put(s, 0, note_names[*(const int32_t *)(cell + CELL_NOTE) % 12]);
+    if (row == 1 && q != Q_OTHER)                 /* the parallel: major <-> minor */
+        m = put(s, m, q == Q_MAJ || q == Q_AUG ? "m" : "");
+    else if (row < 2 || m + suffix(s + m, third, fifth, degree(off, n, d + 6) - r0) > NAME_FITS)
+        m += suffix(s + m, third, fifth, -1);     /* a 7th past a square's width (G#6s2b5): the triad's name */
+    else
+        m += suffix(s + m, third, fifth, degree(off, n, d + 6) - r0);
+    s[m] = 0;
+    tag[0] = 0;
+    if (row == 0 && n == 7) {                     /* the degree: upper case major, lower case minor */
+        m = put(tag, 0, romans[d]);
+        if (q == Q_MIN || q == Q_DIM)
+            for (int i = 0; i < m; i++)
+                tag[i] = (char)(tag[i] + 'a' - 'A');
+        tag[put(tag, m, q == Q_DIM ? "o" : q == Q_AUG ? "+" : "")] = 0;
+    } else if (row == CHORD_ROWS - 1) {
+        tag[put(tag, 0, voicing_tags[k->voicing])] = 0;
+    }
+}
+
+/* ---- chord mode playing: the square's chord as notes (the app task asks, through keystrip.c) ---- */
+
+void kc_press_b2(struct keystrip *k, const uint8_t *cell)
+{
+    int row, col, note = *(const int32_t *)(cell + CELL_NOTE);
+    if (note < 0 || note > 127)
+        return;
+    k->press[note] = kc_ours_b2(k, cell) && place(k, cell, &row, &col) ? (uint8_t)(0x80 | row << 4 | col) : 0;
+}
+
+/* row 4's voicing of a root-position 7th {0, 3rd, 5th, 7th} */
+static void voice(int *iv, int *c, int v)
+{
+    int t = iv[1], f = iv[2], s = iv[3];
+    if (v == 1) {                                 /* Drop 2: the 5th an octave down */
+        iv[2] = f - 12;
+    } else if (v == 2) {                          /* Open: drop 2 and 4 */
+        iv[0] = -12;
+        iv[2] = f - 12;
+    } else if (v == 3) {                          /* Spread: root, 5th, then the 3rd and 7th an octave up */
+        iv[1] = t + 12;
+        iv[3] = s + 12;
+    } else if (v == 4) {                          /* Shell: root, 3rd, 7th */
+        iv[2] = s;
+        *c = 3;
+    }
+}
+
+/* knob 1's inversion: the lowest note up an octave, inv times */
+static void invert(int *iv, int c, int inv)
+{
+    for (int j = 0; j < inv % c; j++) {
+        int lo = 0;
+        for (int i = 1; i < c; i++)
+            if (iv[i] < iv[lo])
+                lo = i;
+        iv[lo] += 12;
+    }
+}
+
+int kc_notes_b2(const struct keystrip *k, unsigned note, uint8_t *out)
+{
+    int n, c = 3, iv[4];
+    if (note > 127 || !k->chord_on || !(k->press[note] & 0x80))
+        return 0;
+    const uint8_t *off = scale_of(k, &n);
+    if (n < 3 || n > 8)
+        return 0;
+    int row = (k->press[note] >> 4) & 7, d = (k->press[note] & 0xf) % n, r0 = degree(off, n, d);
+    int third = degree(off, n, d + 2) - r0, fifth = degree(off, n, d + 4) - r0;
+    int q = quality(third, fifth);
+    if (row == 1 && q != Q_OTHER) {               /* the parallel, as its name: major <-> minor */
+        third = q == Q_MAJ || q == Q_AUG ? 3 : 4;
+        fifth = 7;
+    }
+    iv[0] = 0;
+    iv[1] = third;
+    iv[2] = fifth;
+    if (row >= 2) {
+        iv[3] = degree(off, n, d + 6) - r0;
+        c = 4;
+    }
+    if (row == CHORD_ROWS - 1)
+        voice(iv, &c, k->voicing);
+    invert(iv, c, k->inv);
+    int m = 0;
+    for (int i = 0; i < c; i++) {
+        int v = (int)note + iv[i];
+        if (v >= 0 && v <= 127)
+            out[m++] = (uint8_t)v;
+    }
+    return m;
+}
+
+static int text_len(const char *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+void kc_draw_b2(const struct keystrip *k, const uint8_t *cell, const uint8_t *ctx)
+{
+    char s[LINE + 1], tag[LINE + 1];
+    if (!ctx[0])
+        return;
+    void *canvas = *(void *const *)(ctx + 4);
+    const int32_t *r = (const int32_t *)(cell + 4);
+    int note = *(const int32_t *)(cell + CELL_NOTE);
+    int colour = cell[CELL_LIT] && fw_note_held(note) ? COL_TEXT_LIT : COL_TEXT;
+    chord_of(k, cell, s, tag);
+    int len = text_len(s);
+    if (len * 12 <= r[2] - 2) {                   /* big when it fits */
+        int32_t at[4] = {r[0] + (r[2] - len * 12) / 2, r[1] + (r[3] - 16) / 2, len * 12, 16};
+        fw_text_big(s, at, colour, canvas);
+    } else {
+        int dx = (r[2] - len * 6) / 2, dy = (r[3] - 8) / 2;
+        int32_t at[4] = {r[0] + dx, r[1] + dy, r[2] - dx, r[3] - dy};
+        fw_text_small(s, at, colour, canvas);
+    }
+    if (tag[0]) {
+        int32_t at[4] = {r[0] + 2, r[1] + 1, r[2] - 2, r[3] - 1};   /* where stock puts its note label */
+        fw_text_small(tag, at, colour, canvas);
+    }
+}
+
+static void redraw_grid(uint8_t *view)
+{
+    if (!piano(view))
+        strip_hide(view + GRID_KEYS, view[GRID_KEYS + W_HIDDEN]);
+}
+
+/* a chord-mode knob's value in the middle box for a moment */
+static void readout(struct keystrip *k, const char *s)
+{
+    if (k->kind != KS_READOUT)
+        close_box(k);
+    k->kind = KS_READOUT;
+    strip_label(k->val, s);
+    strip_pressed(k->val, 1);
+    strip_hide(k->val, 0);
+    k->ro_until = k->seen + RO_MS;
+}
+
+/* ---- the page ---- */
+
+static void post(uint8_t *view, unsigned type)
+{
+    uint32_t m[6];                                /* word by word: a zeroed array would be a memset call, in the cave */
+    m[0] = type & 0xffffu;
+    m[1] = TAG;
+    m[2] = *(const uint16_t *)(view + (piano(view) ? PV_CELL : VIEW_CELL));
+    m[3] = m[4] = m[5] = 0;
+    fw_post(view, (const uint16_t *)m);
+}
+
+/* The piano lays its keys out 182 tall from its own y (white the whole height, black the top 91), on every scroll
+   (FUN_080af610): fit each key it laid out into the 150 above the strip, white 150, black the top 75. */
+static void shrink_piano(uint8_t *view)
+{
+    uint8_t *kb = view + PV_KEYBOARD;
+    int32_t *r = (int32_t *)(kb + 4);
+    int moved = 0;
+    if (r[1] != STRIP_H || r[3] != PAGE_H - STRIP_H) {
+        r[0] = 0;
+        r[1] = STRIP_H;
+        r[2] = PAGE_W;
+        r[3] = PAGE_H - STRIP_H;
+        moved = 1;
+    }
+    int n = *(int32_t *)(kb + KB_COUNT);
+    for (int i = 0; i < n && i < 32; i++) {
+        uint8_t *key = kb + KB_KEYS + i * KB_KEY_SIZE;
+        const int32_t *kr = (const int32_t *)(key + 4);
+        int32_t to[4] = {kr[0], STRIP_H, kr[2], PAGE_H - STRIP_H};
+        if (kr[3] == KB_BLACK) {
+            to[3] = (PAGE_H - STRIP_H) / 2;
+            to[1] = PAGE_H - to[3];
+        } else if (kr[3] != KB_FULL) {
+            continue;                             /* fitted already */
+        }
+        (*(rect_fn *)(*(uint8_t **)key + W_SET_RECT))(key, to);
+        moved = 1;
+    }
+    if (moved)
+        strip_hide(kb, kb[W_HIDDEN]);             /* drawn again */
+}
+
+/* both grids in the space above the strip; a grid given another rect (or its first one) is laid out again */
+static void shrink(uint8_t *view)
+{
+    static const uint16_t at[2] = {GRID_KEYS, GRID_SLICES};
+    if (piano(view)) {
+        shrink_piano(view);
+        return;
+    }
+    for (int i = 0; i < 2; i++) {
+        uint8_t *g = view + at[i];
+        int32_t *r = (int32_t *)(g + 4);
+        if (r[1] == STRIP_H && r[3] == PAGE_H - STRIP_H)
+            continue;
+        r[0] = 0;
+        r[1] = STRIP_H;
+        r[2] = PAGE_W;
+        r[3] = PAGE_H - STRIP_H;
+        fw_layout(g, *(int32_t *)(g + GRID_BASE));
+        strip_hide(g, g[W_HIDDEN]);                   /* drawn again, hidden or not as it was */
+    }
+}
+
+static void build(struct keystrip *k, uint8_t *view)
+{
+    k->view = view;
+    for (int i = 0; i < KS_BUTTONS; i++)
+        k->tap[i].down = k->tap[i].last = 0;
+    for (int i = 0; i < 4; i++)
+        k->acc[i] = 0;
+    for (int r = 0; r < ARP_ROWS; r++)
+        k->arp[r] = rows[r].def;
+    k->kind = KS_CLOSED;
+    k->top = k->sel = 0;
+    k->arp_on = k->latch = 0;
+    k->close = 0;
+    k->pick = KS_NO_PICK;
+    k->mode = KS_MAIN;
+    k->param = KS_P_ARP;
+    k->number = KS_P_GTE;
+    k->info = 0;
+    k->info_number = KS_P_RATCH;
+    k->chord_on = k->inv = k->voicing = 0;
+    k->scale_now = 0;
+    k->ro_until = 0;
+    strip_buttons(view, k->btn, KS_BUTTONS, KS_ID, names);   /* at the end of the list: stock's pop-ups cover them */
+    strip_place(k->btn, KS_BUTTONS, 0, 0);
+    strip_box_at(view, k->box, blank, KS_SHOWN, KS_ROW_ID,
+                 (struct rect){(PAGE_W - BOX_W) / 2, STRIP_H + (PAGE_H - STRIP_H - BOX_H) / 2, BOX_W, BOX_H}, COL_W);
+    *(int32_t *)(k->box + W_ID) = KS_BOX_ID;
+    strip_buttons(view, &k->val, 1, KS_VAL_ID, blank);
+    strip_rect(k->val, (struct rect){(PAGE_W - VAL_W) / 2, STRIP_H + (PAGE_H - STRIP_H - VAL_H) / 2, VAL_W, VAL_H});
+    strip_hide(k->val, 1);
+    strip_front(view, k->val);
+    k->magic = KS_MAGIC;
+    lights(k);
+}
+
+/* stock's own pop-ups on the Keys screen: the pad overlay (the top-left grid icon or SEQ: pads 1 .. 16 and the SEQ
+   mode button, the Blackbox 3 Keys page), the root list and the scale list. Our box is at the front, so it closes
+   when one of these opens rather than drawing over it. */
+static int stock_popup(const uint8_t *view)
+{
+    if (piano(view))
+        return !view[PV_PADS + W_HIDDEN];
+    return !view[KV_PADS + W_HIDDEN] || !view[KV_ROOTS + W_HIDDEN] || !view[KV_SCALES + W_HIDDEN];
+}
+
+/* KEYS swaps the piano (first) and the grid view: the one strip moves to the view on screen, settings kept */
+static void move(struct keystrip *k, uint8_t *view)
+{
+    close_box(k);
+    for (int i = 0; i < KS_BUTTONS; i++) {
+        fw_remove(k->view, k->btn[i]);
+        fw_add_child(view, k->btn[i]);            /* at the end of the list, as built */
+        strip_hide(k->btn[i], 0);
+    }
+    fw_remove(k->view, k->box);
+    fw_add_child(view, k->box);
+    fw_to_front(view, k->box);
+    fw_remove(k->view, k->val);
+    fw_add_child(view, k->val);
+    fw_to_front(view, k->val);
+    k->view = view;
+}
+
+void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
+{
+    if (k->magic != KS_MAGIC)
+        build(k, view);
+    else if (k->view != view)
+        move(k, view);
+    k->seen = now;
+    shrink(view);
+    if (k->close) {                               /* BACK: the box, else the arp strip */
+        k->close = 0;
+        if (k->kind != KS_CLOSED)
+            close_box(k);
+        else
+            set_mode(k, KS_MAIN);
+    }
+    if (!piano(view)) {                           /* the scale the chord grid is named in */
+        uint32_t ctx[2];
+        unsigned v = 0;
+        ctx[0] = 0;
+        ctx[1] = KEYS_CELL;
+        fw_param_get(APP, ctx, P_SCALE, &v);
+        if (v != k->scale_now) {
+            k->scale_now = (uint8_t)v;
+            if (k->chord_on)
+                redraw_grid(view);
+        }
+    }
+    if (k->kind == KS_READOUT && (int32_t)(now - k->ro_until) >= 0)
+        close_box(k);
+    if (k->info) {                                /* INFO: its strip, Ratch's (or the last) number up; again: back */
+        k->info = 0;
+        if (k->mode == KS_INFO_STRIP) {
+            set_mode(k, KS_MAIN);
+        } else {
+            set_mode(k, KS_INFO_STRIP);
+            open_number(k, k->info_number);
+        }
+    }
+    if (stock_popup(view))                        /* stock's pad overlay / root / scale list came up */
+        close_box(k);
+    if (!k->val[W_HIDDEN])                        /* drawn again over the keys' own redraws: on the unit the piano */
+        k->val[W_DIRTY] = 1;                      /* repaints its keys each frame, the black ones over the box (0l) */
+    if (!k->box[W_HIDDEN])
+        k->box[W_DIRTY] = 1;
+    if (k->lit_shape != k->shape) {               /* the top-right knob stepped the shape */
+        if (k->kind == KS_BOX_CHORDS) {
+            k->sel = k->shape;
+            fill(k);
+        }
+        lights(k);
+    }
+}
+
+static void row_tapped(struct keystrip *k, int r)
+{
+    if (r >= count(k))
+        return;
+    if (k->kind == KS_BOX_CHORDS) {
+        k->pick = (uint8_t)r;                     /* bank 1 hands it to chord.c */
+        k->shape = (uint8_t)r;
+    } else {
+        k->arp[row_of(k, k->param)] = (uint8_t)r;
+    }
+    close_box(k);                                 /* picked, as Fold's */
+}
+
+static void released(struct keystrip *k, uint8_t *view, int b, int held)
+{
+    if (k->mode == KS_INFO_STRIP) {
+        if (b >= INFO_SHOWN)
+            return;                               /* the blank two */
+        if (k->kind != KS_CLOSED && k->param == b)
+            close_box(k);
+        else
+            open_number(k, b);                    /* Ratch / Chance: a number */
+        return;
+    }
+    if (k->mode == KS_ARP_STRIP) {
+        if (b == KS_P_ARP && held)
+            set_mode(k, KS_MAIN);                 /* ARP held again: back */
+        else if (k->kind != KS_CLOSED && k->param == b)
+            close_box(k);
+        else if (b == KS_P_ARP)
+            open_box(k, KS_BOX_ARP, b);           /* the types: a list */
+        else
+            open_number(k, b);                    /* GTE / OCT / SPD: a number */
+        return;
+    }
+    switch (b) {
+    case KS_ARP:
+        if (held) {
+            set_mode(k, KS_ARP_STRIP);
+            open_box(k, KS_BOX_ARP, KS_P_ARP);
+        } else {
+            k->arp_on ^= 1;
+        }
+        break;
+    case KS_LATCH:
+        k->latch ^= 1;
+        break;
+    case KS_CLEAR:
+        post(view, held ? MSG_UNDO : MSG_CLEAR);
+        break;
+    case KS_CHORDS:                               /* tap: chord mode on / off; long press: the shapes' box */
+        if (k->kind == KS_BOX_CHORDS) {
+            close_box(k);
+        } else if (held) {
+            open_box(k, KS_BOX_CHORDS, 0);
+        } else {
+            k->chord_on ^= 1;
+            redraw_grid(view);
+        }
+        break;
+    }
+    lights(k);
+}
+
+int ks_msg_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg, uint32_t now)
+{
+    if (k->magic != KS_MAGIC || k->view != view || (msg[0] != MSG_PRESS && msg[0] != MSG_RELEASE))
+        return 0;
+    unsigned id = msg[6];
+    if (id >= KS_ID && id < KS_ID + KS_BUTTONS) {
+        int b = (int)(id - KS_ID);
+        if (msg[0] == MSG_PRESS)
+            strip_down(&k->tap[b], now);
+        else
+            released(k, view, b, strip_long(&k->tap[b], now));
+        return 1;
+    }
+    if (id == KS_VAL_ID) {
+        if (msg[0] == MSG_RELEASE)
+            close_box(k);                         /* the number tapped: done */
+        return 1;
+    }
+    if (id >= KS_ROW_ID && id < KS_ROW_ID + KS_SHOWN) {
+        if (msg[0] == MSG_RELEASE && k->kind != KS_CLOSED)
+            row_tapped(k, k->top + (int)(id - KS_ROW_ID));
+        return 1;
+    }
+    return 0;
+}
+
+/* knob 3 on the grid page: the next / previous scale, posted as stock's scale list posts it (the app sets it, the page
+   refreshes on the cell's change) */
+static void scale_step(uint8_t *view, int steps)
+{
+    uint32_t ctx[2], m[6];                        /* word by word: no memset (the cave) */
+    unsigned v = 0, n = fw_param_count(P_SCALE);
+    ctx[0] = 0;
+    ctx[1] = KEYS_CELL;
+    fw_param_get(APP, ctx, P_SCALE, &v);
+    int s = (int)v + steps;
+    s = s < 0 ? 0 : s > (int)n - 1 ? (int)n - 1 : s;
+    if (s == (int)v)
+        return;
+    m[0] = MSG_EDIT;
+    m[1] = TAG;
+    m[2] = KEYS_CELL;
+    m[3] = P_SCALE;
+    m[4] = (uint32_t)s;
+    m[5] = 0;
+    fw_post(view, (const uint16_t *)m);
+}
+
+static int clamp(int v, int n)
+{
+    return v < 0 ? 0 : v > n - 1 ? n - 1 : v;
+}
+
+/* the piano's knobs 1 and 2 (stock's four all scroll its keys): the sequence's Length (Step Count, 1 .. 256) and Step
+   Mode (right On, left Off), set as stock's settings list sets them (0x6e, the view's cell), shown a moment in the
+   middle box. The app keeps Step Mode as value != 0 (0x0805ef8c). */
+static unsigned seq_get(uint8_t *view, unsigned param)
+{
+    uint32_t ctx[2];
+    unsigned v = 0;
+    ctx[0] = 0;
+    ctx[1] = *(const uint16_t *)(view + PV_CELL);
+    fw_param_get(APP, ctx, param, &v);
+    return v;
+}
+
+static void seq_set(uint8_t *view, unsigned param, unsigned value)
+{
+    uint32_t m[6];
+    m[0] = MSG_EDIT;
+    m[1] = TAG;
+    m[2] = *(const uint16_t *)(view + PV_CELL);
+    m[3] = param;
+    m[4] = value;
+    m[5] = 0;
+    fw_post(view, (const uint16_t *)m);
+}
+
+static void seq_knob(struct keystrip *k, uint8_t *view, int knob, int steps)
+{
+    char s[LINE + 1];
+    int m;
+    if (knob == KNOB_LENGTH) {
+        int v = (int)seq_get(view, P_LENGTH), n = v + steps;
+        n = n < LEN_MIN ? LEN_MIN : n > LEN_MAX ? LEN_MAX : n;
+        if (n == LEN_MIN || n == LEN_MAX)
+            k->acc[knob] = 0;                     /* at an end: no backlog to unwind */
+        if (n != v)
+            seq_set(view, P_LENGTH, (unsigned)n);
+        m = put_num(s, put(s, 0, "Length "), n);
+    } else {
+        int on = seq_get(view, P_STEPMODE) != 0;
+        k->acc[knob] = 0;
+        if ((steps > 0) != on) {
+            on = steps > 0;
+            seq_set(view, P_STEPMODE, (unsigned)on);
+        }
+        m = put(s, 0, on ? "Step On" : "Step Off");
+    }
+    s[m] = 0;
+    readout(k, s);
+}
+
+/* the knobs: knob 3 a number (the scale on the main strip, GTE / OCT / SPD on the arp strip), knob 4 the arp types'
+   list; every knob the chord while the chord box is open. 1 = ours; the rest go to stock (the root, the piano). */
+int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
+{
+    if (k->magic != KS_MAGIC || k->view != view || msg[0] != MSG_KNOB)
+        return 0;
+    int knob = (int16_t)msg[6] & 3;
+    int arp = k->mode == KS_ARP_STRIP && (knob == KNOB_NUMBER || knob == KNOB_LIST);
+    int info = k->mode == KS_INFO_STRIP && knob == KNOB_NUMBER;
+    int quiet = k->kind == KS_CLOSED || k->kind == KS_READOUT;
+    int grid = k->mode == KS_MAIN && quiet && !piano(view) && !view[VIEW_SLICES];
+    int scale = grid && knob == KNOB_NUMBER;
+    int voice = grid && k->chord_on && (knob == KNOB_INV || knob == KNOB_VOICING);
+    int seq = piano(view) && (knob == KNOB_LENGTH || knob == KNOB_STEPMODE) && k->kind != KS_BOX_CHORDS;
+    if (!arp && !info && !scale && !voice && !seq && k->kind != KS_BOX_CHORDS)
+        return 0;
+    if (info && k->kind != KS_NUMBER)
+        open_number(k, k->info_number);
+    if (arp && knob == KNOB_NUMBER && k->kind != KS_NUMBER)
+        open_number(k, k->number);                /* the last number up, before its counts are read */
+    else if (arp && knob == KNOB_LIST && k->kind != KS_BOX_ARP)
+        open_box(k, KS_BOX_ARP, KS_P_ARP);
+    int per = COUNTS, r = 0;
+    if (k->kind == KS_NUMBER && !seq) {
+        r = row_of(k, k->param);
+        if (rows[r].counts)
+            per = rows[r].counts;
+    }
+    int acc = k->acc[knob] + (int16_t)msg[8], steps = acc / per;
+    k->acc[knob] = (int16_t)(acc - steps * per);
+    if (!steps)
+        return 1;
+    if (seq) {
+        seq_knob(k, view, knob, steps);
+        return 1;
+    }
+    if (scale) {
+        scale_step(view, steps);
+        return 1;
+    }
+    if (voice) {                                  /* knob 1 the inversion, knob 2 row 4's voicing */
+        uint8_t *v = knob == KNOB_INV ? &k->inv : &k->voicing;
+        int c = clamp(*v + steps, knob == KNOB_INV ? 4 : 5);
+        if (c == *v)
+            k->acc[knob] = 0;
+        *v = (uint8_t)c;
+        readout(k, knob == KNOB_INV ? inv_names[c] : voicing_names[c]);
+        if (knob == KNOB_VOICING)
+            redraw_grid(view);                    /* the top row's tag */
+        return 1;
+    }
+    if (k->kind == KS_NUMBER) {
+        int v = clamp(k->arp[r] + steps, rows[r].count);
+        if (v == k->arp[r])
+            k->acc[knob] = 0;                     /* at an end: no backlog to unwind */
+        k->arp[r] = (uint8_t)v;
+        show_number(k);
+        return 1;
+    }
+    int s = clamp(k->sel + steps, count(k));
+    if (s == k->sel)
+        k->acc[knob] = 0;
+    k->sel = (uint8_t)s;
+    if (k->kind == KS_BOX_CHORDS) {
+        if (k->shape != s) {
+            k->pick = (uint8_t)s;                 /* chosen as it turns: the keys play it */
+            k->shape = (uint8_t)s;
+            lights(k);
+        }
+    } else {
+        k->arp[ARP_TYPE] = (uint8_t)s;            /* taken as it turns */
+    }
+    fill(k);
+    return 1;
+}

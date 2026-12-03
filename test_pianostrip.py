@@ -178,6 +178,9 @@ touch(4, 19000); touch(6, 19010)
 check("the next touch is the roll's again", roll_touch == ["down", "up"], roll_touch)
 
 
+BACK, INFO = 0x07, 0x0C                               # the app's key codes (the unit, SEQ 0l: 7 is BACK)
+
+
 def key(kind, t):
     e.w32(TICKS, t)
     e.uc.mem_write(MSG, struct.pack("<HH", kind, 0) + bytes(20))
@@ -189,20 +192,20 @@ def key(kind, t):
 e.w32(TICKS, 20000)
 tick()
 tap(ID, 20010)
-check("BACK with Fold's box open on the page: stock's BACK does not run (stays on the page)", key(0x0C, 20050) == [])
+check("BACK with Fold's box open on the page: stock's BACK does not run (stays on the page)", key(BACK, 20050) == [])
 e.w32(TICKS, 20060)
 tick()
 check("... the next frame closes the box", e.r8(MENU + 0x30) == 1 and e.r8(BTN + 0x96) == 0)
-check("BACK with nothing open: stock's", key(0x0C, 20070) == [0x0C])
+check("BACK with nothing open: stock's", key(BACK, 20070) == [BACK])
 tap(ID, 20100)
-check("BACK with a box open but the page not on screen for a while: stock's", key(0x0C, 21000) == [0x0C])
-check("other keys: stock's", key(0x07, 21010) == [0x07])
+check("BACK with a box open but the page not on screen for a while: stock's", key(BACK, 21000) == [BACK])
+check("other keys (INFO): stock's", key(INFO, 21010) == [INFO])
 e.w32(TICKS, 21020)
 tick()
 check("back on the page after a while: a box left open is closed", e.r8(MENU + 0x30) == 1)
 msg(2, 0x27, 21030)
 check("BACK with EDIT's menu open: stays on the page, and the next frame closes it",
-      key(0x0C, 21040) == [] and (e.w32(TICKS, 21050) or tick() or e.r8(V + 0xBC10 + 0x30) == 1))
+      key(BACK, 21040) == [] and (e.w32(TICKS, 21050) or tick() or e.r8(V + 0xBC10 + 0x30) == 1))
 check("a message that is not the strip's goes on to stock", msg(1, 0x7F, 16000) is not None)
 
 # --- SEQ 0f: Clear double tap = one Undo (stock's, as the main page's UNDO) ---

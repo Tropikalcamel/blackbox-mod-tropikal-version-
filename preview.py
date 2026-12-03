@@ -1,9 +1,12 @@
 """Screen preview (SEQ 0k): stock's own drawing code, run in the emulator, writes the screen to a PNG.
 
-    python3 preview.py [theme] [--font NAME]     theme: Stock (default), Midnight, "Blue LCD", "Amber VFD"
+    python3 preview.py [theme] [--font NAME] [--page keys]    theme: Stock (default), Midnight, "Blue LCD", "Amber VFD"
     python3 preview.py [theme] --compare-fonts [--with FONT.txt ...]   every font in host/fonts beside stock's
 
 Writes preview/matrix-*.png (2x size): the Mode Matrix on Main, its A - D pop-up open, and Follow on pattern C.
+--page keys writes preview/keys-*.png instead: the Keys screen with its strip (SEQ 0l), a scale turned on knob 3, the INFO strip, the
+  arp strip with its type list and its GTE and SPD numbers, the chord box,
+  stock's pad overlay over it, SEQ mode, and the piano (the first Keys page) with the strip and its arp box.
 --compare-fonts writes preview/fonts-matrix-<theme>.png (a row per font: Main | Follow) and fonts-sheet-<theme>.png.
 
 How it draws (firmware 3.1.9, seqmod image):
@@ -43,27 +46,57 @@ def _boot_init(self, image, *a, **k):
 
 emu.Emu.__init__ = _boot_init
 
-# stock's real list view as the Mode Matrix, as test_seqpage.py builds it (up to its pattern-button checks)
-src = open("test_seqpage.py", encoding="utf-8").read()
-cut = src.index('press()\ncheck("pattern button tapped')
-g = {"__name__": "preview"}
-with contextlib.redirect_stdout(io.StringIO()):
-    exec(compile(src[:cut], "test_seqpage.py", "exec"), g)
-if g.get("fails"):
-    sys.exit(f"test_seqpage.py's setup failed ({g['fails']} check(s)): no preview")
-e, VIEW, GUI = g["e"], g["VIEW"], g["GUI"]
-img = open(g["IMG"], "rb").read()
+PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
+if PAGE not in ("keys", "roll", "matrix"):
+    sys.exit("--page keys | roll")
+
+
+def setup(test, cut):
+    """a test's own setup of a page (stock's real view, ours on it), run up to its first check of what a tap does"""
+    src = open(test, encoding="utf-8").read()
+    gl = {"__name__": "preview"}
+    with contextlib.redirect_stdout(io.StringIO()):
+        exec(compile(src[:src.index(cut)], test, "exec"), gl)
+    if gl.get("fails"):
+        sys.exit(f"{test}'s setup failed ({gl['fails']} check(s)): no preview")
+    return gl
+
+
+if PAGE == "keys":
+    # stock's Keys view with the strip on it, as test_keystrip.py builds it (registry, view, refresh, first frame)
+    g = setup("test_keystrip.py", "# ---- ARP and Latch ----")
+    e, VIEW, GUI = g["e"], g["VIEW"], g["GUI"]
+    img = open(g["IMG"], "rb").read()
+    e.call(0x080AB614, GUI + 0x280 + 0x3C, count=50_000_000)     # the root's title bar, built by its own constructor
+    TITLE_TEXT = "Keys"
+elif PAGE == "roll":
+    # stock's piano roll view with the strip on it, as test_pianostrip.py builds it (constructor, first frame)
+    g = setup("test_pianostrip.py", 'check("a later frame does not build again"')
+    e, VIEW, GUI = g["e"], g["V"], 0x24100000
+    img = open(g["IMG"], "rb").read()
+    for a in (0x0808EA22, 0x0808E994, 0x0808EA7E, 0x0808F23C, 0x080AEAF8):
+        e.stubs.pop(a, None)                     # the test's drawing stubs: stock draws from here on
+    e.uc.mem_map(GUI, 0x80000)
+    e.call(0x080AB614, GUI + 0x280 + 0x3C, count=50_000_000)     # the root's title bar
+    TITLE_TEXT = "Seq 1"
+else:
+    # stock's real list view as the Mode Matrix, as test_seqpage.py builds it (up to its pattern-button checks)
+    g = setup("test_seqpage.py", 'press()\ncheck("pattern button tapped')
+    e, VIEW, GUI = g["e"], g["VIEW"], g["GUI"]
+    img = open(g["IMG"], "rb").read()
+    TITLE_TEXT = e.cstr(g["INFO"] + 8)
 data = img[DATA_SRC - 0x08040000: DATA_SRC - 0x08040000 + DATA_LEN]
 
-# the title bar's update (every frame) copies the page's title in: here straight from sp_title's INFO
+# the title bar's update (every frame) copies the page's title in: here straight from the page's
 TITLE = GUI + 0x280 + 0x3C + 0x13C
-e.uc.mem_write(TITLE + 0x31, e.cstr(g["INFO"] + 8).encode() + bytes(1))
+e.uc.mem_write(TITLE + 0x31, TITLE_TEXT.encode() + bytes(1))
 
-# the parameter registry, as the app's init builds it (FUN_0808c158, bl @0x08097814, seqmod_register inside)
-REG_CTX = struct.unpack_from("<I", img, 0x08097820 - 0x08040000)[0]
-e.call(0x0808C158, REG_CTX, count=200_000_000)
-del e.stubs[0x080A5038]                          # the test's row recorder: stock's real rows from here on
-g["note"](0x66, cell=0x100)
+if PAGE == "matrix":
+    # the parameter registry, as the app's init builds it (FUN_0808c158, bl @0x08097814, seqmod_register inside)
+    REG_CTX = struct.unpack_from("<I", img, 0x08097820 - 0x08040000)[0]
+    e.call(0x0808C158, REG_CTX, count=200_000_000)
+    del e.stubs[0x080A5038]                      # the test's row recorder: stock's real rows from here on
+    g["note"](0x66, cell=0x100)
 
 W, H = 320, 240
 e.uc.mem_map(0x70000000, 0x20000)                 # the picture: memory of its own, clear of the heap
@@ -217,7 +250,11 @@ if __name__ == "__main__":
         i = args.index("--font")
         font = args[i + 1]
         del args[i:i + 2]
+    if "--page" in args:
+        del args[args.index("--page"):args.index("--page") + 2]
     compare = "--compare-fonts" in args
+    if compare and PAGE != "matrix":
+        sys.exit("--compare-fonts draws the Mode Matrix: leave out --page")
     args = [a for a in args if a != "--compare-fonts"]
     extra = []                                    # --with FILE.txt: a font kept outside host/fonts (one not ours)
     while "--with" in args:
@@ -235,6 +272,143 @@ if __name__ == "__main__":
         sys.exit(0)
     use_font(font)
     tag = theme.replace(" ", "").lower() + ("" if font == "stock" else "-" + font)
+    if PAGE == "roll":
+        e.w32(g["TICKS"], 30000)
+        g["tick"]()
+        shot(f"preview/roll-strip-{tag}.png", theme)
+        sys.exit(0)
+    elif PAGE == "keys":
+        shot(f"preview/keys-strip-{tag}.png", theme)
+        # knob 3 turns the scale: the page posts 0x6e (cell 0x233, param 0x89); the app is not running here, so this
+        # stands in for it: keeps the value, answers stock's param get with it, and the page refreshes as on the unit
+        app = {}
+
+        def post():
+            kind, cell, par, val = struct.unpack_from("<H6xH2xIi", bytes(e.uc.mem_read(e.arg(1), 20)))
+            if kind == 0x6E and cell == 0x233:
+                app[par] = val
+
+        def param_get():
+            ctx, par, out = e.arg(1), e.arg(2), e.arg(3)
+            if e.r16(ctx + 4) == 0x233 and par in app:
+                e.w32(out, app[par])
+                e.ret(1)
+
+        e.stub(0x080AED14, post)
+        e.stubs[0x08099504] = param_get
+        g["knob"](3, 400 * 3)                              # knob 3 (bottom-right): 3 scales on
+        e.call(0x080AD978, VIEW, count=200_000_000)        # the refresh the app's answer brings
+        shot(f"preview/keys-scale-{tag}.png", theme)
+        g["tap"](0, 20000, held=600)                        # ARP held: the arp strip, the type's list
+        shot(f"preview/keys-arp-{tag}.png", theme)
+        g["knob"](2, 400 * 2)                               # knob 4 (top-right): two types down, taken as it turns
+        shot(f"preview/keys-arp-k4-{tag}.png", theme)
+        g["tap"](1, 20500)                                  # GTE: its number in the middle
+        g["knob"](3, 100 * 36)                              # knob 3 (bottom-right): 64 -> 100
+        shot(f"preview/keys-arp-gte-{tag}.png", theme)
+        g["tap"](3, 20700)                                  # SPD: the sequencer's Step Len values
+        shot(f"preview/keys-arp-spd-{tag}.png", theme)
+        g["tap"](0, 21000, held=600)                        # ARP held again: the main strip
+        def key(code):                                      # a front key, through pianostrip.c's hook (app task)
+            e.uc.mem_write(g["MSG"], struct.pack("<HH", code, 0) + bytes(20))
+            e.call(e.sym["ps_key"], 0x24020088, g["MSG"], count=10_000_000)
+
+        g["tick"](21050)                                    # a frame: the page counts as on screen for 150 ms
+        key(0x0C)                                           # INFO (0x0c; 7 is BACK): the INFO strip, Ratch's number up
+        g["tick"](21100)
+        g["knob"](3, 400 * 2)                               # knob 3: Ratch Off -> 3
+        shot(f"preview/keys-info-ratch-{tag}.png", theme)
+        g["tap"](1, 21200)                                  # Chance: 100% -> 70% on knob 3
+        g["knob"](3, -400 * 3)
+        shot(f"preview/keys-info-chance-{tag}.png", theme)
+        key(0x0C)                                           # INFO again: the main strip
+        g["tick"](21300)
+        g["tap"](3, 22000, held=600)                        # Chords held: the shapes' box
+        shot(f"preview/keys-chords-{tag}.png", theme)
+        g["tap"](3, 23000)
+        g["tap"](3, 23100)                                  # Chords tapped: chord mode, the squares named (MIN)
+        g["tick"](23150)
+        shot(f"preview/keys-chordmode-min-{tag}.png", theme)
+        g["knob"](3, -400 * 2)                              # knob 3: the scale back to MAJ
+        e.call(0x080AD978, VIEW, count=200_000_000)
+        g["tick"](23200)
+        shot(f"preview/keys-chordmode-maj-{tag}.png", theme)
+        g["knob"](0, 400)                                   # knob 1: the inversion, a moment in the middle box
+        shot(f"preview/keys-chordmode-inv-{tag}.png", theme)
+        g["knob"](1, 400 * 3)                               # knob 2: row 4's voicing (Spread), its tag on the top row
+        shot(f"preview/keys-chordmode-voicing-{tag}.png", theme)
+        g["tick"](23200 + 1600)                             # the box shuts by itself
+        g["knob"](3, 400 * 30)                              # knob 3 to the end of the list: USER
+        e.call(0x080AD978, VIEW, count=200_000_000)
+        g["tick"](24900)
+        shot(f"preview/keys-chordmode-user-{tag}.png", theme)
+        g["knob"](3, -400 * 17)                             # back to Hijaz Kar (was Raga Bhairav)
+        e.call(0x080AD978, VIEW, count=200_000_000)
+        g["tick"](24920)
+        shot(f"preview/keys-chordmode-hjkr-{tag}.png", theme)
+        g["msg"](1, 0xE7, 24940)                            # the scale button: stock's scale list
+        g["msg"](2, 0xE7, 24960)
+        g["tick"](24980)
+        shot(f"preview/keys-scalelist-{tag}.png", theme)
+        e.uc.mem_write(VIEW + 0x4118 + 0x30, bytes([1]))     # the list shut again
+        g["tick"](24990)
+        g["tap"](3, 25000)                                  # chord mode off
+        g["knob"](3, -400 * 3)                              # MIN again (from Hijaz Kar), as the shots after this were made
+        e.call(0x080AD978, VIEW, count=200_000_000)
+        e.uc.mem_write(VIEW + 0x1FB0 + 0x96, bytes([0]))     # the grid icon top left (a toggle): the pad overlay
+        g["msg"](2, 0x119, 24000)
+        shot(f"preview/keys-pads-{tag}.png", theme)
+        g["msg"](2, 0x104, 25000)                           # its SEQ button: SEQ mode
+        e.uc.mem_write(VIEW + 0x1FB0 + 0x96, bytes([1]))
+        g["msg"](2, 0x119, 26000)
+        g["tick"](26100)
+        shot(f"preview/keys-seq-{tag}.png", theme)
+        PIANO, PIANO_VT = GUI + 0x57780, 0x080F0C48         # Keys' first page: stock's piano, a view of its own
+        e.call(0x080AF910, PIANO, count=200_000_000)
+        vt = lambda slot: struct.unpack_from("<I", img, PIANO_VT + 4 * slot - 0x08040000)[0] & ~1
+        MSG, TICKS = g["MSG"], g["TICKS"]
+
+        def piano(slot, t, kind=0, id_=0):
+            e.w32(TICKS, t)
+            e.uc.mem_write(MSG, struct.pack("<HHIHHiii", kind, 0, g["TAG"], 0, 0, id_, 0, 0))
+            e.call(vt(slot), PIANO, MSG, count=50_000_000)
+
+        piano(0, 27000)                                     # its first frame: the strip moves over
+        VIEW = PIANO
+        shot(f"preview/keys-piano-{tag}.png", theme)
+        piano(12, 27100, 1, g["ID"])                        # ARP held: the arp strip
+        piano(12, 27700, 2, g["ID"])
+        shot(f"preview/keys-piano-arp-{tag}.png", theme)
+        # knobs 1 and 2 on the piano: the sequence's Length and Step Mode (0x6e with the piano's cell; the app stands in)
+        seqp = {0x86: 16, 0x88: 0}
+
+        def seq_post():
+            kind, cell, par, val = struct.unpack_from("<H6xH2xIi", bytes(e.uc.mem_read(e.arg(1), 20)))
+            if kind == 0x6E and par in seqp:
+                seqp[par] = val
+
+        def seq_get():
+            if e.arg(2) in seqp:
+                e.w32(e.arg(3), seqp[e.arg(2)])
+                e.ret(1)
+
+        e.stub(0x080AED14, seq_post)
+        e.stubs[0x08099504] = seq_get
+
+        def pknob(k, delta, t):
+            e.w32(TICKS, t)
+            e.uc.mem_write(MSG, struct.pack("<HHIIIi", 0x32, 0, g["TAG"], 0, k, delta))
+            e.call(vt(13), PIANO, MSG, count=50_000_000)
+
+        piano(12, 27800, 1, g["ID"])                        # ARP tapped: its list shut, the arp strip stays
+        piano(12, 27850, 2, g["ID"])
+        pknob(0, 400 * 16, 27900)                           # knob 1: Length 16 -> 32
+        piano(0, 27950)
+        shot(f"preview/keys-piano-length-{tag}.png", theme)
+        pknob(1, 400, 28000)                                # knob 2 right: Step Mode on
+        piano(0, 28050)
+        shot(f"preview/keys-piano-step-{tag}.png", theme)
+        sys.exit(0)
     shot(f"preview/matrix-main-{tag}.png", theme)
     g["press"]()
     shot(f"preview/matrix-popup-{tag}.png", theme)

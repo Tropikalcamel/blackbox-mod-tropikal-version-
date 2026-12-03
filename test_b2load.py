@@ -12,7 +12,7 @@ that the real controller takes the sequence from firmware as it took it over USB
 import struct
 import sys
 
-from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP
 
 from emu import BASE, DEPLOYED_BANK2, Emu
@@ -201,7 +201,11 @@ def bank2(n=None):
     return bytes(uc.mem_read(B2, len(payload) if n is None else n))
 
 
-def fresh(bank=payload, file=payload, chk=0, magic=MAGIC, found=1, mark=0xA5A5A5A5, tries=(0xA5A5A5A5, 0xA5A5A5A5), claim=False):
+UPTIME = 0x2401F1A4                                  # stock's tick count (xTaskGetTickCount, 1 ms): the loader's grace
+
+
+def fresh(bank=payload, file=payload, chk=0, magic=MAGIC, found=1, mark=0xA5A5A5A5, tries=(0xA5A5A5A5, 0xA5A5A5A5), claim=False,
+          uptime=30000):
     """A boot: this much in bank 2, this file on the card, the meter's state as given. Backup SRAM comes up as
     garbage unless told otherwise, as after a power-on."""
     global card
@@ -220,6 +224,7 @@ def fresh(bank=payload, file=payload, chk=0, magic=MAGIC, found=1, mark=0xA5A5A5
     uc.mem_write(CARD_FOUND, bytes([found]))
     uc.mem_write(WDG_DISK, struct.pack("<I", 0))
     uc.mem_write(WDG_NOW, struct.pack("<I", 0x1234))
+    uc.mem_write(UPTIME, struct.pack("<I", uptime))     # past the grace unless a test says otherwise
     sync()
 
 
@@ -370,6 +375,12 @@ def bang():
     return dict(tools_labels).get(0x24062174 - 0xA0, "").startswith("!")
 
 
+def readout():
+    """The Tools load readout itself: after a "!", why (b2load.c's b2_load_code, SEQ 0m.1)."""
+    bang()
+    return dict(tools_labels).get(0x24062174 - 0xA0, "")
+
+
 # cpu_name's own marks ride on the end of the version in the knob-page header, which shows eight characters: a test
 # build's "3.3.e" has room for them, a release name that fills the eight ("JOEBOX 1") does not, and they drop off.
 for file, bank, want, what, off in ((payload, payload, version + "+", "paired, file good", False),
@@ -471,8 +482,8 @@ if WRITES:
           state() & 3 == PAIRED and verdict() == FILE_OK and bank2() == payload and flash.erased == [0] and not flash.bad
           and card.opens == 2, (state(), flash.erased, flash.bad[:3]))
     check("...and THE UNIT RESTARTS, so the next boot builds its lists with the payload in place", again, restarts)
-    check("...with the controller locked, the mark down and the try count at zero before it goes",
-          flash.locked and word(MARK) == 0 and word(TRIES_N) == 0)
+    check("...with the controller locked, the mark down and the try count at ONE before it goes (a paired boot clears it, 0m.1)",
+          flash.locked and word(MARK) == 0 and word(TRIES_N) == 1, word(TRIES_N))
     uc.mem_write(M, struct.pack("<I", MAGIC))            # the boot after the restart
     uc.mem_write(B2CHK, b"\x00")
     flash.reset()
@@ -534,6 +545,7 @@ poll()
 check("A BOOT THAT FINDS THE MARK STILL UP (the last scan died on a bad word): bank 2 is not read AT ALL, and is not paired",
       not reads and state() & 3 == UNPAIRED and word(MARK) == SCAN_MARK, (len(reads), state()))
 check("...so Tools shows the '!' and the unit runs with those effects off instead of faulting again", bang())
+check("...and says why: no file ('-'), and the scan's mark still up ('S')", readout().startswith("!-S "), readout())
 
 # the scan dying for real: the first read of bank 2 never returns
 fresh(file=None)
@@ -562,7 +574,7 @@ if WRITES:
     again = poll()
     check("WRITE BUILD - mark up + the file on the card: the loader rewrites bank 2, takes the mark down, and restarts into a paired boot",
           again and flash.erased == [0] and bank2() == payload and word(MARK) == 0 and state() & 3 == PAIRED and not flash.bad
-          and word(TRIES_N) == 0, (again, flash.erased, hex(word(MARK)), state(), word(TRIES_N)))
+          and word(TRIES_N) == 1, (again, flash.erased, hex(word(MARK)), state(), word(TRIES_N)))
     # a flash that will not hold the payload: every write is followed by a bad scan
     key = None
     boots = []
@@ -575,14 +587,25 @@ if WRITES:
         boots.append((len(flash.erased), word(TRIES_N)))
     check("WRITE BUILD - a flash that will not take the payload is written TWICE and then left alone",
           boots == [(1, 1), (1, 2), (0, 2), (0, 2)], boots)
+    check("...and Tools says so: the file is right ('+'), two writes spent ('2')", readout().startswith("!+2"), readout())
     fresh(bank=b"", tries=(key ^ 1, 2))
     poll()
     check("WRITE BUILD - ...but a count kept for a DIFFERENT payload does not stop this one", flash.erased == [0] and state() & 3 == PAIRED
-          and word(TRIES_N) == 0)
+          and word(TRIES_N) == 1)
     fresh(bank=b"")
     poll()
-    check("WRITE BUILD - a clean write leaves the count at zero, written out of the cache", word(TRIES_N) == 0 and word(TRIES_ID) == key
-          and TRIES_N in cleaned and TRIES_ID in cleaned)
+    check("WRITE BUILD - a clean write leaves its count at ONE until a boot finds bank 2 paired (0m.1), written out of the cache",
+          word(TRIES_N) == 1 and word(TRIES_ID) == key and TRIES_N in cleaned and TRIES_ID in cleaned, word(TRIES_N))
+    fresh(bank=payload, tries=(key, 1))
+    poll()
+    check("WRITE BUILD - ...and that paired boot puts it back to zero", word(TRIES_N) == 0 and word(TRIES_ID) == key, word(TRIES_N))
+    # the loop 0m.1 closes: every write reads back clean and restarts, every next boot finds bank 2 NOT paired
+    loop = []
+    for boot in range(4):
+        fresh(bank=bytes(flipped) if boot else b"", tries=(key, word(TRIES_N)) if boot else (0xA5A5A5A5, 0xA5A5A5A5), claim=boot > 0)
+        loop.append(poll())
+    check("WRITE BUILD - write, restart, and the next boot unpaired again: two restarts, then it stops (it restarted for ever before 0m.1)",
+          loop == [True, True, False, False], loop)
 
 # ---------------------------------------------------------------- whose is it? (3.3.d) - an erase cannot be taken back
 CLAIM_MARK = 0x4D4C4332
@@ -607,6 +630,7 @@ if WRITES:
         check("...the unit runs with the effects off, B2_FOREIGN set and '!' on Tools; the try count is not spent on it",
               state() & FOREIGN and state() & 3 == UNPAIRED and bang() and word(MARK) == 0
               and word(TRIES_N) != 1, (hex(state()), word(TRIES_N)))
+        check("...and Tools says why: the file is right but bank 2 is not ours ('!+F ')", readout().startswith("!+F "), readout())
     fresh(bank=bytes(stale))
     again = poll()
     check("one of the mod's payloads from BEFORE the claim existed, blank after it: claimed, then replaced",
@@ -721,6 +745,71 @@ if WRITES:
     again = poll()
     check("WRITE BUILD - a NAMING mark stuck from an earlier boot + the file on the card: the loader rewrites bank 2, clears it, restarts",
           again and flash.erased == [0] and word(MARK) == 0 and state() & 3 == PAIRED and bank2() == payload, (again, flash.erased, state()))
+    # THE RESTART LOOP (0m on the test unit, 2026-12-03): bank 2 right, and the splash in the middle of its per-frame
+    # b2_present - its NAMING mark up - when the loader first looks. Before 0m.1 that read as "not paired" and as a
+    # dead read, so the loader rewrote the bank and restarted, and the next boot's splash did the same.
+    fresh(mark=NAME_MARK, claim=True, uptime=2000)
+    again = poll()
+    check("WRITE BUILD - THE SPLASH'S LIVE READ (its mark up, 2 s into the boot) with bank 2 already right: the loader WAITS - "
+          "nothing erased, no restart, and it has not had its look", not again and not flash.erased and not state() & LOOKED,
+          (again, flash.erased, hex(state())))
+    uc.mem_write(MARK, struct.pack("<I", 0))             # the splash's read comes back
+    again = poll()
+    check("...and at its next step, the read done: paired, nothing written, no restart, looked",
+          not again and not flash.erased and state() & 3 == PAIRED and state() & LOOKED, (again, flash.erased, hex(state())))
+    fresh(mark=NAME_MARK, claim=True, uptime=2000)
+    poll()
+    uc.mem_write(UPTIME, struct.pack("<I", 10000))
+    again = poll()
+    check("...but a mark still up 10 s into the boot is a read that died in an earlier one: rewritten, as before 0m.1",
+          again and flash.erased == [0] and state() & 3 == PAIRED, (again, flash.erased, hex(state())))
+    # SEQ 0m.2: the restart itself must not leave a mark. The splash reads bank 2 on every boot frame, so when the
+    # loader's reset comes it is likely mid-read, its NAMING mark up - which the next boot took for a dead read
+    # ("!.N" on the unit, 0m.1 still looping). Here the screen task "gets in" just before the restart.
+    import subprocess
+    dis = subprocess.run(["arm-none-eabi-objdump", "-d", "out/cave.elf", "--disassemble=b2_load_poll"],
+                         capture_output=True, text=True).stdout
+    cpsid = [int(l.split(":")[0], 16) for l in dis.splitlines() if "cpsid" in l]
+    got_in = []
+    h1 = uc.hook_add(UC_HOOK_CODE, lambda _uc, _a, _s, _u: (uc.mem_write(MARK, struct.pack("<I", NAME_MARK)), got_in.append(1)),
+                     begin=cpsid[0], end=cpsid[0]) if cpsid else None
+    fresh(bank=b"")
+    again = poll()                                       # stops at the reset itself (the AIRCR write)
+    check("WRITE BUILD - THE RESTART CLEARS THE MARK: the splash's read caught mid-way by the reset leaves nothing for the next boot",
+          len(cpsid) == 1 and got_in and again and word(MARK) == 0 and MARK in cleaned, (cpsid, got_in, again, hex(word(MARK))))
+    if h1 is not None:
+        uc.hook_del(h1)
+    # SEQ 0m.3: THE CLAIM LOOK PUT A FINISHED READ'S MARK BACK. On a paired boot the loader looks at its claim (owned())
+    # under its own mark, then put back the mark it had found - and the splash's NAMING mark, live when it looked, was
+    # taken for a dead read and put back after the splash had taken it down. Every power-on after that found "N"
+    # stuck: stock's splash, bank 2 off, "!.N" on Tools until the loader rewrote and restarted (0m.2 on the unit,
+    # 2026-12-03). Here the splash's read is under way when the loader looks, and comes back while the claim is read.
+    fresh(mark=0, claim=True)
+    e.call("b2_live", count=400_000_000)                 # the audio task pairs it
+    uc.mem_write(MARK, struct.pack("<I", NAME_MARK))     # the splash's next frame starts its read
+    back = uc.hook_add(UC_HOOK_MEM_READ, lambda _uc, _a, _addr, _s, _v, _u: uc.mem_write(MARK, struct.pack("<I", 0)),
+                       begin=B2 + CLAIM_AT, end=B2 + CLAIM_AT + 3)
+    again = poll()
+    uc.hook_del(back)
+    check("WRITE BUILD - A PAIRED BOOT'S CLAIM LOOK WITH THE SPLASH MID-READ, the read coming back during the look: the mark "
+          "stays down, not put back for the next boot to take for a dead read", not again and not flash.erased
+          and state() & 3 == PAIRED and state() & LOOKED and word(MARK) == 0, (again, flash.erased, hex(state()), hex(word(MARK))))
+
+# ---------------------------------------------------------------- what Tools says after its "!" (SEQ 0m.1)
+# 0m on the unit showed a bare "!": the version text that carries the loader's verdict is set before the loader looks
+fresh(bank=bytes(stale), file=bytes(other), mark=0)
+poll()
+check("Tools, an older bank 2 and some other payload's file on the card: '!? ' (the file is not this image's)",
+      readout().startswith("!? "), readout())
+fresh(bank=bytes(stale), file=None, mark=0)
+poll()
+check("...no file on the card: '!- '", readout().startswith("!- "), readout())
+fresh(bank=bytes(stale), found=0, mark=0)
+poll()
+check("...the loader has not looked yet (no card found): '!. '", readout().startswith("!. "), readout())
+fresh(file=None, mark=0)
+poll()
+check("...and paired: no '!', so nothing after it", not readout().startswith("!"), readout())
 
 print(f"\n{'writes enabled' if WRITES else 'read-only build'}: {fails} failed")
 sys.exit(1 if fails else 0)

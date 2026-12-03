@@ -144,18 +144,26 @@ static int shared(unsigned pitch, int except)
     return 0;
 }
 
+void ks_latch_down(void);                                    /* keystrip.c: Latch */
+int ks_latch_up(uint8_t *engine, int pad, unsigned note, int a4, int a5);
+void chord_release(uint8_t *engine, int pad, unsigned note, int a4, int a5);
+int ks_chord_notes(unsigned note, uint8_t *out);                /* keystrip.c: a chord-mode square's whole chord */
+
 /* Replaces the engine note-on call in the app's Keys-screen key-down handler. */
 void chord_note_on(uint8_t *engine, int pad, unsigned note, int a4, int a5)
 {
     uint8_t e[MAX_EXTRA];
-    fw_note_on(engine, pad, note, a4, a5);
+    ks_latch_down();                                         /* a new press after all keys up: the latched ones go */
     ensure();
-    if (C->shape == 0 || note > 127)
+    int full = ks_chord_notes(note, e);                      /* chord mode: the square's chord, all of it */
+    if (!full)
+        fw_note_on(engine, pad, note, a4, a5);
+    if ((!full && C->shape == 0) || note > 127)
         return;
     for (int i = 0; i < TOUCHES; i++) {
         if (C->held[i].key != FREE)
             continue;
-        int n = extras(note, e);
+        int n = full ? full : extras(note, e);
         for (int k = 0; k < n; k++) {
             C->held[i].note[k] = e[k];
             fw_note_on(engine, pad, e[k], a4, a5);
@@ -168,6 +176,13 @@ void chord_note_on(uint8_t *engine, int pad, unsigned note, int a4, int a5)
 
 /* Replaces the engine note-off call in the app's Keys-screen key-up handler. */
 void chord_note_off(uint8_t *engine, int pad, unsigned note, int a4, int a5)
+{
+    if (!ks_latch_up(engine, pad, note, a4, a5))            /* Latch on: held back */
+        chord_release(engine, pad, note, a4, a5);
+}
+
+/* the key's note and its chord's notes off */
+void chord_release(uint8_t *engine, int pad, unsigned note, int a4, int a5)
 {
     ensure();
     for (int i = 0; i < TOUCHES; i++) {
@@ -208,6 +223,19 @@ void chord_root_label(uint8_t *lbl, const char *name)
     label(lbl, name);
 }
 
+/* the shape in use, and the root button showing it */
+static void set_shape(uint8_t *view, int shape)
+{
+    C->shape = (uint8_t)shape;
+    if (!view || view[VIEW_SLICES])                          /* no view: picked on the piano (keystrip.c) */
+        return;
+    unsigned root = 0;
+    const char *const *names = fw_param_list(PARAM_ROOT);
+    fw_param_get(APP, &keys_ctx, PARAM_ROOT, &root);
+    if (names && root < 12)
+        label(view + VIEW_ROOT_LBL, names[root]);
+}
+
 /* Replaces the root-stepper call for the top-right knob (encoder 2) in the Keys view. delta = -counts. */
 void chord_knob(uint8_t *stepper, int delta)
 {
@@ -220,14 +248,27 @@ void chord_knob(uint8_t *stepper, int delta)
         shape = shape < 0 ? 0 : SHAPES - 1;
         C->acc = 0;                                          /* no backlog to unwind at the ends */
     }
-    if (shape == C->shape)
-        return;
-    C->shape = (uint8_t)shape;
-    if (view[VIEW_SLICES])
-        return;
-    unsigned root = 0;
-    const char *const *names = fw_param_list(PARAM_ROOT);
-    fw_param_get(APP, &keys_ctx, PARAM_ROOT, &root);
-    if (names && root < 12)
-        label(view + VIEW_ROOT_LBL, names[root]);
+    if (shape != C->shape)
+        set_shape(view, shape);
+}
+
+/* keystrip.c (SEQ 0l): the Keys strip's Chords box shows the shape and picks one */
+int chord_shape(void)
+{
+    ensure();
+    return C->shape;
+}
+
+int chord_shapes(void)
+{
+    return SHAPES;
+}
+
+void chord_pick(uint8_t *view, int shape)
+{
+    ensure();
+    if (shape >= 0 && shape < SHAPES && shape != C->shape) {
+        C->acc = 0;
+        set_shape(view, shape);
+    }
 }

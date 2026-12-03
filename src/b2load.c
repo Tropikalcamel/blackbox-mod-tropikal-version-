@@ -236,7 +236,11 @@ static int owned(void)
     uint32_t was = *B2_MARK;
     if (was == B2_MARK_CLAIMING)
         return 0;                                        /* this very look never came back, in an earlier boot */
-    int dead = was == B2_MARK_SCANNING || was == B2_MARK_NAMING;
+    /* SEQ 0m.3: not on a boot whose scan has paired bank 2 - nothing up there failed to read, and a mark found then is
+       the splash's live read. 0m.2 put that one back after the splash had taken it down, and every next power-on
+       found "N" stuck: stock's splash, bank 2 off, "!.N", a rewrite and a restart (the test unit, 2026-12-03).
+       The paired bit alone (two scans that disagreed, 3, count too): the exact test made the image 31 mod 32. */
+    int dead = !(b2_state() & B2_PAIRED) && (was == B2_MARK_SCANNING || was == B2_MARK_NAMING);
     bkp_put(B2_MARK, B2_MARK_CLAIMING);
     int ok = claimed();
     if (!ok && !dead && virgin()) {
@@ -291,7 +295,8 @@ int b2_program(void)
  */
 static uint32_t tries_key(void)
 {
-    return (uint32_t)B2_ID ^ b2_expect_sum ^ 0x54524932u;
+    return (uint32_t)B2_ID ^ b2_expect_sum ^ 0x54524934u;    /* "TRI4" (SEQ 0m.3; "TRI3" 0m.2): a fresh count, as the
+                                                                  build before may have spent its two on the same payload */
 }
 
 static unsigned tries(void)
@@ -316,6 +321,12 @@ static void tries_set(unsigned n)
  */
 static void restart(void)
 {
+    /* SEQ 0m.2: a restart asked for is never a read that died. Without this, the splash - summing bank 2 on every
+       boot frame, under its NAMING mark - was likely to be mid-read when the reset came, and the next boot took the
+       mark it left for a dead read: rewrite, restart in the middle of the next frame's read, and so on (the loop
+       on the test unit, 2026-12-03: "!.N" on Tools). Interrupts off first, so no task gets in between. */
+    __asm__ volatile("cpsid i" ::: "memory");
+    bkp_put(B2_MARK, 0);
     __asm__ volatile("dsb");
     *(volatile uint32_t *)0xe000ed0cu = (0x5fau << 16) | (1u << 2);      /* AIRCR: SYSRESETREQ */
     for (;;)
@@ -326,12 +337,28 @@ static void restart(void)
  * b2load_thunk.S calls this from the disk task, in front of every file command step. It does its work once a
  * boot, the first time stock has found a card: B2_LOOKED goes up BEFORE anything else, so an attempt that dies
  * half way is not repeated until the next power-on.
+ *
+ * NOT YET IS NOT "NOT PAIRED" (SEQ 0m.1, 2026-12-03). b2_live() also says no when the pairing cannot be decided
+ * this moment: another task is reading bank 2 under its mark. At boot that is the splash, which asks b2_present
+ * on every frame and sums the whole payload each time (milliseconds, in the screen task, which time-slices with
+ * this one). Until 0m.1 the loader took that "no" as unpaired - and owned() took the live NAMING mark for a dead
+ * read - so it rewrote a bank 2 that was already right and restarted, and the next boot's splash did it again:
+ * the unit could restart for ever - the likely cause of the loop on the test unit (0m, 0l and JOEBOX 3 alike, stock
+ * fine, 2026-12-03). So an undecided pairing makes the loader wait for a later step. A mark that stays up past B2_GRACE_MS
+ * is not a live read (b2_present runs while the app is built and the splash is up) but one an earlier boot died
+ * in, and the loader goes ahead as before, to rewrite what that read could not get through.
  */
+typedef uint32_t (*ticks_fn)(void);
+#define fw_ticks     ((ticks_fn)FN(0x08088d20))          /* xTaskGetTickCount: 1 ms */
+#define B2_GRACE_MS  10000u
+
 void b2_load_poll(void)
 {
     if (!b2_ready() || (b2_state() & B2_LOOKED) || CARD_FOUND != 1u)
         return;
     int live = b2_live();                                /* settles the pairing if nobody has asked yet */
+    if (!(b2_state() & B2_PAIR) && fw_ticks() < B2_GRACE_MS)
+        return;                                          /* not yet: someone is reading bank 2 right now */
     b2_flag(B2_LOOKED);
     unsigned verdict = file_verdict();
     b2_flag((uint8_t)(verdict << B2_FILE_SHIFT));
@@ -340,19 +367,42 @@ void b2_load_poll(void)
         owned();                 /* paired means it is the mod's beyond doubt: a unit whose payload was put there
                                     before the claim existed (the test unit, and no other) gets its claim now, while the
                                     bank reads well, so a later bad word can still be repaired */
+        tries_set(0);            /* a paired boot is what spends the writes that got here (0m.1: not the write) */
     } else if (verdict == B2_FILE_OK && !owned()) {
         b2_flag(B2_FOREIGN);                             /* not blank and not ours: it is not this code's to erase */
     } else if (verdict == B2_FILE_OK) {
         unsigned n = tries();
         if (n < B2_MAX_TRIES) {
             tries_set(n + 1u);                           /* before the write, so one that kills the boot still counts */
-            if (b2_program() && b2_rescan()) {
-                tries_set(0);
-                restart();
-            }
+            if (b2_program() && b2_rescan())
+                restart();       /* the count stays up until a boot finds bank 2 paired (above): if that boot does
+                                    not, for any reason, write -> restart -> unpaired is not a loop but two tries */
         }
     }
 #else
     (void)live;                  /* this build only reads the file and reports: the write is proven separately */
 #endif
+}
+
+/*
+ * SEQ 0m.1: why bank 2 is not paired, after the "!" on the Tools load readout (cpu.c's compose), which is redrawn on
+ * every entry to Tools. The version text could not say it: cpu_name appends the loader's verdict, but the version
+ * is set when the screen is built, before the loader has looked, so 0m on the unit showed a bare "!" and nothing
+ * else. Here: the card file ("+" this image's payload, "-" none, "?" another or damaged, "." not looked yet), "F"
+ * bank 2 is not the mod's to erase, the writes spent on this payload (2 = given up), and the letter of a read that
+ * never came back in an earlier boot (b2.h's marks: "S" the scan, "N" the names, "C" the claim). Then a space.
+ */
+char *b2_load_code(char *p, unsigned chk)
+{
+    *p++ = ".+-?"[(chk >> B2_FILE_SHIFT) & 3u];
+    if (chk & B2_FOREIGN)
+        *p++ = 'F';
+    unsigned n = tries();
+    if (n)
+        *p++ = (char)('0' + n);
+    uint32_t m = *B2_MARK;
+    if ((m & 0xffu) == '2')
+        *p++ = (char)(m >> 8);
+    *p++ = ' ';
+    return p;
 }

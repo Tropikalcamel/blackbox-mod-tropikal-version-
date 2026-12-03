@@ -87,6 +87,24 @@ PATCHES += [
     (0x080F0EC0, word(0x080B4DED), word(sym["sp_msg"] | 1)),         # its message handler (slot 12): our buttons
     (0x080F0EC4, word(0x080B5285), word(sym["sp_note"] | 1)),        # its notifications (slot 13): the knob
 ]
+# SEQ 0l, the Keys screen's strip (src/keystrip.c, its bank 2 half keystrip2.c): ARP | Latch | Clear | Chords and a box
+PATCHES += [
+    (0x080F0978, word(0x080AE54D), word(sym["ks_tick"] | 1)),        # the Keys view's tick (slot 0): build, grids
+    (0x080F09A8, word(0x080ADAAD), word(sym["ks_msg"] | 1)),         # its message handler (slot 12): our buttons
+    (0x080F09AC, word(0x080ADF4D), word(sym["ks_note"] | 1)),        # its notifications (slot 13): knobs, box open
+    (0x080F0C48, word(0x080AEB45), word(sym["pk_tick"] | 1)),        # the piano (the first Keys page, vtable 0x080f0c48): tick
+    (0x080F0C78, word(0x080AFAE1), word(sym["pk_msg"] | 1)),         # its messages
+    (0x080F0C7C, word(0x080AFD8D), word(sym["pk_note"] | 1)),
+    (0x080F090C, word(0x080AD709), word(sym["kc_draw"] | 1)),
+    (0x080F0918, word(0x080AD689), word(sym["kc_press"] | 1)),    # the Keys grid's square: press (chord mode plays)     # the Keys grid's square: draw (chord mode)
+    # the USER scale (keystrip.c scales_init): the scale table's builder in the startup table, the Scale setting's
+    # count (movs r3, #0x17 -> #0x18) and its names
+    (0x080CAB64, word(0x0806E9DD), word(sym["scales_init"] | 1)),
+    # SEQS CLR's screen gate: the Keys screens may clear too (keystrip.c ks_clr_gate; Z set = clear)
+    (0x08098456, bytes.fromhex("00f5004393f8a43c2c2b"), bl(0x08098456, sym["ks_clr_gate"]) + bytes.fromhex("00bf00bf00bf")),
+    (0x0808CEB4, bytes([0x17, 0x23]), bytes([0x18, 0x23])),
+    (0x0808D080, word(0x080EC894), word(sym["scale_names"])),        # its notifications
+]
 # ... and the Mode Matrix: SEQS on the SEQS page opens stock's settings list as the 16 sequences' roles
 PATCHES += [
     (0x080A3292, bl(0x080A3292, 0x0809EAEC), bl(0x080A3292, sym["sp_seqs"])),          # the SEQS button

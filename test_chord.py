@@ -13,6 +13,9 @@ from unicorn.arm_const import UC_ARM_REG_SP
 from emu import Emu
 
 e = Emu("out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+fx2+munchi+master+fault+cave/BLACKBOX.bin", "out/cave.elf")
+for a in (0x38800000, 0x58024000):                   # backup SRAM / RCC: Latch (keystrip.c) looks for its block
+    e.uc.mem_map(a, 0x1000)
+e.uc.mem_map(0xC0000000, 0xA0000)                    # SDRAM: no block in it, so Latch is out of the way
 
 VIEW, MSG, NAMES, STR = 0x24060000, 0x24069000, 0x2406A000, 0x2406B000
 SCALES, STATE = 0x24015A38, 0x2405FFA4

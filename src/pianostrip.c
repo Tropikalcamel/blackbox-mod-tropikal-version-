@@ -24,7 +24,8 @@
  * bottom-16 px shrink, which also sets the Event bar's hidden flag), all hooked: the strip takes the bottom 32 px of
  * whatever the roll was given, so it sits above that 16 px band when it is on.
  * BACK: the app's key handler FUN_080a2e60 (msg type 0x0c, then a switch on the screen) is wrapped; while the page is
- * on screen with a box (or EDIT's menu) open, BACK only asks the GUI task to undo that.
+ * on screen with a box (or EDIT's menu) open, BACK only asks the GUI task to undo that. keystrip.c's ks_key takes BACK
+ * and INFO (key 7) on the Keys screen the same way.
  * Memory: the buttons and menus are in master.c's SDRAM block (STRIP_OFFSET, 0x3000). They are built on the roll's
  * first frame, not in the view constructor: the block is taken by the audio engine's start-up and the GUI may be
  * built first. No block: no strip, the page is stock. GUI task, except ps_key (app task: reads, and sets one byte
@@ -52,6 +53,7 @@ typedef void (*key_fn)(uint8_t *app, const uint16_t *msg);
 
 uint8_t *master_block(void);                      /* master.c */
 void pf_set(uint8_t *roll, int mode);             /* pianofold.c: 0 off, 1 notes, 2 scale */
+int ks_key(unsigned key);                         /* keystrip.c: BACK / INFO on the Keys screen */
 
 #define PRISM_BYTES   0x56800u
 #define STRIP_OFFSET  (PRISM_BYTES + 0x3f110u)    /* master.c: EXTRA_BYTES gives it 0x3000 */
@@ -63,7 +65,8 @@ void pf_set(uint8_t *roll, int mode);             /* pianofold.c: 0 off, 1 notes
 #define VIEW_EDIT     0xb8bc                      /* the EDIT button */
 #define ROLL_FOLD     0xb2b4
 #define ROLL_SCALE    0xb2b5
-#define KEY_BACK      0x0c
+#define KEY_BACK      0x07                        /* the unit (SEQ 0l): 7 is BACK, 0x0c INFO */
+#define KEY_INFO      0x0c
 
 #define PAGE_W        320
 #define SEEN_MS       150                         /* the page counts as on screen this long after its last frame */
@@ -310,7 +313,7 @@ int ps_msg(uint8_t *view, const uint16_t *msg)
         close_menus(p);
         stock(view, id == ID_CLR_SEL ? E_CLEAR_SEL : E_CLEAR_SEQ);
         break;
-    default:                                      /* Fold: Off / Notes / Scale */
+    default:                                     /* Fold: Off / Notes / Scale */
         close_menus(p);
         pf_set(view + VIEW_ROLL, (int)(id - ID_FOLD_OFF));
         break;
@@ -356,5 +359,8 @@ void ps_key(uint8_t *app, const uint16_t *msg)
         p->close = 1;                             /* the GUI task does it on its next frame; the page stays */
         return;
     }
+    if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && ks_key(msg[0]))   /* keystrip.c: the Keys screen's box, the
+                                                                           same way; INFO its INFO strip */
+        return;
     fw_key(app, msg);
 }

@@ -171,7 +171,7 @@ for i in range(376):
     e.call("cpu_wait", 0x24001F00, 0x24001F80, 2000, 0)   # cycle counter never moves
 check("cycle counter dead: the middle label says '--%' instead of nothing", tools()[1] == "--%", tools())
 e.uc.mem_write(STATE + 35, b"\x02")     # bank 2 checked and NOT this image's payload
-check("bank 2 not paired: the middle label leads with '!', where every entry to Tools redraws it", tools()[1] == "!--%", tools())
+check("bank 2 not paired: the middle label leads with '!' and why ('.': the loader has not looked), where every entry to Tools redraws it", tools()[1] == "!. --%", tools())
 e.uc.mem_write(STATE + 35, b"\x01")
 check("...and loses it once bank 2 is paired", tools()[1] == "--%", tools())
 

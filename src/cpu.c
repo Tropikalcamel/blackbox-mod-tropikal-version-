@@ -59,7 +59,7 @@ const char fw_version[] = "SEQ 0gF";              /* SEQ 0g + FAULT_SHOW: the bo
 #elif defined(MSEQ_A)
 #define SEQ_NAME "SEQ 3-A"                         /* 0c.3 diagnostic A: the bank swap without the MSeq nodes */
 #else
-#define SEQ_NAME "SEQ 0k"                          /* SEQ 0k = SEQ 0j + the Mode Matrix per pattern: a pattern button in the header's corner drops A / B / C / D down, as the piano roll's; the roles and the master settings are each pattern's; a role change on Follow shows at once (the bottom-right knob seemed dead there: the rows were never redrawn); the title centred; SEQ 0j = SEQ 0i + the Mode Matrix in the pads' template: two tabs, Main (Master Seq / Master Pat / Circle) and Follow (the 16 roles), a tab tap no longer sets the sequence's pattern, the title names the knob the list last got (" k3": is the bottom-right one sent?); side menu x2 / Rand (Double / Random overran the cells); SEQ 0i = SEQ 0h + the SEQS side menu labels drawn (stock set-rect lays them out), the Mode Matrix: Master Seq / Master Pat / Circle rows (Seq 1's: GEN's constraints), its tab bar hidden (0h hid the wrong widget); SEQ 0h = SEQ 0g + the strip buttons 4-aligned (0g faulted on the SEQS page's first frame: its buttons at an odd offset, an unaligned strd); SEQ 0g = SEQ 0f + the SEQS page: a third side menu on the bottom-right knob (All / Double / Half / Random, held), the Mode Matrix (SEQS again: the 16 roles, saved as "role"), a Direction change re-lays the step; SEQ 0f = SEQ 0e + the strip kit (strip.c: the piano roll strip rebuilt on it, for every page's strip to come), Clear double tap = one Undo (stock's, as the main page's UNDO); SEQ 0e (0c.10 would be 9 characters: the name field holds 8) = SEQ 0c.8 + REP on VEL and PLAY's line in the Event bar (0c.9 lost it below the bar), image size kept off 31 mod 32 for the installer's verify; SEQ 0c.8 = SEQ 0c.7 + the piano roll strip along the bottom: Fold (Off / Notes / Scale menu), Copy (double-tap: Cut; then Paste), Clear (Sel / Seq menu), Double (hold: Import); SEQ 0c.7 = SEQ 0c.6 + the step cursor follows Direction (it shows the step whose notes play); SEQ 0c.6 = SEQ 0c.5 + the A - D pattern tabs: Ratio N / D per pattern (old projects copied to all four), Direction (Forward / Reverse / Ping-Pong / Random), PGM and Bank (CC 0 + Program Change on MIDI Out as a pattern starts); Launch / Realign kept on a load */
+#define SEQ_NAME "SEQ 0m.3"                        /* SEQ 0m.3 = SEQ 0m.2 + the card loader's claim look on a paired boot no longer puts back the splash's read mark after the splash has taken it down (it took the live read for a dead one): every power-on after it found "N" stuck - stock's splash, bank 2 off, "!.N" on Tools, a rewrite and a restart (0m.2 on the unit), and a fresh try count; SEQ 0m.2 = SEQ 0m.1 + the card loader's restart clears bank 2's read mark first (interrupts off), so the splash's per-frame read cut off by it is not taken for a dead read next boot ("!.N" on the unit, still looping on 0m.1), and a fresh try count; the version text no longer carries "!"; SEQ 0m.1 = SEQ 0m + the card loader waits while another task is reading bank 2 (the splash, every boot frame) instead of taking it as unpaired and rewriting a bank that was right - the restart loop on the unit - and its try count is cleared only by a paired boot, so write / restart / unpaired stops after two; the Tools load readout says why bank 2 is not paired: after its "!", the card loader's verdict, the writes tried and any stuck read (b2load.c's b2_load_code; on the unit 0m showed a bare "!"); SEQ 0m = SEQ 0l + the unit's findings on the Keys strip: BACK and INFO the right way round (BACK is key 7, INFO 0x0c); Clear works on the Keys screens (stock's clear ran only on SEQS); Latch holds the keys let go until the next press or Latch off; the number box drawn over the piano's keys every frame (the black keys covered it); chord mode's squares play their whole chord (each note records into the sequence), the press deciding which row's chord; on the Keys piano knob 1 the sequence's Length (1 .. 256) and knob 2 its Step Mode, shown in the middle box; SEQ 0l = SEQ 0k + the Keys screen's strip along the bottom (keystrip2.c, bank 2): ARP (tap: on / off; long press: the arp strip ARP | GTE | OCT | SPD, the types a list on knob 4 = top-right, the rest a number in a box in the middle on knob 3 = bottom-right; kept but not played yet: the engine is next), Latch, Clear (the sequence, as SEQS' CLR; long press: its UNDO), Chords (long press: a box of chord.c's shapes); INFO: the INFO strip Ratch | Chance (numbers on knob 3), again or BACK: back; knob 3 on the grid page turns the scale (shown in the header); Chords tapped: chord mode, each grid square names its chord (triad, parallel, 7th, 7th voiced; Roman numerals along the bottom; knob 1 inversion, knob 2 voicing; not played yet); the scale list + USER (Major until Settings edits it), Raga Bhairav renamed Hijaz Kar; the keys laid out above the strip, in both Keys modes (a pad and SEQ) and on the piano (Keys' first page: the strip moves there, its keys fitted above it); the box closes when stock's pad overlay, root or scale list opens; SEQ 0k = SEQ 0j + the Mode Matrix per pattern: a pattern button in the header's corner drops A / B / C / D down, as the piano roll's; the roles and the master settings are each pattern's; a role change on Follow shows at once (the bottom-right knob seemed dead there: the rows were never redrawn); the title centred; SEQ 0j = SEQ 0i + the Mode Matrix in the pads' template: two tabs, Main (Master Seq / Master Pat / Circle) and Follow (the 16 roles), a tab tap no longer sets the sequence's pattern, the title names the knob the list last got (" k3": is the bottom-right one sent?); side menu x2 / Rand (Double / Random overran the cells); SEQ 0i = SEQ 0h + the SEQS side menu labels drawn (stock set-rect lays them out), the Mode Matrix: Master Seq / Master Pat / Circle rows (Seq 1's: GEN's constraints), its tab bar hidden (0h hid the wrong widget); SEQ 0h = SEQ 0g + the strip buttons 4-aligned (0g faulted on the SEQS page's first frame: its buttons at an odd offset, an unaligned strd); SEQ 0g = SEQ 0f + the SEQS page: a third side menu on the bottom-right knob (All / Double / Half / Random, held), the Mode Matrix (SEQS again: the 16 roles, saved as "role"), a Direction change re-lays the step; SEQ 0f = SEQ 0e + the strip kit (strip.c: the piano roll strip rebuilt on it, for every page's strip to come), Clear double tap = one Undo (stock's, as the main page's UNDO); SEQ 0e (0c.10 would be 9 characters: the name field holds 8) = SEQ 0c.8 + REP on VEL and PLAY's line in the Event bar (0c.9 lost it below the bar), image size kept off 31 mod 32 for the installer's verify; SEQ 0c.8 = SEQ 0c.7 + the piano roll strip along the bottom: Fold (Off / Notes / Scale menu), Copy (double-tap: Cut; then Paste), Clear (Sel / Seq menu), Double (hold: Import); SEQ 0c.7 = SEQ 0c.6 + the step cursor follows Direction (it shows the step whose notes play); SEQ 0c.6 = SEQ 0c.5 + the A - D pattern tabs: Ratio N / D per pattern (old projects copied to all four), Direction (Forward / Reverse / Ping-Pong / Random), PGM and Bank (CC 0 + Program Change on MIDI Out as a pattern starts); Launch / Realign kept on a load */
 #endif
 _Static_assert(sizeof(SEQ_NAME) - 1 <= 8, "the version name field holds 8 characters (\"SEQ 0c.10\" showed as \"SEQ 0c.1\"): go to the next letter, as 0b.10 -> 0c");
 const char fw_version[] = SEQ_NAME;               /* SEQ 0c.3 = SEQ 0c.2 + the MIDI bank: MSeq 1 .. 16 by bank swap (stock screens edit them, 16 MSeq engine nodes, MIDI Out per MSeq), header MSeq n; SEQ 0c.2 = SEQ 0c.1 + the SEQS header reads MIDI / AUTO in those banks (named sequences too); SEQ 0c.1 = SEQ 0b.10 + sequence banks on the SEQS screen: SEQS cycles Internal / MIDI / Automation, the new banks shown in colour, their grid inert (seqbank.c); SEQ 0b.10 = SEQ 0b.9 + the readout named REP: and left-aligned from the middle of the bar (it drew over PLAY); SEQ 0b.9 = SEQ 0b.8 + the Event editor's top-right knob sets the selected note's ratchet, shown as RATCH beside VEL and PLAY (ratchetui.c; rotate.c gone); SEQ 0b.8 = SEQ 0b.7 + ratchets: a note's ratchet 2 .. 8 (event +0x14, xml "ratchet") plays that many hits over its length (ratchet.c, bank 2); no knob yet - a new BBEXTRA.BIN; SEQ 0b.7 = SEQ 0b.6 + the sequencer timing core moved to bank 2 (seqcore.c; stock timing when bank 2 is not live), for room in bank 1 - a new BBEXTRA.BIN; SEQ 0b.6 = SEQ 0b.5 + a Step Len (or Ratio) change mid-loop keeps the step: the loop start and note pointer re-laid for the new step at the next step; SEQ 0b.5 = SEQ 0b.4 + exact loop start at every wrap, Launch Continue, Realign row (Off .. 16 bars); SEQ 0b.4 = SEQ 0d + Launch row per sequence (Bar / Step / Cycle); SEQ 0d = SEQ 0c + a pattern change starts at the lane's own loop end (Quant Off: at once); SEQ 0c = SEQ 0b + stage 0c: steps on the exact ratio grid (no drift), every lane loops on its own length (Quant no longer holds it at the loop end); SEQ 0b = 3.5.m + sequencer stage 0b: Ratio N:D per sequence (seqmod.c: engine, Ratio N / D rows, Step Count snap), USB on the power jack dropped; 3.5.m = 3.5.l + LFO 2 / 3 stop being worked on once no mod slot is routed from them (the in-use flag stayed set until a reboot: ~0.3 %); 3.5.l = 3.5.k + piano roll Fold (Fold to notes / Scale fold: key strip double-tap cycles Off / Notes / Scale, EDIT Fold Notes / Fold Scale; drag, follow and refresh fold-aware, no phantom rows), BR pitch knob steps the shown rows in Scale fold with no end-stop dead detent / skip, pitch range 1..127 (was 24..96); 3.5.k = 3.5.j + the slice-numbered keys all read white (a black key with a slice repainted inside its row lines); 3.5.j = 3.5.i + slice numbers on the piano roll keys (Play Pad a Slicer / ChopShop: C2 = 1, one per semitone, up to the last slice); 3.5.i = 3.5.h + ChopShop attack scan: every chop on a real hit (one whole-file scan per sample, bank 2; grid chops to the nearest hit within half a step, Find / Random pick hits; the 3.5.h snap job is gone); 3.5.h = 3.5.g + ChopShop snap: every chop onto the nearest attack within a beat / 8 (bank 2); 3.5.g = 3.5.f + Find / Random 64 chops, two tumbling dice, a Chop change reuses the known tempo (no detector); 3.5.f = 3.5.e + ChopShop Tempo row (1/2, x1, x2 on the detected tempo; kept in P_SEL_BEATS); 3.5.e = 3.5.d + ChopShop Roll cue (dice, Rolling.., n chops / Fail n; Roll starts mid-range); 3.5.d = 3.5.c + stretch fixes from testers (Smooth reach 640: bass clicks; Smooth side power at joins; Smooth searches staggered by slot; Keyframe interpolated extremum values: top end) + str_bank.prof cycle counters; 3.5.c = 3.5.b + entering ChopShop sets Stretch Cyclic (asked 10-26); 3.5.b = 3.5.a + Find / Random make 32 chops (were 16) + a new sample re-scans (Random / Find re-rolled the old file's scan: zero slices); 3.5.a = 3.4.m + ChopShop (pad mode: Beats / Find / Random chops, Roll, Gate) + Stretch on Slicer pads / Clip Sync = Slice (mk_spawn, str_clip marker branch); 3.4.m = 3.4.l + Beats reads "Guess" (not "Auto"); 3.4.l = 3.4.k + a new sample clears the selection on the paths that skip FUN_0809aa94; 3.4.k = 3.4.j + Beats knob = Beats + 1 (0 Detect, 1 Auto: -1 was unreachable on glass); 3.4.j = 3.4.i + detector job reset (first run after a boot) + Detect is opt in (Beats -> Detect); 3.4.i = 3.4.h + the Waveform tick collects a finished detection; 3.4.h = 3.4.g + auto tempo: retries, shows Detect.. / ~guess / Fail n, keeps the user's edits, re-detect (Beats -> Auto), clears on a new sample */
@@ -158,12 +158,13 @@ static char *put_uint(char *p, unsigned v)
 }
 
 static uint8_t b2_checked(void);
+char *b2_load_code(char *p, unsigned chk);   /* b2load.c: the loader's verdict, after the "!" */
 
 /*
- * "34/71%", "34/71%+3", "--%", or nothing before the first second - and a leading "!" while flash bank 2 is NOT the
+ * "34/71%", "34/71%+3", "--%", or nothing before the first second - and a leading "!" (then why: b2load.c's code, as "!+2 ") while flash bank 2 is NOT the
  * payload this image was built with, so Prism, Confetti and the per-pad insert are switched off. It goes here
  * because this label is redrawn on every entry to Tools; the version text beside it is set once when the screen is
- * built (3.2.y read plain "3.2.y" with the loader's "+" sitting unseen in cpu_name). Writes at most 13 bytes.
+ * built (3.2.y read plain "3.2.y" with the loader's "+" sitting unseen in cpu_name). Writes at most 18 bytes.
  */
 #ifdef USB_DIAG
 char *usbdev_diag_text(char *p);             /* usbdev.c: "U3r2c1 +0.12%" */
@@ -178,8 +179,10 @@ static void compose(char *buf)
     usbdev_diag_text(p);         /* the USB diagnostic build shows this on TOOLS instead of the load */
     return;
 #endif
-    if (M->magic == MAGIC && b2_checked() != B2_PAIRED)
+    if (M->magic == MAGIC && b2_checked() != B2_PAIRED) {
         *p++ = '!';
+        p = b2_load_code(p, M->b2chk);   /* why: "!+2 " = the card file is right, two writes tried (b2load.c) */
+    }
     if (M->magic == MAGIC && M->status == STATUS_OK) {
         p = put_uint(p, (M->avg_shown + 5u) / 10u);
         *p++ = '/';
@@ -459,30 +462,14 @@ void cpu_name(char *dest)
 {
     const char *from = master_title();
     char *p = dest;
-    int version = !from;
-    if (version)
+    if (!from)
         from = VERSION;
     while (*from && p < dest + 8)
         *p++ = *from++;
-    /*
-     * A trailing "!" on the version means flash bank 2 is NOT the payload this image was built with - wrong id,
-     * wrong length or a bad sum - so the relocated effects (Prism, Confetti, the per-pad insert models) are not
-     * to be trusted. Checked once and remembered: the sum walks the whole payload, and this runs on every knob
-     * page header.
-     */
-    if (version && M->magic == MAGIC) {
-        if (b2_checked() != B2_PAIRED && p < dest + 8)
-            *p++ = '!';
-        /*
-         * And what the card loader made of the bank 2 file on the card, while that is still being proven on
-         * hardware: "+" it is there and it is this image's payload, "-" there is none, "?" it is some other
-         * payload or damaged. Nothing = the loader has not looked (no card found yet).
-         */
-        static const char verdict[4] = {0, '+', '-', '?'};
-        char v = verdict[(M->b2chk >> B2_FILE_SHIFT) & 3u];
-        if (v && p < dest + 8)
-            *p++ = v;
-    }
+    /* Until SEQ 0m.1 a "!" (bank 2 not paired) and the card loader's verdict followed the version here. Neither
+       showed where it mattered: the version is set when Tools is built, before the loader looks, and every name
+       now fills the eight characters ("SEQ 0m.1", "JOEBOX 3"). The Tools load readout carries both, and more
+       (compose, b2load.c's b2_load_code). */
     *p = 0;
 }
 
@@ -494,7 +481,7 @@ void cpu_ram_label(uint8_t *space_label, const char *space);
 
 void cpu_tools(uint8_t *space_label, const char *space)
 {
-    char buf[16];
+    char buf[24];                /* "!+F2S 100/100%+99" at the most */
 #ifdef RAM_SHOW
     cpu_ram_label(space_label, space);
 #else

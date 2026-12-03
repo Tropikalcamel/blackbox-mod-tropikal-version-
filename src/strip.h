@@ -17,6 +17,29 @@
 #define STRIP_KIT_H
 #include <stdint.h>
 
+/* Bank 2's copy (strip2.c, SEQ 0l): the same kit under strip2_ names, for bank-2 pages (keystrip2.c), which may call
+   nothing in the cave. Define STRIP_B2 before this header in a bank-2 file. */
+#ifdef STRIP_B2
+#define strip_now          strip2_now
+#define strip_buttons      strip2_buttons
+#define strip_place        strip2_place
+#define strip_label        strip2_label
+#define strip_rect         strip2_rect
+#define strip_pressed      strip2_pressed
+#define strip_hide         strip2_hide
+#define strip_hide_all     strip2_hide_all
+#define strip_hide_tree    strip2_hide_tree
+#define strip_front        strip2_front
+#define strip_box          strip2_box
+#define strip_box_at       strip2_box_at
+#define strip_box_current  strip2_box_current
+#define strip_box_open     strip2_box_open
+#define strip_box_show     strip2_box_show
+#define strip_down         strip2_down
+#define strip_long         strip2_long
+#define strip_double       strip2_double
+#endif
+
 struct rect { int32_t x, y, w, h; };
 
 #define STRIP_BTN_BYTES 0xb4                /* stock's button is 0xa0; room kept as pianostrip.c always had */
