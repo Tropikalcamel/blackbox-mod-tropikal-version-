@@ -91,8 +91,8 @@ void ratchet_note(seqmod_state_t *s, uint8_t *seq, uint32_t voice, uint8_t *fram
     }
 }
 
-static void play(uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, uint32_t voice, uint16_t chan,
-                 uint16_t vel, int64_t t, int32_t gate)
+void ratchet_play(uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, uint32_t voice, uint16_t chan,
+                  uint16_t vel, int64_t t, int32_t gate)
 {
     volatile struct off *tab = (volatile struct off *)(seq + SEQ_OFFS);
     volatile uint32_t *count = (volatile uint32_t *)(seq + SEQ_OFFS_N);
@@ -139,6 +139,6 @@ void ratchet_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, u
         if (s->hits_used)
             s->hits_used--;
         if (limit - t <= RATCHET_STALE)
-            play(seq, clock, a3, a5, voice, chan, vel, t, gate);
+            ratchet_play(seq, clock, a3, a5, voice, chan, vel, t, gate);
     }
 }

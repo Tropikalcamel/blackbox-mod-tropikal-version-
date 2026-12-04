@@ -107,6 +107,7 @@ uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM bl
 #define MAGIC         0x53514d39u            /* "SQM9": + the SEQS page's holds per lane (0g) */
 
 _Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES, "master.c gives seqmod.c 0x1000 bytes");
+_Static_assert(sizeof(struct arp_state) <= ARP_BYTES, "master.c gives arp.c 0x2000 bytes");
 
 static volatile struct seqmod_state *state(void)
 {
@@ -222,6 +223,23 @@ static const char *const row_labels[16] = {"Seq 1:", "Seq 2:", "Seq 3:", "Seq 4:
                                            "Seq 8:", "Seq 9:", "Seq 10:", "Seq 11:", "Seq 12:", "Seq 13:", "Seq 14:",
                                            "Seq 15:", "Seq 16:"};
 
+/* SEQ 0n, the arp's settings (seqmod.h): ids, ranges, defaults (Off, Up, 1/16, no octaves, gate 64, no ratchets,
+   chance 100 %), saved names */
+static const uint16_t arp_param[ARP_SETTINGS] = {P_ARP_ON, P_ARP_TYPE, P_ARP_SPD, P_ARP_OCT, P_ARP_GATE, P_ARP_RATCH,
+                                                 P_ARP_CHANCE};
+static const uint8_t arp_max[ARP_SETTINGS] = {1, ARP_TYPES - 1, ARP_SPDS - 1, 3, 127, 7, 10};
+static const uint8_t arp_def[ARP_SETTINGS] = {0, 0, ARP_SPD_1_16, 0, 64, 0, 10};
+static const char *const arp_xml[ARP_SETTINGS] = {"arp", "arptype", "arpspd", "arpoct", "arpgate", "arpratch",
+                                                  "arpchance"};
+
+static int arp_index(unsigned param)
+{
+    for (int i = 0; i < ARP_SETTINGS; i++)
+        if (param == arp_param[i])
+            return i;
+    return -1;
+}
+
 void seqmod_register(void *table)                     /* from comp_register, with the other registrations */
 {
     fw_register_num(table, P_RATIO_N, TYPE_INT, "Ratio N:", 1, 16, "rationum");
@@ -240,9 +258,20 @@ void seqmod_register(void *table)                     /* from comp_register, wit
         fw_register_list(table, seqmod_role_rows[i], row_labels[i], seqmod_role_names, 13, row_xml[i]);
     fw_register_num(table, P_RATCHET, TYPE_INT, "REP:", 1, RATCHET_MAX, "ratchetui");   /* ratchetui.c's readout; the colon makes
                                                                                  the label small, as VEL: / PLAY: */
+    for (int i = 0; i < ARP_SETTINGS; i++)                /* SEQ 0n: the arp's, on no page (the Keys strip shows them) */
+        fw_register_num(table, arp_param[i], TYPE_INT, "Arp:", 0, arp_max[i], arp_xml[i]);
 }
 
 /* Replaces the sequence cell's last default (bl FUN_08093ef6 @0x08094426, "0x7a = 0"): ours follow it, at 1:1. */
+/* Is this a sequence's pattern A store? The app's sequence stores (FUN_08097ce8): app + 0x1c00 + row x 0x370 +
+   col x 0xb0 + pattern x LAYER_SIZE. A store anywhere else is taken as one (the arp's defaults go in, as before 0n.1). */
+#define SEQ_STORES    0x24021c88u
+static int pattern_a(const void *store)
+{
+    uint32_t off = (uint32_t)(uintptr_t)store - SEQ_STORES;
+    return off >= 4u * 0x370u || off % 0xb0u < LAYER_SIZE;
+}
+
 void seqmod_defaults(void *store, int param, int value)
 {
     fw_store_add(store, param, value);
@@ -258,6 +287,9 @@ void seqmod_defaults(void *store, int param, int value)
     fw_store_add(store, P_MSEQ, 1);
     fw_store_add(store, P_MPAT, 0);
     fw_store_add(store, P_CIRCLE, 0);
+    if (pattern_a(store))                        /* the arp is the sequence's: pattern A's store only (not B - D) */
+        for (int i = 0; i < ARP_SETTINGS; i++)
+            fw_store_add(store, arp_param[i], arp_def[i]);
 }
 
 /*
@@ -313,8 +345,34 @@ int seqmod_step_enter(uint8_t *seq, int idx, int64_t t, int count, uint8_t *ctx)
 void seqmod_ratchet_note(uint8_t *seq, uint32_t voice, uint8_t *frame)
 {
     seqmod_state_t *s = live_state();
-    if (s)
+    if (!s)
+        return;
+    if (seqmod_arp_in(s, seq))                   /* SEQ 0n: the arp holds the note (arp.c) */
+        arp_note(s, arp_state(master_block()), seq, voice, frame);
+    else
         ratchet_note(s, seq, voice, frame);
+}
+
+/* SEQ 0n.1, live keys: from chord.c's Keys note-on / note-off (app task): 1 = the arp takes the key, nothing sent */
+int seqmod_arp_keys(int pad, unsigned note, int vel, int a5, int on)
+{
+    return b2_live() ? arp_keys_note(arp_state(master_block()), (uint32_t)pad, note, vel, a5, on) : 0;
+}
+
+/* duck_block, before the engine's control tick: the live arp's notes for the coming block */
+void seqmod_arp_live(uint8_t *engine, const uint32_t *bufs)
+{
+    uint8_t *mem = master_block();               /* no block (as repeat_tick): nothing, not even the buffers read */
+    if (mem && engine && bufs && b2_live())
+        arp_live_tick(arp_state(mem), engine, (int)bufs[0xb]);
+}
+
+/* SEQ 0n, from seqmod_arp_noteon_thunk (the note player's note-on @0x0805d3ce): 1 = the sequence's arp is on, the
+   note is the arp's to play (not sounded here). Bank 2 not live: 0, plain notes. */
+int seqmod_arp_on(uint8_t *seq)
+{
+    seqmod_state_t *s = live_state();
+    return s && seqmod_arp_in(s, seq);
 }
 
 /* From seqmod_ratchet_tick_thunk, at the note player's entry (its own arguments): the hits due in this block play.
@@ -324,11 +382,16 @@ int64_t *groove_s2t(int64_t *out, uint8_t *clock, uint32_t lo, int32_t hi);
 void seqmod_ratchet_tick(uint8_t *seq, uint8_t *clock, int32_t a3, int32_t a4, uint32_t a5)
 {
     seqmod_state_t *s = live_state();
-    if (!s || !s->hits_used)
+    if (!s)
+        return;
+    arp_state_t *a = arp_state(master_block());   /* SEQ 0n: the arp's steps first, then every hit due (theirs too) */
+    if (!s->hits_used && !(a && a->used))
         return;
     int64_t now = *(const int64_t *)clock + a3 + a4, limit;
     groove_s2t(&limit, clock, (uint32_t)now, (int32_t)(now >> 32));
-    ratchet_tick(s, seq, clock, a3, a5, limit);
+    arp_tick(s, a, seq, clock, a3, a5, limit);
+    if (s->hits_used)
+        ratchet_tick(s, seq, clock, a3, a5, limit);
 }
 
 /* From seqmod_ratchet_load_thunk, as the project loader adds an event (0x08095cb6, element in r4): a note's
@@ -363,6 +426,13 @@ void seqmod_msg(uint8_t *seq, unsigned param, int value, unsigned where)
             s->last[i].rephase = 1;                      /* back to its own speed: in phase again at the next step */
         return;
     }
+    int a = arp_index(param);
+    if (a >= 0) {                                        /* SEQ 0n: the arp's, per sequence (pattern A's store) */
+        int i = where >> 8 ? -1 : seqmod_lane_in(state(), seq, 1);
+        if (i >= 0)
+            state()->last[i].arp[a] = (uint8_t)(value >= 0 && value <= arp_max[a] ? value : arp_def[a]);
+        return;
+    }
     if (param == P_LAUNCH || param == P_REALIGN) {
         if (where >> 8)
             return;                                      /* the Seq tab's: pattern A's store (B - D carry defaults) */
@@ -394,7 +464,7 @@ static unsigned unit_of(const uint8_t *store)
 
 uint64_t seqmod_ui_set(uint8_t *store0, unsigned param, int value, const uint8_t *ref)
 {
-    if (param == P_LAUNCH || param == P_REALIGN)
+    if (param == P_LAUNCH || param == P_REALIGN || arp_index(param) >= 0)
         return (uint64_t)(uint32_t)value << 32;          /* one per sequence, like Duty Cycle: pattern A's store */
     if (param == P_ROLE || param == P_MSEQ || param == P_MPAT || param == P_CIRCLE)
         return (uint64_t)(uint32_t)value << 32 | sp_pattern();   /* only the matrix edits them: its pattern's store */

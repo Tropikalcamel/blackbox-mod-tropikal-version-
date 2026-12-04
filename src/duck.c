@@ -73,6 +73,7 @@ void lfo_tick(uint32_t now);
 void stretch_tick(void);         /* stretch.c: one pad's Stretch setting per block */
 void insert_tick(void);          /* insert.c: one pad's insert settings per block */
 void repeat_tick(uint8_t *engine, const uint32_t *bufs);   /* repeat.c: note repeat's due notes for the coming block */
+void seqmod_arp_live(uint8_t *engine, const uint32_t *bufs);   /* seqmod.c -> arp.c: the live arp's notes, the same */
 
 #ifdef CPU_PROF
 void prof_ctl(uint32_t ours, uint32_t stock, unsigned starts);   /* prof.c */
@@ -144,6 +145,7 @@ int duck_block(uint8_t *engine, void *a, void *b)
     insert_tick();
     stretch_tick();
     repeat_tick(engine, (const uint32_t *)a);
+    seqmod_arp_live(engine, (const uint32_t *)a);
 #ifdef CPU_PROF
     uint32_t t1 = CYC;
     int r = fw_process(engine, a, b);

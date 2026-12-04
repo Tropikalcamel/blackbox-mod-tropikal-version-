@@ -8,7 +8,7 @@
  * unit: lowest 10 / 46 KB, and a watchdog reset at 0x0808a37c), where stock keeps ~1 MB to spare.
  *
  * Now (dynmem.c):
- *  - Permanent, at boot (master_alloc): only what is always in use, DYN_FIRST .. DYN_END below (~59 KB): the LFOs, the
+ *  - Permanent, at boot (master_alloc): only what is always in use, DYN_FIRST .. DYN_END below (~67 KB): the LFOs, the
  *    S950 bank, note repeat, the clipper, the filter crossfade, the table below, the sequencer, the strips.
  *  - From the sample heap, only while needed, and never while a preset loads:
  *      Prism / Tape (Master FX is Prism or Tape), the pad inserts (a pad's Insert or Input is on), the stretch area
@@ -27,7 +27,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x46110u)      /* one past the last (keystrip.c's 0x2000 at 0x44110) */
+#define DYN_END       (DYN_ORIGIN + 0x48110u)      /* one past the last (arp.c's 0x2000 at 0x46110, SEQ 0n) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -38,7 +38,8 @@
 #define CLIP_OFFSET      (DYN_ORIGIN + 0x3d000u)   /* comp.c's clipper, 0x100 */
 #define XF_OFFSET        (DYN_ORIGIN + 0x3d100u)   /* the filter's switch crossfade, 0x1000 */
 #define DYN_TABLE_OFFSET (DYN_ORIGIN + 0x3e100u)   /* 4 words: the heap blocks' addresses (0 = not held) */
-/* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x3000, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000 */
+/* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x3000, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000,
+   0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET) */
 
 /* the table's slots, and what each one holds */
 enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_SLOTS };

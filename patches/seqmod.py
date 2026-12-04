@@ -65,6 +65,10 @@ PATCHES += [
     (0x0805D1D8, bytes.fromhex("2de9f04f"), bw(0x0805D1D8, sym["seqmod_ratchet_tick_thunk"])),
     # just after a note-on, when its time is known: the note's other hits are booked
     (0x0805D40A, bl(0x0805D40A, 0x08069C44), bl(0x0805D40A, sym["seqmod_ratchet_on_thunk"])),
+    # SEQ 0n, the arp: an arp-on sequence's note-on is skipped (the arp holds the note and plays it, src/arp.c)
+    (0x0805D3CE, bl(0x0805D3CE, 0x0805CEF4), bl(0x0805D3CE, sym["seqmod_arp_noteon_thunk"])),
+    # (SEQ 0n's live-key hooks on the router @0x0804F884 / 0x0804FA44 are gone in 0n.1: a Keys key never went that
+    # way on the unit. The arp takes keys in chord.c's Keys note hooks now.)
     # the project loader adding an event: a note's "ratchet" attribute into the event's +0x14
     (0x08095CB6, bl(0x08095CB6, 0x08063B28), bl(0x08095CB6, sym["seqmod_ratchet_load_thunk"])),
 ]

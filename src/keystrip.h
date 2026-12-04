@@ -72,6 +72,9 @@ struct keystrip {
     /* chord mode playing: the square each note was last pressed on (GUI task, kc_press), 0x80 | row << 4 | col, 0 =
        not a chord square; the app task's key-down reads it (the same note ends one row and starts the next) */
     uint8_t press[128];
+    /* SEQ 0n: whose arp settings arp[] / arp_on show: the sequence cell they were loaded from (0 = none yet). Each
+       sequence keeps its own (seqmod.h, P_ARP_*, saved in pattern A's store); a change is posted to the app (0x6e). */
+    uint16_t arp_cell;
 };
 
 /* bank 2 (keystrip2.c), called by the bank-1 stand-ins only while b2_live() */

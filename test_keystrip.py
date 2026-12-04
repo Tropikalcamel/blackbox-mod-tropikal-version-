@@ -701,6 +701,108 @@ check("chord mode off: the square's own note alone", notes == [n], notes)
 for a in (0x0804C61C, 0x0804C5D4, 0x08099504):
     del e.stubs[a]
 
+# ---- SEQ 0n: the arp's settings are the Keys sequence's (pattern A's store; the app posts an edit as 0x6e) ----
+P_ON, P_TYPE, P_SPD, P_OCT, P_GATE, P_RATCH, P_CHANCE = 0x16D, 0x195, 0x196, 0x13D, 0x1F1, 0x179, 0x17D
+STORE = lambda cell: 0x24021C88 + ((cell >> 4) & 0xF) * 0x370 + (cell & 0xF) * 0xB0
+stores = {STORE(0x112): {P_ON: 1, P_TYPE: 5, P_SPD: 3, P_OCT: 2, P_GATE: 100, P_RATCH: 4, P_CHANCE: 7},
+          STORE(0x113): {P_ON: 0, P_TYPE: 20, P_SPD: 15, P_OCT: 4, P_GATE: 128, P_RATCH: 8, P_CHANCE: 11}}
+
+
+def store_get():
+    if e.arg(0) in stores and e.arg(1) in stores[e.arg(0)]:
+        e.ret(stores[e.arg(0)][e.arg(1)])
+
+
+ARPS = KS + BOX + 0x1310 + 8                             # arp[ARP_ROWS]: type, SPD, OCT, GTE, Ratch, Chance, N, D
+arp_now = lambda: ([e.r8(ARPS + i) for i in range(6)], e.r8(ARPS + 8 + 3))
+if mode() == 1:
+    arp_menu(20000)
+e.stubs[0x08093E9C] = store_get
+e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x112))
+tick(20100)
+check("arp: the Keys sequence (0x112): its own arp loaded (on, 6th type, SPD 3, OCT 2, GTE 100, Ratch 4, 70 %)",
+      arp_now() == ([5, 3, 2, 100, 4, 7], 1), arp_now())
+e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x113))
+tick(20200)
+check("... another (0x113), every value past its end: off, the defaults (Up, 1/16, 0, 64, Off, 100 %)",
+      arp_now() == ([0, 10, 0, 64, 0, 10], 0), arp_now())
+e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x112))
+tick(20300)
+check("... and back: 0x112's again", arp_now() == ([5, 3, 2, 100, 4, 7], 1), arp_now())
+raw.clear()
+tap(0, 20400)
+check("ARP tapped: off, posted to the Keys sequence (0x6e, 0x112, P_ARP_ON, 0)",
+      raw == [(0x6E, TAG, 0x112, P_ON, 0)] and arp_now()[1] == 0, raw)
+arp_menu(20500)
+raw.clear()
+tap(1, 21200)
+knob(K3, 100)
+check("GTE turned: posted (P_ARP_GATE, 101)", raw == [(0x6E, TAG, 0x112, P_GATE, 101)], raw)
+raw.clear()
+tap(2, 21300)
+knob(K3, -400)
+check("OCT turned: posted (P_ARP_OCT, 1)", raw == [(0x6E, TAG, 0x112, P_OCT, 1)], raw)
+raw.clear()
+tap(3, 21400)
+knob(K3, 400)
+check("SPD turned: posted (P_ARP_SPD, 4)", raw == [(0x6E, TAG, 0x112, P_SPD, 4)], raw)
+tap(3, 21500)
+raw.clear()
+knob(K4, 400)
+check("the type turned: posted (P_ARP_TYPE, 6)", raw == [(0x6E, TAG, 0x112, P_TYPE, 6)], raw)
+msg(2, ROW_ID + 0, 21600)
+check("a type tapped: posted, the one now in use", raw[1:] == [(0x6E, TAG, 0x112, P_TYPE, arp_now()[0][0])]
+      and arp_now()[0][0] != 6, (raw, arp_now()))
+e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0))
+tick(21700)
+raw.clear()
+arp_menu(21800)
+tap(0, 22500)
+check("no sequence on Keys (cell 0): the arp toggles, nothing posted", raw == [], raw)
+del e.stubs[0x08093E9C]
+
+# ---- SEQ 0n.1: the arp plays on a pad's Keys too, and takes keys where Latch and chords meet them (chord.c) ----
+LIVE = KS + 0x2000 + 4360                                # arp.c's state 0x2000 behind ours; its struct arp_live
+KQ, KQ_W, KQ_R = LIVE + 1096, LIVE + 1288, LIVE + 1289   # the key queue: 16 x (pad, note, vel, on, _, a5, _)
+SCREEN = 0x24020088 + 0x8CA4
+e.uc.mem_write(SCREEN, bytes([0x2B]))
+if mode() == 1:
+    arp_menu(22600)
+if arp_now()[1] == 0:
+    tap(0, 22700)
+tick(22800)
+check("no sequence on Keys, ARP lit: the audio task's arp is on (0n forced it off unless Keys showed a sequence)",
+      arp_now()[1] == 1 and e.r8(LIVE) == 1, (arp_now(), e.r8(LIVE)))
+queued = lambda: [(e.r32(KQ + 12 * i + 4) & 0xFF, e.r8(KQ + 12 * i + 6)) for i in range(e.r8(KQ_R), e.r8(KQ_W))]
+e.uc.mem_write(KQ_W, bytes([0, 0]))
+played = []
+e.stub(0x0804C61C, lambda: played.append(("on", e.arg(2))))
+e.stub(0x0804C5D4, lambda: played.append(("off", e.arg(2))))
+on = lambda n: e.call(e.sym["chord_note_on"], 0x24020088, 0x0102, n, 100, 0, count=20_000_000)
+off = lambda n: e.call(e.sym["chord_note_off"], 0x24020088, 0x0102, n, 100, 0, count=20_000_000)
+on(60), off(60)
+check("ARP on, Latch off: a key press and release go to the arp, none to the engine",
+      played == [] and queued() == [(60, 1), (60, 0)], (played, queued()))
+e.uc.mem_write(KQ_W, bytes([0, 0]))
+tap(1, 22900)
+check("Latch on (lit)", pressed(btn(1)))
+on(60), off(60)
+check("ARP + Latch: the key let go stays with the arp (no key-up queued: it keeps arpeggiating)",
+      played == [] and queued() == [(60, 1)], (played, queued()))
+on(64)
+check("... the next press after every key is up: the latched key's up, then the new key, both to the arp",
+      played == [] and queued() == [(60, 1), (60, 0), (64, 1)], (played, queued()))
+off(64)
+tap(1, 23000)
+tick(23020)
+e.uc.mem_write(KQ_W, bytes([0, 0]))
+tap(0, 23100)
+tick(23120)
+on(62), off(62)
+check("ARP off: plain notes again", played == [("on", 62), ("off", 62)] and queued() == [], (played, queued()))
+for a in (0x0804C61C, 0x0804C5D4):
+    del e.stubs[a]
+
 # Clear: stock's SEQS CLR clears only on the SEQS screen (app + 0x8ca4 == 0x2c); the Keys screens may too now
 from unicorn.arm_const import UC_ARM_REG_CPSR  # noqa: E402
 check("the CLR gate is ours (a bl to ks_clr_gate at 0x08098456)", img[0x08098456 - 0x08040000 + 4:0x08098456 - 0x08040000 + 10]

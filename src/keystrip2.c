@@ -39,6 +39,7 @@
  * Bank 2: calls only the firmware and strip2.c (strip.h under STRIP_B2). GUI task.
  */
 #include "keystrip.h"
+#include "seqmod.h"                               /* SEQ 0n: P_ARP_*, the arp's settings per sequence */
 
 #define FN(addr) ((addr) | 1u)
 
@@ -642,6 +643,7 @@ static void build(struct keystrip *k, uint8_t *view)
     k->kind = KS_CLOSED;
     k->top = k->sel = 0;
     k->arp_on = k->latch = 0;
+    k->arp_cell = 0;
     k->close = 0;
     k->pick = KS_NO_PICK;
     k->mode = KS_MAIN;
@@ -693,13 +695,21 @@ static void move(struct keystrip *k, uint8_t *view)
     k->view = view;
 }
 
+static void arp_load(struct keystrip *k, unsigned cell);
+static void arp_save(struct keystrip *k, int row);
+static void arp_publish(struct keystrip *k);
+static unsigned keys_cell(const uint8_t *view);
+
 void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
 {
     if (k->magic != KS_MAGIC)
         build(k, view);
     else if (k->view != view)
         move(k, view);
+    if (keys_cell(view) != k->arp_cell || now - k->seen > 150)
+        arp_load(k, keys_cell(view));             /* SEQ 0n: another sequence on Keys, or the page back: its arp */
     k->seen = now;
+    arp_publish(k);
     shrink(view);
     if (k->close) {                               /* BACK: the box, else the arp strip */
         k->close = 0;
@@ -755,6 +765,7 @@ static void row_tapped(struct keystrip *k, int r)
         k->shape = (uint8_t)r;
     } else {
         k->arp[row_of(k, k->param)] = (uint8_t)r;
+        arp_save(k, row_of(k, k->param));
     }
     close_box(k);                                 /* picked, as Fold's */
 }
@@ -788,6 +799,7 @@ static void released(struct keystrip *k, uint8_t *view, int b, int held)
             open_box(k, KS_BOX_ARP, KS_P_ARP);
         } else {
             k->arp_on ^= 1;
+            arp_save(k, -1);
         }
         break;
     case KS_LATCH:
@@ -876,7 +888,7 @@ static unsigned seq_get(uint8_t *view, unsigned param)
     return v;
 }
 
-static void seq_set(uint8_t *view, unsigned param, unsigned value)
+static void ks_seq_set(uint8_t *view, unsigned param, unsigned value)
 {
     uint32_t m[6];
     m[0] = MSG_EDIT;
@@ -886,6 +898,72 @@ static void seq_set(uint8_t *view, unsigned param, unsigned value)
     m[4] = value;
     m[5] = 0;
     fw_post(view, (const uint16_t *)m);
+}
+
+/* ---- SEQ 0n: the arp's settings are the sequence's (seqmod.h P_ARP_*, one per sequence in pattern A's store) ---- */
+static const uint16_t arp_params[ARP_ROWS] = {[ARP_TYPE] = P_ARP_TYPE, [ARP_RATE] = P_ARP_SPD, [ARP_OCT] = P_ARP_OCT,
+                                              [ARP_GATE] = P_ARP_GATE, [ARP_RATCH] = P_ARP_RATCH,
+                                              [ARP_CHANCE] = P_ARP_CHANCE};
+#define SEQ_STORES  ((const uint8_t *)0x24021c88u)   /* app + 0x1c00: a sequence's pattern A store, + row x 0x370 + col x 0xb0 */
+typedef int (*setting_fn)(const void *store, int param);
+#define fw_setting  ((setting_fn)FN(0x08093e9c))
+#define P_RATIO_N   0x166                          /* seqmod.c: the sequence's Ratio N:D */
+#define P_RATIO_D   0x16b
+
+static unsigned keys_cell(const uint8_t *view)
+{
+    return *(const uint16_t *)(view + (piano(view) ? PV_CELL : VIEW_CELL));
+}
+
+/* the arp as the Keys sequence has it, read when the Keys sequence changes (or the page comes back) */
+static void arp_load(struct keystrip *k, unsigned cell)
+{
+    unsigned r = (cell >> 4) & 0xfu, c = cell & 0xfu;
+    k->arp_cell = (uint16_t)cell;
+    if ((cell & 0x1f00u) != 0x100u || r > 3 || c > 4)
+        return;
+    const uint8_t *store = SEQ_STORES + r * 0x370u + c * 0xb0u;
+    k->arp_on = fw_setting(store, P_ARP_ON) == 1;
+    for (int i = 0; i < ARP_ROWS; i++)
+        if (arp_params[i]) {
+            int v = fw_setting(store, arp_params[i]);
+            k->arp[i] = (uint8_t)(v >= 0 && v < rows[i].count ? v : rows[i].def);
+        }
+    int n = fw_setting(store, P_RATIO_N), d = fw_setting(store, P_RATIO_D);  /* the arp's grid is the sequence's */
+    k->arp[ARP_N] = (uint8_t)(n >= 1 && n <= 16 ? n - 1 : 0);
+    k->arp[ARP_D] = (uint8_t)(d >= 1 && d <= 16 ? d - 1 : 0);
+}
+
+/* every Keys frame: the arp as the audio task's live keys play it (arp.c arp_live_*); its state is 0x2000 behind
+   ours in master.c's block (KEYS_OFFSET 0x44110, ARP_OFFSET 0x46110) */
+static void arp_publish(struct keystrip *k)
+{
+    arp_state_t *a = arp_state((uint8_t *)k - (0x56800u + 0x44110u));
+    if (!a)
+        return;
+    a->live.n = (uint8_t)(k->arp[ARP_N] + 1u);
+    a->live.d = (uint8_t)(k->arp[ARP_D] + 1u);
+    a->live.arp[ARP_S_TYPE] = k->arp[ARP_TYPE];
+    a->live.arp[ARP_S_SPD] = k->arp[ARP_RATE];
+    a->live.arp[ARP_S_OCT] = k->arp[ARP_OCT];
+    a->live.arp[ARP_S_GATE] = k->arp[ARP_GATE];
+    a->live.arp[ARP_S_RATCH] = k->arp[ARP_RATCH];
+    a->live.arp[ARP_S_CHANCE] = k->arp[ARP_CHANCE];
+    a->live.arp[ARP_ON] = k->arp_on;              /* 0n.1: a pad's Keys too (saved only for a sequence) */
+}
+
+/* one arp setting changed here: to the sequence (the app stores it in pattern A's store and tells the engine) */
+static void arp_save(struct keystrip *k, int row)
+{
+    uint32_t m[6];                                /* word by word: no memset (the cave) */
+    m[0] = MSG_EDIT;
+    m[1] = TAG;
+    m[2] = keys_cell(k->view);
+    m[3] = row < 0 ? P_ARP_ON : arp_params[row];
+    m[4] = row < 0 ? k->arp_on : k->arp[row];
+    m[5] = 0;
+    if (m[3] && (m[2] & 0x1f00u) == 0x100u)        /* a sequence's cell (not a pad's, nor none) */
+        fw_post(k->view, (const uint16_t *)m);
 }
 
 static void seq_knob(struct keystrip *k, uint8_t *view, int knob, int steps)
@@ -898,14 +976,14 @@ static void seq_knob(struct keystrip *k, uint8_t *view, int knob, int steps)
         if (n == LEN_MIN || n == LEN_MAX)
             k->acc[knob] = 0;                     /* at an end: no backlog to unwind */
         if (n != v)
-            seq_set(view, P_LENGTH, (unsigned)n);
+            ks_seq_set(view, P_LENGTH, (unsigned)n);
         m = put_num(s, put(s, 0, "Length "), n);
     } else {
         int on = seq_get(view, P_STEPMODE) != 0;
         k->acc[knob] = 0;
         if ((steps > 0) != on) {
             on = steps > 0;
-            seq_set(view, P_STEPMODE, (unsigned)on);
+            ks_seq_set(view, P_STEPMODE, (unsigned)on);
         }
         m = put(s, 0, on ? "Step On" : "Step Off");
     }
@@ -968,7 +1046,10 @@ int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
         int v = clamp(k->arp[r] + steps, rows[r].count);
         if (v == k->arp[r])
             k->acc[knob] = 0;                     /* at an end: no backlog to unwind */
-        k->arp[r] = (uint8_t)v;
+        if (v != k->arp[r]) {
+            k->arp[r] = (uint8_t)v;
+            arp_save(k, r);
+        }
         show_number(k);
         return 1;
     }
@@ -983,7 +1064,10 @@ int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
             lights(k);
         }
     } else {
-        k->arp[ARP_TYPE] = (uint8_t)s;            /* taken as it turns */
+        if (k->arp[ARP_TYPE] != s) {
+            k->arp[ARP_TYPE] = (uint8_t)s;        /* taken as it turns */
+            arp_save(k, ARP_TYPE);
+        }
     }
     fill(k);
     return 1;

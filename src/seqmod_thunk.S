@@ -242,6 +242,26 @@ seqmod_ratchet_on_thunk:
     .ltorg
 
 /*
+ * SEQ 0n, the arp: the note player's note-on (@0x0805d3ce: `bl 0x0805cef4`, r0 = seq, r1 = voice, r2 = velocity,
+ * r3 = sample offset, chan and the 5th at [sp], [sp + 4]) becomes `bl seqmod_arp_noteon_thunk`. A sequence whose arp
+ * is on: no note-on (the arp holds the note, seqmod_ratchet_note, and plays it). Otherwise on to stock's note-on with
+ * everything as it came (lr = the player). 6 words pushed: the stack stays 8-aligned.
+ */
+    .global seqmod_arp_noteon_thunk
+    .thumb_func
+    .type seqmod_arp_noteon_thunk, %function
+seqmod_arp_noteon_thunk:
+    push    {r0, r1, r2, r3, ip, lr}
+    bl      seqmod_arp_on
+    cmp     r0, #0
+    pop     {r0, r1, r2, r3, ip, lr}
+    it      ne
+    bxne    lr
+    ldr     ip, =0x0805cef5
+    bx      ip
+    .ltorg
+
+/*
  * The project loader, as it adds an event to a sequence (@0x08095cb6): `bl 0x08063b28` (r0 = the list, r1 = the
  * event, the xml element in r4) becomes `bl seqmod_ratchet_load_thunk`: the note's ratchet attribute goes into the
  * event first, then the add, with r0 - r3 as they came and lr back to the loader.

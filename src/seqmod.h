@@ -32,6 +32,88 @@
 #define HOLD_RAND     4          /* Random held: Direction Random */
 #define HOLD_ALL      7
 
+/* SEQ 0n, the arp: per sequence, saved in pattern A's store (as Launch), copied to the lane record by seqmod_msg.
+   Values as the Keys strip's rows keep them (keystrip2.c): type 0 .. 13, SPD a Step Len index (1/16 = 10), OCT
+   0 .. 3, GTE 0 .. 127, Ratch 0 (Off) or 1 .. 7 (2 .. 8 hits), Chance 0 .. 10 (tens of %). */
+#define P_ARP_ON      0x16d
+#define P_ARP_TYPE    0x195
+#define P_ARP_SPD     0x196
+#define P_ARP_OCT     0x13d
+#define P_ARP_GATE    0x1f1
+#define P_ARP_RATCH   0x179
+#define P_ARP_CHANCE  0x17d
+enum { ARP_ON, ARP_S_TYPE, ARP_S_SPD, ARP_S_OCT, ARP_S_GATE, ARP_S_RATCH, ARP_S_CHANCE, ARP_SETTINGS };
+#define ARP_TYPES     14
+#define ARP_SPDS      15
+#define ARP_SPD_1_16  10
+
+/* SEQ 0n, the arp's engine (arp.c, bank 2): a run per sequence whose arp is on, the notes it holds. In master.c's
+   block at ARP_OFFSET (0x2000 behind the Keys strip), handed to bank 2 by pointer like the state block. */
+#define ARP_OFFSET    (0x56800u + 0x46110u)
+#define ARP_BYTES     0x2000u
+#define ARP_MAGIC     0x41525032u        /* "ARP2": live keys from the app task (0n.1) */
+#define ARP_RUNS      8          /* sequences arpeggiating at once */
+#define ARP_HELD      16         /* notes a run holds */
+#define ARP_FOREVER   ((int64_t)0x7fffffffffffffffLL)   /* a key still down (stage B): no off time yet */
+
+struct arp_note {
+    int64_t on, off;             /* sequencer ticks: held from on until off */
+    uint32_t voice;              /* the note as stock's note-on takes it (0x0806e960's answer: the scale's note) */
+    uint32_t order;              /* when it came, for Played */
+    uint16_t chan;
+    uint8_t vel, _r;
+};
+
+struct arp_run {
+    const void *seq;             /* 0 = free */
+    uint8_t running, n, walk, _r;
+    uint32_t pos;                /* steps since the run (or its 2-bar cycle) began */
+    uint32_t rnd;                /* Random / Walk / Chance generator */
+    uint32_t order;              /* notes taken so far */
+    int64_t k;                   /* the next step: its index on the sequence's arp grid (k x step) */
+    struct arp_note held[ARP_HELD];
+};
+
+/* Live keys on the Keys screen (stage B): the key's own pad sound is held back (its 0x42 still records and goes to
+   MIDI), the arp plays the pad from the audio block. Times in samples (the engine's clock). */
+#define ARP_EVS       32
+#define ARP_KQ        16         /* keys queued from the app task (a power of 2) */
+struct arp_ev {                  /* a pad note-on or -off still to post */
+    int64_t at;                  /* sample */
+    uint8_t note, vel, on, used;
+    uint32_t _r;
+};
+
+struct arp_live {
+    /* the app (keystrip2.c, every Keys frame): the Keys sequence's arp */
+    uint8_t arp[ARP_SETTINGS];   /* as a lane's (ARP_ON .. ARP_S_CHANCE); ARP_ON: on, and a Keys screen up */
+    uint8_t n, d;                /* the sequence's Ratio N:D (pattern A) */
+    uint8_t clocked;             /* audio: the grid is the sequencer's (1, playing) or a free one (0); 0xff = new */
+    uint8_t playing;             /* audio: the transport at the last block */
+    uint8_t _r;
+    int32_t period;              /* audio: samples a step at the last block's tempo (the free grid) */
+    uint32_t pad;                /* audio: the pad the keys play (engine id, from the key) */
+    uint8_t *engine;             /* audio: the engine whose inbox takes the arp's 0x42 / 0x43 (as repeat.c) */
+    int64_t now;                 /* audio: the coming block's first sample (a key's time = now + its offset) */
+    int64_t s_first;             /* audio: the free grid's first step (stopped) */
+    struct arp_ev ev[ARP_EVS];
+    struct arp_run run;          /* the keys held (seq unused) */
+    /* SEQ 0n.1: keys come from the app task (chord.c's Keys note-on / note-off, as note repeat takes its pads), go
+       through this queue (app writes kq[] and kq_w, audio reads and moves kq_r) and play from the audio block */
+    struct arp_key { uint32_t pad; uint8_t note, vel, on, _r; uint16_t a5, _r2; } kq[ARP_KQ];
+    uint8_t kq_w, kq_r;          /* app: the next slot to write; audio: the next to read */
+    uint16_t a5;                 /* audio: the key's 5th note-on argument, passed on as the app passes it */
+    uint32_t claimed[4];         /* app: the keys the arp took (a bit per note), so their key-ups are the arp's too */
+};
+
+struct arp_state {
+    uint32_t magic;
+    uint32_t used;               /* runs taken (a quick "none" for the note player's every block) */
+    struct arp_run run[ARP_RUNS];
+    struct arp_live live;
+};
+typedef volatile struct arp_state arp_state_t;
+
 struct seqmod_state {
     uint32_t magic;
     struct {                                 /* SEQ 0c.6: per sequence AND pattern slot (A - D): ratio and program */
@@ -56,6 +138,7 @@ struct seqmod_state {
         uint8_t lastdir;                         /* the Direction of the last step entered (0g: a change re-enters) */
         uint8_t rephase;                         /* a speed hold let go: the next running step goes back in phase */
         uint8_t _r2[2];
+        uint8_t arp[ARP_SETTINGS];               /* SEQ 0n: the sequence's arp settings (ARP_ON .. ARP_CHANCE) */
     } last[LANES];
     uint32_t hits_used;                      /* ratchets: how many of hit[] are taken (a quick "none") */
     struct {                                 /* ratchets: a hit still to play, 2nd .. Nth of a note */
@@ -166,6 +249,8 @@ static inline int seqmod_lane_in(seqmod_state_t *s, const void *seq, int create)
         s->last[free_slot].hold = 0;
         s->last[free_slot].lastdir = DIR_FWD;
         s->last[free_slot].rephase = 0;
+        for (int a = 0; a < ARP_SETTINGS; a++)                      /* the arp Off, the strip's defaults */
+            s->last[free_slot].arp[a] = a == ARP_S_SPD ? ARP_SPD_1_16 : a == ARP_S_GATE ? 64 : a == ARP_S_CHANCE ? 10 : 0;
         s->last[free_slot].seq = seq;
         return free_slot;
     }
@@ -180,5 +265,20 @@ int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int 
 /* ratchet.c, in bank 2 too */
 void ratchet_note(seqmod_state_t *s, uint8_t *seq, uint32_t voice, uint8_t *frame);
 void ratchet_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, int64_t limit);
+void ratchet_play(uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, uint32_t voice, uint16_t chan,
+                  uint16_t vel, int64_t t, int32_t gate);
+/* arp.c, in bank 2 */
+arp_state_t *arp_state(uint8_t *mem);
+void arp_note(seqmod_state_t *s, arp_state_t *a, uint8_t *seq, uint32_t voice, uint8_t *frame);
+void arp_tick(seqmod_state_t *s, arp_state_t *a, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, int64_t limit);
+int arp_keys_note(arp_state_t *a, uint32_t pad, unsigned note, int vel, int a5, int on);
+void arp_live_tick(arp_state_t *a, uint8_t *engine, int frames);
+
+/* Is the sequence's arp on (its lane record, seqmod_msg)? */
+static inline int seqmod_arp_in(seqmod_state_t *s, const void *seq)
+{
+    int i = seqmod_lane_in(s, seq, 0);
+    return i >= 0 && s->last[i].arp[ARP_ON] == 1;
+}
 
 #endif

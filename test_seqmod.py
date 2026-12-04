@@ -145,15 +145,18 @@ for lst, tail, name in ((0x080EEF28, 0x6B, "Normal"), (0x080EEEE0, 0x7A, "MIDI")
 ids = struct.unpack("<8H", at(0x080EEE98, 16))
 check("pattern tabs A - D: Step Len, Ratio N, Ratio D, Step Count, Direction, PGM, Bank, end",
       ids == (0x85, P_N, P_D, P_COUNT, P_DIR, P_PGM, P_BANK, 0), [hex(i) for i in ids])
+ARP = [(0x16D, 1, "arp", 0), (0x195, 13, "arptype", 0), (0x196, 14, "arpspd", 10), (0x13D, 3, "arpoct", 0),
+       (0x1F1, 127, "arpgate", 64), (0x179, 7, "arpratch", 0), (0x17D, 10, "arpchance", 10)]   # SEQ 0n: id, max, xml, default
 regs.clear()
 lists.clear()
 e.call(e.sym["seqmod_register"], 0x24050000)
 check("registered: Ratio N / D 1..16, PGM 0..128, Bank 0..128, the ratio marker 0..1, the Event editor's REP: 1..8",
       [r[:5] for r in regs] == [(P_N, 1, "Ratio N:", 1, 16), (P_D, 1, "Ratio D:", 1, 16), (P_PGM, 1, "PGM:", 0, 128),
                                 (P_BANK, 1, "Bank:", 0, 128), (P_RFMT, 1, "RFmt:", 0, 1), (P_MSEQ, 1, "Master Seq:", 1, 16),
-                                (0x193, 1, "REP:", 1, 8)],
+                                (0x193, 1, "REP:", 1, 8)] + [(p, 1, "Arp:", 0, m) for p, m, _x, _d in ARP],
       regs)
-check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden", "pgm", "bank", "ratiopat", "mastseq", "ratchetui"])
+check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden", "pgm", "bank", "ratiopat", "mastseq", "ratchetui"]
+      + [x for _p, _m, x, _d in ARP])
 check("registered: Launch: Bar / Step / Cycle / Continue (launchmode), Realign: Off .. 16 bars (realign)",
       lists == [(P_L, "Launch:", ["Bar", "Step", "Cycle", "Continue"], "launchmode"),
                 (P_R, "Realign:", ["Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"], "realign"),
@@ -185,9 +188,26 @@ check("defaults hook at 0x08094426", at(0x08094426, 4) == bl(0x08094426, e.sym["
 s0 = make_store(0, [])
 e.call(e.sym["seqmod_defaults"], s0, 0x7A, 0)
 check("defaults: stock's 0x7a = 0, then Ratio 1:1, Launch Bar, Realign Off, PGM / Bank none, Forward, marker 0, no role, master Seq 1 A, circle Off",
-      e.r16(s0 + 0xA) == 13 and [get(s0, p) for p in (0x7A, P_N, P_D, P_L, P_R, P_PGM, P_BANK, P_DIR, P_RFMT, P_ROLE,
+      e.r16(s0 + 0xA) == 20 and [get(s0, p) for p in (0x7A, P_N, P_D, P_L, P_R, P_PGM, P_BANK, P_DIR, P_RFMT, P_ROLE,
                                                       P_MSEQ, P_MPAT, P_CIRCLE)]
       == [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0])
+check("defaults (SEQ 0n): the arp Off, Up, 1/16, no octaves, gate 64, no ratchets, chance 100 %",
+      [get(s0, p) for p, _m, _x, _d in ARP] == [d for _p, _m, _x, d in ARP], [get(s0, p) for p, _m, _x, _d in ARP])
+# SEQ 0n.1: the arp is per sequence, so only pattern A's store holds it (a project saves 7 x 3 fewer attributes a
+# sequence); a store the app's sequence grid does not hold (as STORE0 above) keeps them all
+SEQ_ST = 0x24021C88 + 1 * 0x370 + 2 * 0xB0       # Seq row 1, col 2 (FUN_08097ce8: + pattern x 0x2c)
+keep = bytes(e.uc.mem_read(SEQ_ST, 4 * 0x2C))
+counts = []
+for k in range(4):
+    st = SEQ_ST + k * 0x2C
+    e.uc.mem_write(st, bytes(0x2C))
+    e.w32(st + 4, ITEMS + 0x2000 + k * 0x400)
+    e.uc.mem_write(st + 0xA, struct.pack("<HH", 0, 64))
+    e.call(e.sym["seqmod_defaults"], st, 0x7A, 0)
+    counts.append(e.r16(st + 0xA))
+check("pattern A's store gets the arp's 7 (20 entries), B - D's only the 13 others", counts == [20, 13, 13, 13], counts)
+check("... pattern A's arp defaults as above", [get(SEQ_ST, p) for p, _m, _x, _d in ARP] == [d for _p, _m, _x, d in ARP])
+e.uc.mem_write(SEQ_ST, keep)
 
 # ---- the engine thunk: entered by the b.w at 0x0805ed64 with r2 = param, r5 = seq, the value at [sp + 0x28] ----
 check("engine loop @0x0805ed64 branches to seqmod_msg_thunk (+ nop)",
@@ -482,7 +502,30 @@ e.uc.mem_write(SPB + 5821, bytes([1]))
 check("... the matrix showing B: they go to pattern B's store (layer 1), although pattern 3 is being edited",
       [ui(p, v) for p, v in ((P_ROLE, 4), (P_MSEQ, 9), (P_MPAT, 3), (P_CIRCLE, 2))] == [(1, 4), (1, 9), (1, 3), (1, 2)])
 check("... Launch still layer 0", ui(P_L, 2) == (0, 2))
+check("the arp's settings (SEQ 0n): one per sequence, layer 0 (pattern A's store) whatever is edited or shown",
+      [ui(p, 3) for p, _m, _x, _d in ARP] == [(0, 3)] * len(ARP))
 e.uc.mem_write(SPB, bytes(0x2000))
+
+
+def lane_arp(seq):                               # the lane record's arp[7] (seqmod.h: + 44 in a 56-byte lane, the lanes from + 776)
+    for i in range(32):
+        if e.r32(BLOCK + 0x56800 + 0x3E110 + 776 + 56 * i) == seq:
+            return list(e.uc.mem_read(BLOCK + 0x56800 + 0x3E110 + 776 + 56 * i + 44, 7))
+    return None
+
+
+SEQ_A = 0x24067000
+msg(SEQ_A, 0x195, 5)
+check("arp message: a new lane gets the strip's defaults, then the type set (Off, 5, 1/16, 0, 64, 0, 100 %)",
+      lane_arp(SEQ_A) == [0, 5, 10, 0, 64, 0, 10], lane_arp(SEQ_A))
+for (p, _m, _x, _d), v in zip(ARP, (1, 13, 3, 2, 100, 7, 4)):
+    msg(SEQ_A, p, v)
+check("arp messages: every setting lands in its own byte", lane_arp(SEQ_A) == [1, 13, 3, 2, 100, 7, 4], lane_arp(SEQ_A))
+msg(SEQ_A, 0x195, 40)
+msg(SEQ_A, 0x13D, -1)
+check("out of range: the default (type Up, no octaves)", lane_arp(SEQ_A)[1] == 0 and lane_arp(SEQ_A)[3] == 0, lane_arp(SEQ_A))
+msg(SEQ_A, 0x16D, 0, layer=2)
+check("an arp message for pattern C's store is not the sequence's: ignored (arp still On)", lane_arp(SEQ_A)[0] == 1)
 set_ratio(SEQ_L, 1, 1)
 
 # ---- the step hook (seqmod_step_enter): exact loop start, Continue, Realign ----
@@ -830,8 +873,8 @@ msg(SEQ_E, P_L, 0)
 
 # ---- ratchets (ratchet.c in bank 2; seqmod.c's wrappers and the three thunks in bank 1) ----
 STATE = BLOCK + 0x56800 + 0x3E110
-HITS_USED = STATE + 2312                         # hits_used: after last[32] x 48 bytes (SEQ 0g: lastdir / rephase made a lane 48)
-HITS = STATE + 2320                              # hit[32] x 24 bytes (seqmod.h)
+HITS_USED = STATE + 776 + 32 * 56               # hits_used: after the magic, ratio[64] x 12, last[32] x 56 (SEQ 0n: + the arp's 7)
+HITS = HITS_USED + 8                             # hit[32] x 24 bytes (seqmod.h), 8-aligned
 FRAME, CLOCK, SEQ_R = 0x24072000, 0x24073000, 0x24066000
 from unicorn.arm_const import UC_ARM_REG_LR
 check("ratchet_note / ratchet_tick in bank 2", e.sym["ratchet_note"] >= 0x08100000 and e.sym["ratchet_tick"] >= 0x08100000)
@@ -928,6 +971,273 @@ e.call(e.sym["seqmod_ratchet_note"], SEQ_R, 0xABC, FRAME)
 check("bank 2 not live: a ratchet note plays as one plain note", hits() == [] and
       struct.unpack("<q", bytes(e.uc.mem_read(FRAME + 0x10, 8)))[0] == 480)
 e.meter_up()
+
+# ---- SEQ 0n, the arp's playback (arp.c in bank 2; the note-on gate seqmod_arp_noteon_thunk in bank 1) ----
+ARPS = BLOCK + 0x56800 + 0x46110
+check("arp_note / arp_tick in bank 2", e.sym["arp_note"] >= 0x08100000 and e.sym["arp_tick"] >= 0x08100000)
+check("the Step Len beats the arp's SPD reads (0x080eca6c): 1/16 = 0.25, 8 bars = 32, 1/64 = 0.0625",
+      [round(struct.unpack("<f", bytes(e.uc.mem_read(0x080ECA6C + 4 * i, 4)))[0], 4) for i in (10, 0, 14)] == [0.25, 32, 0.0625])
+check("note-on @0x0805d3ce calls seqmod_arp_noteon_thunk",
+      at(0x0805D3CE, 4) == bl(0x0805D3CE, e.sym["seqmod_arp_noteon_thunk"]))
+SEQ_ARP = 0x24068000
+e.uc.mem_write(ARPS, bytes(0x1800))
+lane(SEQ_ARP, 1, 1, 16, 0)
+duty(SEQ_ARP, 1.0)
+
+
+def arp_set(on=1, typ=0, spd=10, oct_=0, gate=64, ratch=0, chance=10):
+    for p_, v in zip((0x16D, 0x195, 0x196, 0x13D, 0x1F1, 0x179, 0x17D), (on, typ, spd, oct_, gate, ratch, chance)):
+        msg(SEQ_ARP, p_, v)
+
+
+def arp_reset():
+    e.uc.mem_write(ARPS, bytes(0x1800))
+    e.uc.mem_write(SEQ_ARP + 0x70, bytes(0x204))
+    e.uc.mem_write(HITS - 8, bytes(8 + 24 * 32))
+    played.clear()
+    cut.clear()
+
+
+def hold(voices, on=10080, length=1920, vel=90, chan=3):
+    for v in voices:
+        frame(0, length, on=on, chan=chan, vel=vel)
+        e.call(e.sym["seqmod_ratchet_note"], SEQ_ARP, v, FRAME)
+
+
+def atick(limit, a3=7, a5=0x55):
+    e.uc.mem_write(STACK, struct.pack("<iI", a3, a5) + struct.pack("<q", limit))
+    e.call(e.sym["arp_tick"], STATE, ARPS, SEQ_ARP, CLOCK, count=20_000_000)
+
+
+def run_voices(typ, voices, steps, oct_=0, order=None):
+    arp_reset()
+    arp_set(typ=typ, oct_=oct_)
+    hold(order or voices, length=240 * steps + 10)
+    out = []
+    for j in range(steps):
+        atick(10080 + 240 * j + 1)
+        out.append([p[0] for p in played])
+        played.clear()
+    return out
+
+
+def noteon_gate(seq):
+    played.clear()
+    e.uc.mem_write(STACK, struct.pack("<II", 3, 0x55))
+    e.call(e.sym["seqmod_arp_noteon_thunk"], seq, 60, 90, 12)
+    return list(played)
+
+
+arp_reset()
+arp_set(on=0)
+check("arp off: the note player's note-on goes on to stock's (all its arguments)", noteon_gate(SEQ_ARP) == [(60, 90, 12, 3, 0x55)])
+arp_set(on=1)
+check("arp on: no note-on (the arp holds the note)", noteon_gate(SEQ_ARP) == [])
+hold([60, 64, 67])
+check("three notes at 10080 (1920 long): held by the run, no ratchet hits booked",
+      e.r32(ARPS + 4) == 1 and e.r8(ARPS + 8 + 5) == 3 and e.r32(HITS_USED) == 0, (e.r32(ARPS + 4), e.r8(ARPS + 13)))
+atick(10050)
+check("a block ending before the grid point: nothing yet", played == [])
+atick(10100)
+check("the block to 10100: Up's first, 60, at sample 80 (velocity 90, chan 3)", played == [(60, 90, 80, 3, 0x55)], played)
+check("... its note-off booked: GTE 64 of a 240 step = 120 ticks (10200)", offs(SEQ_ARP) == [(1, 3, 60, 10200)], offs(SEQ_ARP))
+played.clear()
+atick(10080 + 240 * 4 + 1)
+check("the next blocks: 64, 67, 60, 64 (a step every 240)", [p[0] for p in played] == [64, 67, 60, 64]
+      and [p[2] for p in played] == [320, 560, 800, 1040], played)
+played.clear()
+atick(12001)
+check("to 12001: the notes end at 12000, the last steps 67 60 64 (11760 the last before)",
+      [p[0] for p in played] == [67, 60, 64] and played[-1][2] == 1760, played)
+atick(12300)
+check("... nothing held: the run is freed", e.r32(ARPS + 4) == 0 and e.r32(ARPS + 8) == 0)
+
+check("Up, OCT 1: 60 64 67 72 76 79 60", run_voices(0, [60, 64, 67], 7, oct_=1) == [[v] for v in (60, 64, 67, 72, 76, 79, 60)])
+check("3 Up: 1-2-3, 2-3-1, 3-1-2", run_voices(1, [60, 64, 67], 9) == [[v] for v in (60, 64, 67, 64, 67, 60, 67, 60, 64)])
+check("Down: 67 64 60 67", run_voices(2, [60, 64, 67], 4) == [[v] for v in (67, 64, 60, 67)])
+check("3 Down: 67 64 60, 64 60 67", run_voices(3, [60, 64, 67], 6) == [[v] for v in (67, 64, 60, 64, 60, 67)])
+check("Up/Dn, the ends repeat: 60 64 67 67 64 60 60", run_voices(4, [60, 64, 67], 7) == [[v] for v in (60, 64, 67, 67, 64, 60, 60)])
+r = run_voices(5, [60, 64, 67], 12)
+check("Random: one held note a step", all(len(x) == 1 and x[0] in (60, 64, 67) for x in r) and len({x[0] for x in r}) > 1, r)
+check("Played: in the order they came (67, 60, 64)", run_voices(6, [60, 64, 67], 4, order=[67, 60, 64]) == [[v] for v in (67, 60, 64, 67)])
+check("Dn/Up: 67 64 60 60 64 67 67", run_voices(7, [60, 64, 67], 7) == [[v] for v in (67, 64, 60, 60, 64, 67, 67)])
+check("Conv: 60 71 64 67", run_voices(8, [60, 64, 67, 71], 4) == [[v] for v in (60, 71, 64, 67)])
+check("Diverg: from the middle out, 67 64 71 60", run_voices(9, [60, 64, 67, 71], 4) == [[v] for v in (67, 64, 71, 60)])
+check("Thumb: 60 64 60 67 60 71 60", run_voices(10, [60, 64, 67, 71], 7) == [[v] for v in (60, 64, 60, 67, 60, 71, 60)])
+check("Pinky: 60 71 64 71 67 71 60", run_voices(11, [60, 64, 67, 71], 7) == [[v] for v in (60, 71, 64, 71, 67, 71, 60)])
+r = [x[0] for x in run_voices(12, [60, 64, 67, 71], 16)]
+order = [60, 64, 67, 71]
+check("Walk: starts low, then a step up or down each time", r[0] == 60 and all(abs(order.index(a) - order.index(b)) == 1
+                                                                                for a, b in zip(r, r[1:])), r)
+check("Chord, OCT 1: all held, then an octave up", run_voices(13, [60, 64, 67], 3, oct_=1) == [[60, 64, 67], [72, 76, 79], [60, 64, 67]])
+
+arp_reset()
+arp_set(ratch=1, chance=10)
+hold([60])
+atick(10100)
+check("Ratch 2 hits, Chance 100 %: the step's note at 60 ticks, a second hit booked at 10200",
+      played == [(60, 90, 80, 3, 0x55)] and offs(SEQ_ARP) == [(1, 3, 60, 10140)]
+      and hits() == [(SEQ_ARP, 60, 10200, 60, 3, 90)], (played, offs(SEQ_ARP), hits()))
+arp_reset()
+arp_set(ratch=1, chance=0)
+hold([60])
+atick(10100)
+check("... Chance 0: no second hit", hits() == [] and len(played) == 1)
+
+arp_reset()
+arp_set()
+hold([60, 64, 67], on=7680 - 240, length=2000)
+for j in range(3):
+    atick(7680 - 240 + 240 * j + 1)
+check("the 2-bar line (7680): the run starts again (60, then 60 64)", [p[0] for p in played] == [60, 60, 64], played)
+arp_reset()
+arp_set()
+hold([60, 64], on=10080)
+atick(10080 + 7680 * 2)
+check("the clock far past the run (stopped, started elsewhere): freed, nothing played late",
+      played == [] and e.r32(ARPS + 4) == 0, played)
+arp_reset()
+arp_set(spd=11)                                  # 1/16T? the next Step Len after 1/16
+abase = round(struct.unpack("<f", bytes(e.uc.mem_read(0x080ECA6C + 44, 4)))[0] * 960)
+set_ratio(SEQ_ARP, 3, 2)
+hold([60], on=10080, length=4000)
+k0 = (2 * 10080 * 3 + abase * 2) // (2 * abase * 2)
+tk = [(2 * k * abase * 2 + 3) // 6 for k in range(k0, k0 + 4)]
+for t in tk:
+    atick(t + 1)
+check(f"SPD 11 ({abase} ticks) at Ratio 3:2: steps {abase} x 2/3 apart, each grid point rounded once",
+      [p[2] for p in played] == [t - 10000 for t in tk], (abase, tk, played))
+set_ratio(SEQ_ARP, 1, 1)
+arp_reset()
+arp_set()
+hold([60])
+arp_set(on=0)
+atick(10100)
+check("the arp switched off: the run goes, nothing played", played == [] and e.r32(ARPS + 4) == 0)
+
+# ---- SEQ 0n stage B: live keys on the Keys screen ----
+# SEQ 0n.1: the keys are taken in chord.c's Keys note hooks (app task: where the Keys page calls the engine's note-on
+# FUN_0804c61c / note-off FUN_0804c5d4, as note repeat takes its pads), and the arp's notes go into the engine's
+# inbox (FUN_080518dc) as the Keys page's own 0x42 / 0x43. 0n took them in the router's pad post (0x0804f884 /
+# 0x0804fa44), which a Keys key never reached on the unit: the arp never ran. These tests press keys through
+# chord_note_on / chord_note_off, the functions the Keys page's own call sites (0x080a0aa2, 0x0809b78c) reach.
+LIVE = ARPS + 4360                               # struct arp_live: behind magic, used, run[8] x 544 (test_layout: 0x1108)
+L_RUN = LIVE + 552                               # its arp_run: after arp[7], n, d, clocked, pad, engine, now, s_first, ev[32]
+ENGINE, BUFS, KMSG = 0x24074000, 0x24075000, 0x24076800
+APPP = 0x24020088                                # what the Keys page passes as the note-on's first argument
+SCREEN = 0x24020088 + 0x8CA4
+check("0n.1: the router's pad posts are stock's again (@0x0804f884, @0x0804fa44: no arp hooks there)",
+      at(0x0804F884, 4) == bl(0x0804F884, 0x0805F32C) and at(0x0804FA44, 4) == bl(0x0804FA44, 0x0805F32C))
+check("the Keys page's note-on / note-off calls go to chord.c (@0x080a0aa2, @0x0809b78c), the arp's door",
+      at(0x080A0AA2, 4) == bl(0x080A0AA2, e.sym["chord_note_on"]) and at(0x0809B78C, 4) == bl(0x0809B78C, e.sym["chord_note_off"]))
+check("the live arp in bank 2", e.sym["arp_keys_note"] >= 0x08100000 and e.sym["arp_live_tick"] >= 0x08100000)
+pads = []                                        # the arp's notes: (engine, cmd, offset, pad, note, vel, one, a5)
+e.stub(0x080518DC, lambda: pads.append((e.arg(0), *struct.unpack("<B3xIIIIHH", bytes(e.uc.mem_read(e.arg(1), 24)))[:1],
+                                        *struct.unpack("<IIIIHH", bytes(e.uc.mem_read(e.arg(1) + 4, 20))))))
+stock = []                                       # what still went to the engine the stock way
+e.stub(0x0804C61C, lambda: stock.append((2, e.arg(2))))
+e.stub(0x0804C5D4, lambda: stock.append((3, e.arg(2))))
+clk = {"s": 100000}
+
+
+def live(on=1, typ=0, spd=10, oct_=0, gate=64, ratch=0, chance=10, n=1, d=1):
+    e.uc.mem_write(LIVE, bytes([on, typ, spd, oct_, gate, ratch, chance, n, d]))
+
+
+def eng(playing=0, bpm=120.0):
+    e.uc.mem_write(ENGINE, struct.pack("<q", clk["s"]))
+    e.uc.mem_write(ENGINE + 0x18, struct.pack("<f", bpm))
+    e.uc.mem_write(ENGINE + 0x38, bytes([playing]))
+    e.uc.mem_write(ENGINE + 0x2C68, bytes([0]))
+
+
+def block(playing=0):                            # one 128-frame block: duck_block's call
+    eng(playing)
+    e.w32(BUFS + 0xB * 4, 128)
+    e.call(e.sym["seqmod_arp_live"], ENGINE, BUFS, count=20_000_000)
+    clk["s"] += 128
+
+
+def key(note, on=True, vel=100, pad=0x0102):     # a Keys key, as the Keys page's call site passes it
+    stock.clear()
+    e.call(e.sym["chord_note_on" if on else "chord_note_off"], APPP, pad, note, vel, 7, count=20_000_000)
+    return list(stock)
+
+
+def run_blocks(count, playing=0):
+    out = []
+    for _ in range(count):
+        s0 = clk["s"] + 128
+        n0 = len(pads)
+        block(playing)
+        out += [(m[1], m[4], s0 + m[2]) for m in pads[n0:]]   # (cmd, note, sample)
+    return out
+
+
+e.uc.mem_write(ARPS, bytes(0x1800))
+e.uc.mem_write(SCREEN, bytes([0x2B]))
+live(on=0)
+block()
+check("arp off: a Keys key goes to the engine the stock way", key(60) == [(2, 60)] and pads == [])
+check("... and its key-up", key(60, on=False) == [(3, 60)])
+live()
+block()
+check("arp on, the Keys grid up: the key is the arp's (nothing to the engine at once)", key(60) == [])
+first = clk["s"] + 128                           # the next block's first sample: the arp's first step
+ev = run_blocks(1)
+check("... the next audio block: the first step, the key's note at the block's start, into the engine's inbox (0x42)",
+      ev == [(0x42, 60, first)], ev)
+check("... the message is the Keys page's own: pad, velocity, 1, the 5th argument; to the engine the block runs",
+      pads[-1][0] == ENGINE and pads[-1][3:] == (0x0102, 60, 100, 1, 7), pads[-1])
+check("a second key: the arp's too (queued for the audio block)", key(64) == [] and e.r8(L_RUN + 5) == 1)
+pads.clear()
+ev = run_blocks(150)                             # 150 x 128 = 19200 samples: 120 BPM, 1/16 = 6000 samples a step
+ons = [(n, t) for c, n, t in ev if c == 0x42]
+offs_ = [(n, t) for c, n, t in ev if c == 0x43]
+check("transport stopped: Up from the first press, a step every 6000 samples (120 BPM, 1/16): 60 64 60 64",
+      [n for n, _ in ons] == [64, 60, 64] and [t - first for _, t in ons] == [6000, 12000, 18000], (ons, first))
+check("... each note off GTE 64/127 of the step later (~3000)", [n for n, _ in offs_][:3] == [60, 64, 60]
+      and all(2900 <= t2 - t1 <= 3100 for (_, t1), (_, t2) in zip([(60, first)] + ons, offs_)), offs_)
+check("the arp's notes go to the key's pad", pads and all(m[0] == ENGINE and m[3] == 0x0102 for m in pads), pads)
+check("key 60 let go: its key-up is the arp's too (nothing to the engine)", key(60, on=False) == [])
+ev = run_blocks(100)
+check("... then 64 alone", [n for c, n, _ in ev if c == 0x42] and all(n == 64 for c, n, _ in ev if c == 0x42), ev)
+key(64, on=False)
+ev = run_blocks(100)
+check("every key up: the arp stops, its last note-off out", [x for x in ev if x[0] == 0x42] == []
+      and e.r8(L_RUN + 4) == 0 and e.r8(L_RUN + 5) == 0, ev)
+check("a key-up the arp never took goes the stock way", key(61, on=False) == [(3, 61)])
+e.uc.mem_write(SCREEN, bytes([0x02]))
+check("another screen (Pads): keys are stock's even with the arp on", key(60) == [(2, 60)])
+check("... and so is that key's key-up after the Keys page is back", (e.uc.mem_write(SCREEN, bytes([0x2B])), key(60, on=False))[1] == [(3, 60)])
+e.uc.mem_write(SCREEN, bytes([0x31]))
+first = clk["s"] + 128
+check("the Keys piano: the arp's too", key(67) == [] and [x for x in run_blocks(1) if x[0] == 0x42] == [(0x42, 67, first)])
+live(on=0)
+ev = run_blocks(2)
+check("the arp switched off while a key is held: everything stops", e.r8(L_RUN + 4) == 0 and e.r8(L_RUN + 5) == 0)
+check("... the held key's key-up is still the arp's (its note-on never went)", key(67, on=False) == [])
+
+# playing: the grid is the sequencer's (stubbed: 25 samples a tick, so 1/16 = 240 ticks = 6000 samples)
+e.stub(0x08069C94, lambda: e.uc.mem_write(e.arg(0), struct.pack("<q", (e.arg(2) | (e.arg(3) << 32)) // 25)))
+e.stub(0x08069E84, lambda: e.uc.mem_write(e.arg(0), struct.pack("<q", struct.unpack("<q", bytes(e.uc.mem_read(e.arg(2), 8)))[0] * 25)))
+e.uc.mem_write(ARPS, bytes(0x1800))
+e.w32(ARPS, 0x41525032)                          # the magic kept: else the next call clears the settings below
+clk["s"] = 6000 * 40 + 1000                      # 1000 samples past a grid point
+live(typ=13, oct_=1)
+e.uc.mem_write(SCREEN, bytes([0x2B]))
+block(1)
+key(60)
+key(64)
+ev = run_blocks(110, playing=1)
+ons = [(n, t) for c, n, t in ev if c == 0x42]
+check("transport playing, pressed just after a 1/16 line: Chord OCT 1 at once (60+64), then 72+76 on the grid",
+      [n for n, _ in ons][:4] == [60, 64, 72, 76] and ons[0][1] == ons[1][1] < 246000
+      and all(t % 6000 == 0 for _, t in ons[2:]) and ons[2][1] == 246000, ons)
+live(on=0)
+run_blocks(2, playing=1)
+for a_ in (0x080518DC, 0x0804C61C, 0x0804C5D4, 0x08069C94, 0x08069E84):
+    del e.stubs[a_]
 for a in (0x0805CEF4, 0x0805D070, 0x08069C64, 0x08069C44):
     del e.stubs[a]
 # the patch sites

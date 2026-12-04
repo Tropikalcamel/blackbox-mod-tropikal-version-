@@ -144,6 +144,22 @@ static int shared(unsigned pitch, int except)
     return 0;
 }
 
+/* SEQ 0n.1: the arp takes Keys keys here, where they leave the Keys page (as note repeat takes its pads): chords and
+   Latch then reach it too. seqmod.c -> arp.c (bank 2); 1 = the arp's, nothing sent. */
+int seqmod_arp_keys(int pad, unsigned note, int vel, int a5, int on);
+
+static void key_on(uint8_t *engine, int pad, unsigned note, int a4, int a5)
+{
+    if (!seqmod_arp_keys(pad, note, a4, a5, 1))
+        fw_note_on(engine, pad, note, a4, a5);
+}
+
+static void key_off(uint8_t *engine, int pad, unsigned note, int a4, int a5)
+{
+    if (!seqmod_arp_keys(pad, note, a4, a5, 0))
+        fw_note_off(engine, pad, note, a4, a5);
+}
+
 void ks_latch_down(void);                                    /* keystrip.c: Latch */
 int ks_latch_up(uint8_t *engine, int pad, unsigned note, int a4, int a5);
 void chord_release(uint8_t *engine, int pad, unsigned note, int a4, int a5);
@@ -157,7 +173,7 @@ void chord_note_on(uint8_t *engine, int pad, unsigned note, int a4, int a5)
     ensure();
     int full = ks_chord_notes(note, e);                      /* chord mode: the square's chord, all of it */
     if (!full)
-        fw_note_on(engine, pad, note, a4, a5);
+        key_on(engine, pad, note, a4, a5);
     if ((!full && C->shape == 0) || note > 127)
         return;
     for (int i = 0; i < TOUCHES; i++) {
@@ -166,7 +182,7 @@ void chord_note_on(uint8_t *engine, int pad, unsigned note, int a4, int a5)
         int n = full ? full : extras(note, e);
         for (int k = 0; k < n; k++) {
             C->held[i].note[k] = e[k];
-            fw_note_on(engine, pad, e[k], a4, a5);
+            key_on(engine, pad, e[k], a4, a5);
         }
         C->held[i].n = (uint8_t)n;
         C->held[i].key = (uint8_t)note;
@@ -190,13 +206,13 @@ void chord_release(uint8_t *engine, int pad, unsigned note, int a4, int a5)
             continue;
         for (int k = 0; k < C->held[i].n; k++)
             if (!shared(C->held[i].note[k], i))
-                fw_note_off(engine, pad, C->held[i].note[k], a4, a5);
+                key_off(engine, pad, C->held[i].note[k], a4, a5);
         C->held[i].key = FREE;
         if (shared(note, i))
             return;                                          /* another chord still holds this pitch */
         break;
     }
-    fw_note_off(engine, pad, note, a4, a5);
+    key_off(engine, pad, note, a4, a5);
 }
 
 static void label(uint8_t *lbl, const char *name)

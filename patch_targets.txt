@@ -258,6 +258,7 @@ seqmod 0x0805c74a bl seqmod_launch_thunk
 seqmod 0x0805c936 bl repeat_rec_tick
 seqmod 0x0805d1d8 bl seqmod_ratchet_tick_thunk
 seqmod 0x0805d238 bl groove_s2t
+seqmod 0x0805d3ce bl seqmod_arp_noteon_thunk
 seqmod 0x0805d40a bl seqmod_ratchet_on_thunk
 seqmod 0x0805d464 bl seqmod_step_ticks
 seqmod 0x0805d51e bl cond_roll

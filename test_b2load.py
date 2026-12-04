@@ -381,15 +381,16 @@ def readout():
     return dict(tools_labels).get(0x24062174 - 0xA0, "")
 
 
-# cpu_name's own marks ride on the end of the version in the knob-page header, which shows eight characters: a test
-# build's "3.3.e" has room for them, a release name that fills the eight ("JOEBOX 1") does not, and they drop off.
-for file, bank, want, what, off in ((payload, payload, version + "+", "paired, file good", False),
-                                    (None, payload, version + "-", "paired, no file", False),
-                                    (bytes(flipped), payload, version + "?", "paired, file damaged", False),
-                                    (None, b"", version + "!-", "bank 2 blank, no file", True)):
+# The knob-page header is the version alone (cpu_name, since SEQ 0m.1): the loader's marks moved to the Tools load
+# readout. Checked with every name length - until SEQ 0n every name filled the eight characters, so a mark expected
+# here was cut off and this passed on any build; "SEQ 0n" (6) showed it was stale.
+for file, bank, want, what, off in ((payload, payload, version, "paired, file good", False),
+                                    (None, payload, version, "paired, no file", False),
+                                    (bytes(flipped), payload, version, "paired, file damaged", False),
+                                    (None, b"", version, "bank 2 blank, no file", True)):
     fresh(bank=bank, file=file)
     poll()
-    check(f"the header name reads {want[:8]!r} ({what})", label() == want[:8], label())
+    check(f"the header name reads {want[:8]!r}, no mark ({what})", label() == want[:8], label())
     check(f"...and the Tools load readout {'leads with' if off else 'has no'} '!'", bang() == off)
 fresh(found=0)
 poll()
@@ -492,7 +493,7 @@ if WRITES:
     again = poll()
     check("...and that next boot finds bank 2 paired, writes nothing and does NOT restart again",
           not again and state() & 3 == PAIRED and not flash.erased and not flash.words and card.opens == 1, (again, flash.erased))
-    check("...and Tools shows no '!'", not bang() and label() == (version + "+")[:8], label())
+    check("...and Tools shows no '!' (the header: the version alone)", not bang() and label() == version[:8], label())
     fresh(bank=bytes(stale))
     again = poll()
     check("WRITE BUILD - a stale payload in bank 2 is replaced the same way", again and state() & 3 == PAIRED and bank2() == payload)
