@@ -51,7 +51,7 @@ enum { ARP_ON, ARP_S_TYPE, ARP_S_SPD, ARP_S_OCT, ARP_S_GATE, ARP_S_RATCH, ARP_S_
    block at ARP_OFFSET (0x2000 behind the Keys strip), handed to bank 2 by pointer like the state block. */
 #define ARP_OFFSET    (0x56800u + 0x46110u)
 #define ARP_BYTES     0x2000u
-#define ARP_MAGIC     0x41525032u        /* "ARP2": live keys from the app task (0n.1) */
+#define ARP_MAGIC     0x41525033u        /* "ARP3": 0n.3's replace queue (0n.1 "ARP2": live keys from the app task) */
 #define ARP_RUNS      8          /* sequences arpeggiating at once */
 #define ARP_HELD      16         /* notes a run holds */
 #define ARP_FOREVER   ((int64_t)0x7fffffffffffffffLL)   /* a key still down (stage B): no off time yet */
@@ -78,6 +78,7 @@ struct arp_run {
    MIDI), the arp plays the pad from the audio block. Times in samples (the engine's clock). */
 #define ARP_EVS       32
 #define ARP_KQ        16         /* keys queued from the app task (a power of 2) */
+#define ARP_DELS      32         /* SEQ 0n.3: recorded notes to delete, audio -> GUI (a power of 2) */
 struct arp_ev {                  /* a pad note-on or -off still to post */
     int64_t at;                  /* sample */
     uint8_t note, vel, on, used;
@@ -104,6 +105,17 @@ struct arp_live {
     uint8_t kq_w, kq_r;          /* app: the next slot to write; audio: the next to read */
     uint16_t a5;                 /* audio: the key's 5th note-on argument, passed on as the app passes it */
     uint32_t claimed[4];         /* app: the keys the arp took (a bit per note), so their key-ups are the arp's too */
+    /* SEQ 0n.3, replace while the live arp plays into a recording sequence: the audio task skips that sequence's old
+       notes as the playhead passes them (they do not sound) and queues them here; the GUI task (keystrip2.c, on the
+       Keys page) has the app delete each (message 0xdb, as the piano roll's delete), so each pass replaces the last */
+    struct arp_del { uint16_t cell; uint8_t pat, _r; uint32_t id; } del[ARP_DELS];
+    uint8_t del_w, del_r;        /* audio: the next slot to write; GUI: the next to read */
+    uint8_t replace;             /* audio: the live arp holds notes (keys down or latched): replace is on */
+    uint8_t rep_has;             /* audio: rep_prev is this pass's (0: the next block starts the window) */
+    uint16_t keys_cell;          /* the app (keystrip2.c, every Keys frame): the Keys sequence; only it is replaced */
+    uint16_t _r4;
+    const void *rep_seq;         /* audio: the sequence rep_prev belongs to */
+    int64_t rep_prev;            /* audio: the last block's end, relative to the loop start */
 };
 
 struct arp_state {
@@ -113,6 +125,7 @@ struct arp_state {
     struct arp_live live;
 };
 typedef volatile struct arp_state arp_state_t;
+_Static_assert(sizeof(struct arp_state) <= ARP_BYTES, "the arp's state fits its 0x2000 in the permanent block");
 
 struct seqmod_state {
     uint32_t magic;
@@ -271,6 +284,7 @@ void ratchet_play(uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, uint32_
 arp_state_t *arp_state(uint8_t *mem);
 void arp_note(seqmod_state_t *s, arp_state_t *a, uint8_t *seq, uint32_t voice, uint8_t *frame);
 void arp_tick(seqmod_state_t *s, arp_state_t *a, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, int64_t limit);
+void arp_replace(arp_state_t *a, uint8_t *seq, int64_t now);   /* 0n.3: from arp_tick (global for its test) */
 int arp_keys_note(arp_state_t *a, uint32_t pad, unsigned note, int vel, int a5, int on);
 void arp_live_tick(arp_state_t *a, uint8_t *engine, int frames);
 

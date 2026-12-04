@@ -8,8 +8,9 @@
  *           at its rate (the arp engine, type Chord), as a sample does not hold like a synth: long notes build a
  *           drone. Long press: the rates' list (1/4, 1/2, 1 bar, 2 bars; 1/4 at boot; not saved). With ARP on the
  *           arp steps the latched keys at its own SPD.
- *   Clear   tap: the sequence cleared, all four patterns (the SEQS page's CLR: stock snapshots it first; keystrip.c's
- *           ks_clr_gate lets stock's clear run from the Keys screens). Long press: that snapshot back (UNDO).
+ *   Clear   tap: Clear Seq, as the main sequence page's EDIT menu does it (SEQ 0n.3): the Keys sequence's current
+ *           pattern cleared, stock snapshotting it first. Long press: that snapshot back (UNDO). On a pad's Keys:
+ *           nothing (no sequence). 0l .. 0n.2 sent the SEQS page's CLR (0x26), which did nothing from Keys on the unit.
  *   Chords  tap = chord mode (the grid's squares named as chords, see "chord mode" below; knob 1 the inversion, knob
  *           2 row 4's voicing, each shown a moment in the middle box); long press = the box of chord.c's shapes.
  * INFO (key 0x0c; 0l had it as 7, which is BACK on the unit): the INFO strip; again: back. BACK (key 7) closes what is
@@ -26,16 +27,19 @@
  *   knob 3  (bottom-right) a number: on the main strip (grid page) the scale, as stock's scale list sets it (0x6e, cell 0x233,
  *           param 0x89); on the arp strip GTE / OCT / SPD (the one open, else the last one, opened).
  *   knob 4  (top-right) the choice in the arp types' list (opened if shut), taken as it turns.
- *   knobs 1, 2 on the piano (stock's four all scroll its keys there): the sequence's Length (1 .. 256) and Step Mode
- *           (right On, left Off), shown a moment in the middle box (SEQ 0m).
+ *   knobs 1, 2 on the piano: stock's (its four scroll the keys). SEQ 0m .. 0n.2 had them set the sequence's Length
+ *           and Step Mode (0x6e, the piano's cell); removed in 0n.3 at the user's call (it did not change the
+ *           sequence on the unit).
  * The arp's engine is the next build: here its settings are kept (not yet saved with the project) and shown.
  *
  * Stock pieces: the Keys view (ctor FUN_080ae1a0, GUI + 0x6ebe8, vtable 0x080f0978: tick slot 0, messages slot 12
  * FUN_080adaac, notifications slot 13 FUN_080adf4c). Its two key grids (+ 0x34 the keyboard, + 0xe30 a slicer's
  * slices) are 320 x 182 at 0, 0; the header row (+ 0x1c34) is 182 .. 220. A grid lays its keys out from its own rect
  * (FUN_080ad03e, base note at + 0xc64), so the strip takes the bottom 32 px by giving both grids {0, 32, 320, 150}.
- * The view's cell (the pad, 0x100 | row << 4 | col) is at + 0x1c30: Clear and Undo go up with it as the SEQS page's do
- * (type 0x26 / 0x11e, tag 0x080cfba4, cell at + 8, through FUN_080aed14).
+ * The view's cell (the pad, 0x100 | row << 4 | col) is at + 0x1c30: Clear and Undo go up with it through FUN_080aed14
+ * (tag 0x080cfba4, cell at + 8). Clear is the message the sequence view FUN_080c0a40 posts for EDIT's Clear Seq
+ * (0x080c0f5a): type 0x25, + 0xc the pattern | 0x100, + 0x10 its value; the app's FUN_0809f820 (any screen but
+ * Pads) reads the current pattern (param 0xc0 of pattern A's store) itself, snapshots (FUN_08098254) and clears it.
  * KEYS shows the piano first (pressed again: this grid view), a view of its own (GUI + 0x57780, ctor FUN_080af910,
  * vtable 0x080f0c48, cell at + 0x38, pad overlay + 0xce0): the same strip moves there (stock's remove / add child) with its settings, and the
  * piano's keys, laid out 182 tall by stock on every scroll, are fitted above it each frame.
@@ -55,8 +59,12 @@ typedef void (*layout_fn)(uint8_t *grid, int base);
 #define MSG_PRESS   1
 #define MSG_RELEASE 2
 #define MSG_KNOB    0x32
-#define MSG_CLEAR   0x26                          /* the SEQS page's CLR (panel + 0x174) */
-#define MSG_UNDO    0x11e                         /* ... and UNDO (panel + 0xd4) */
+#define MSG_CLEAR   0x25                          /* EDIT's Clear Seq, as the sequence view posts it (SEQ 0n.3) */
+#define MSG_UNDO    0x11e                         /* the main page's UNDO (pianostrip.c's too) */
+#define P_PATTERN   0xc0                          /* pattern A's store: the sequence's current pattern */
+#define SEQ_STORES  ((const uint8_t *)0x24021c88u)   /* app + 0x1c00: a sequence's pattern A store, + row x 0x370 + col x 0xb0 */
+typedef int (*setting_fn)(const void *store, int param);
+#define fw_setting  ((setting_fn)FN(0x08093e9c))
 #define W_ID        0x14
 #define VIEW_CELL   0x1c30
 #define GRID_KEYS   0x34
@@ -76,6 +84,10 @@ typedef void (*layout_fn)(uint8_t *grid, int base);
 #define KB_FULL     182                           /* stock's key heights: white the page, black its top half */
 #define KB_BLACK    91
 #define W_SET_RECT  0x20                          /* vtable slot: set the rect (stock's own, laying out the label) */
+#define W_BG_LAYER  0x38                          /* a button's vtable slot (FUN_080a3772): + 0x97 / + 0x86, drawn in
+                                                     the background pass, as stock's menu makes its rows (0x080bd618) */
+#define W_DIRTY_BG  0x32                          /* + 0x32: the background pass is due (the tick ors it into ctx[1]) */
+typedef void (*layer_fn)(uint8_t *w, int on);
 
 typedef void (*child_fn)(uint8_t *parent, uint8_t *child);
 typedef void (*rect_fn)(uint8_t *w, const int32_t *r);
@@ -94,12 +106,6 @@ static int piano(const uint8_t *view)
 #define KNOB_LIST   2                             /* "knob 4" (top-right): the choice in a list (the arp types) */
 #define KNOB_INV    0                             /* "knob 1" (top-left): chord mode's inversion */
 #define KNOB_VOICING 1                            /* "knob 2" (bottom-left): chord mode's row-4 voicing */
-#define KNOB_LENGTH 0                             /* on the piano: "knob 1" the sequence's Length, */
-#define KNOB_STEPMODE 1                           /* "knob 2" its Step Mode */
-#define P_LENGTH    0x86                          /* Step Count: 1 .. 256 */
-#define P_STEPMODE  0x88
-#define LEN_MIN     1
-#define LEN_MAX     256
 #define MSG_EDIT    0x6e                          /* a setting to the app: cell + 8, param + 0xc, value + 0x10 */
 #define KEYS_CELL   0x233                         /* the Keys settings' cell (stock's root / scale) */
 #define P_SCALE     0x89
@@ -587,6 +593,25 @@ static void post(uint8_t *view, unsigned type)
     fw_post(view, (const uint16_t *)m);
 }
 
+/* Clear Seq for the Keys sequence: what the main page's EDIT menu sends (0x080c0f5a). A pad's cell: nothing (the
+   app's handler would take its row and column for a sequence's). */
+static void clear_seq(uint8_t *view)
+{
+    uint32_t m[6];
+    unsigned cell = *(const uint16_t *)(view + (piano(view) ? PV_CELL : VIEW_CELL));
+    unsigned r = (cell >> 4) & 0xfu, c = cell & 0xfu;
+    if ((cell & 0x1f00u) != 0x100u || r > 3 || c > 4)
+        return;
+    unsigned pat = (unsigned)fw_setting(SEQ_STORES + r * 0x370u + c * 0xb0u, P_PATTERN) & 0xffu;
+    m[0] = MSG_CLEAR;
+    m[1] = TAG;
+    m[2] = cell;
+    m[3] = pat | 0x100u;
+    m[4] = pat;
+    m[5] = 0;
+    fw_post(view, (const uint16_t *)m);
+}
+
 /* The piano lays its keys out 182 tall from its own y (white the whole height, black the top 91), on every scroll
    (FUN_080af610): fit each key it laid out into the 150 above the strip, white 150, black the top 75. */
 static void shrink_piano(uint8_t *view)
@@ -672,6 +697,7 @@ static void build(struct keystrip *k, uint8_t *view)
     *(int32_t *)(k->box + W_ID) = KS_BOX_ID;
     strip_buttons(view, &k->val, 1, KS_VAL_ID, blank);
     strip_rect(k->val, (struct rect){(PAGE_W - VAL_W) / 2, STRIP_H + (PAGE_H - STRIP_H - VAL_H) / 2, VAL_W, VAL_H});
+    (*(layer_fn *)(*(uint8_t **)k->val + W_BG_LAYER))(k->val, 1);   /* 0n.3: drawn in the pass the keys fill in */
     strip_hide(k->val, 1);
     strip_front(view, k->val);
     k->magic = KS_MAGIC;
@@ -709,6 +735,7 @@ static void move(struct keystrip *k, uint8_t *view)
 static void arp_load(struct keystrip *k, unsigned cell);
 static void arp_save(struct keystrip *k, int row);
 static void arp_publish(struct keystrip *k);
+static void replace_deletes(struct keystrip *k);
 static unsigned keys_cell(const uint8_t *view);
 
 void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
@@ -721,6 +748,7 @@ void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
         arp_load(k, keys_cell(view));             /* SEQ 0n: another sequence on Keys, or the page back: its arp */
     k->seen = now;
     arp_publish(k);
+    replace_deletes(k);
     shrink(view);
     if (k->close) {                               /* BACK: the box, else the arp strip */
         k->close = 0;
@@ -754,8 +782,10 @@ void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
     }
     if (stock_popup(view))                        /* stock's pad overlay / root / scale list came up */
         close_box(k);
-    if (!k->val[W_HIDDEN])                        /* drawn again over the keys' own redraws: on the unit the piano */
+    if (!k->val[W_HIDDEN]) {                      /* drawn again over the keys' own redraws: on the unit the piano */
         k->val[W_DIRTY] = 1;                      /* repaints its keys each frame, the black ones over the box (0l) */
+        k->val[W_DIRTY_BG] = 1;
+    }
     if (!k->box[W_HIDDEN])
         k->box[W_DIRTY] = 1;
     if (k->lit_shape != k->shape) {               /* the top-right knob stepped the shape */
@@ -824,7 +854,10 @@ static void released(struct keystrip *k, uint8_t *view, int b, int held)
             k->latch ^= 1;
         break;
     case KS_CLEAR:
-        post(view, held ? MSG_UNDO : MSG_CLEAR);
+        if (held)
+            post(view, MSG_UNDO);
+        else
+            clear_seq(view);
         break;
     case KS_CHORDS:                               /* tap: chord mode on / off; long press: the shapes' box */
         if (k->kind == KS_BOX_CHORDS) {
@@ -893,38 +926,10 @@ static int clamp(int v, int n)
     return v < 0 ? 0 : v > n - 1 ? n - 1 : v;
 }
 
-/* the piano's knobs 1 and 2 (stock's four all scroll its keys): the sequence's Length (Step Count, 1 .. 256) and Step
-   Mode (right On, left Off), set as stock's settings list sets them (0x6e, the view's cell), shown a moment in the
-   middle box. The app keeps Step Mode as value != 0 (0x0805ef8c). */
-static unsigned seq_get(uint8_t *view, unsigned param)
-{
-    uint32_t ctx[2];
-    unsigned v = 0;
-    ctx[0] = 0;
-    ctx[1] = *(const uint16_t *)(view + PV_CELL);
-    fw_param_get(APP, ctx, param, &v);
-    return v;
-}
-
-static void ks_seq_set(uint8_t *view, unsigned param, unsigned value)
-{
-    uint32_t m[6];
-    m[0] = MSG_EDIT;
-    m[1] = TAG;
-    m[2] = *(const uint16_t *)(view + PV_CELL);
-    m[3] = param;
-    m[4] = value;
-    m[5] = 0;
-    fw_post(view, (const uint16_t *)m);
-}
-
 /* ---- SEQ 0n: the arp's settings are the sequence's (seqmod.h P_ARP_*, one per sequence in pattern A's store) ---- */
 static const uint16_t arp_params[ARP_ROWS] = {[ARP_TYPE] = P_ARP_TYPE, [ARP_RATE] = P_ARP_SPD, [ARP_OCT] = P_ARP_OCT,
                                               [ARP_GATE] = P_ARP_GATE, [ARP_RATCH] = P_ARP_RATCH,
                                               [ARP_CHANCE] = P_ARP_CHANCE};
-#define SEQ_STORES  ((const uint8_t *)0x24021c88u)   /* app + 0x1c00: a sequence's pattern A store, + row x 0x370 + col x 0xb0 */
-typedef int (*setting_fn)(const void *store, int param);
-#define fw_setting  ((setting_fn)FN(0x08093e9c))
 #define P_RATIO_N   0x166                          /* seqmod.c: the sequence's Ratio N:D */
 #define P_RATIO_D   0x16b
 
@@ -968,6 +973,7 @@ static void arp_publish(struct keystrip *k)
     a->live.arp[ARP_S_RATCH] = k->arp[ARP_RATCH];
     a->live.arp[ARP_S_CHANCE] = k->arp[ARP_CHANCE];
     a->live.arp[ARP_ON] = k->arp_on;              /* 0n.1: a pad's Keys too (saved only for a sequence) */
+    a->live.keys_cell = (uint16_t)keys_cell(k->view);   /* 0n.3: replace touches only this sequence */
     if (!k->arp_on && k->latch) {                 /* 0n.2, Latch alone: the held keys replay together at its rate */
         a->live.n = a->live.d = 1;
         a->live.arp[ARP_S_TYPE] = T_CHORD_TYPE;
@@ -977,6 +983,36 @@ static void arp_publish(struct keystrip *k)
         a->live.arp[ARP_S_RATCH] = 0;
         a->live.arp[ARP_S_CHANCE] = 10;
         a->live.arp[ARP_ON] = 1;
+    }
+}
+
+/* SEQ 0n.3, replace while recording with the live arp: the old notes the audio task skipped (arp.c arp_replace) are
+   deleted in the app as the piano roll deletes one (0xdb: cell + 8, note id + 0xc; FUN_08098110, from the cell's
+   edit pattern). Only while that is the pattern the note came from (else the id could be another pattern's note). */
+#define MSG_DEL_NOTE 0xdb
+#define DELS_A_FRAME 8
+
+static void replace_deletes(struct keystrip *k)
+{
+    arp_state_t *a = arp_state((uint8_t *)k - (0x56800u + 0x44110u));
+    if (!a)
+        return;
+    volatile struct arp_live *L = &a->live;
+    for (int n = 0; n < DELS_A_FRAME && L->del_r != L->del_w; n++) {
+        __asm volatile("dmb" ::: "memory");
+        volatile struct arp_del *d = &L->del[L->del_r & (ARP_DELS - 1)];
+        unsigned cell = d->cell, r = (cell >> 4) & 0xfu, c = cell & 0xfu;
+        if ((cell & 0x1f00u) == 0x100u && r <= 3 && c <= 4
+            && (unsigned)(fw_setting(SEQ_STORES + r * 0x370u + c * 0xb0u, P_PATTERN) & 0xff) == d->pat) {
+            uint32_t m[6];
+            m[0] = MSG_DEL_NOTE;
+            m[1] = TAG;
+            m[2] = cell;
+            m[3] = d->id;
+            m[4] = m[5] = 0;
+            fw_post(k->view, (const uint16_t *)m);
+        }
+        L->del_r = (uint8_t)(L->del_r + 1);
     }
 }
 
@@ -994,31 +1030,6 @@ static void arp_save(struct keystrip *k, int row)
         fw_post(k->view, (const uint16_t *)m);
 }
 
-static void seq_knob(struct keystrip *k, uint8_t *view, int knob, int steps)
-{
-    char s[LINE + 1];
-    int m;
-    if (knob == KNOB_LENGTH) {
-        int v = (int)seq_get(view, P_LENGTH), n = v + steps;
-        n = n < LEN_MIN ? LEN_MIN : n > LEN_MAX ? LEN_MAX : n;
-        if (n == LEN_MIN || n == LEN_MAX)
-            k->acc[knob] = 0;                     /* at an end: no backlog to unwind */
-        if (n != v)
-            ks_seq_set(view, P_LENGTH, (unsigned)n);
-        m = put_num(s, put(s, 0, "Length "), n);
-    } else {
-        int on = seq_get(view, P_STEPMODE) != 0;
-        k->acc[knob] = 0;
-        if ((steps > 0) != on) {
-            on = steps > 0;
-            ks_seq_set(view, P_STEPMODE, (unsigned)on);
-        }
-        m = put(s, 0, on ? "Step On" : "Step Off");
-    }
-    s[m] = 0;
-    readout(k, s);
-}
-
 /* the knobs: knob 3 a number (the scale on the main strip, GTE / OCT / SPD on the arp strip), knob 4 the arp types'
    list; every knob the chord while the chord box is open. 1 = ours; the rest go to stock (the root, the piano). */
 int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
@@ -1033,8 +1044,7 @@ int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
     int scale = grid && knob == KNOB_NUMBER;
     int voice = grid && k->chord_on && (knob == KNOB_INV || knob == KNOB_VOICING);
     int boxed = k->kind == KS_BOX_CHORDS || k->kind == KS_BOX_LATCH;   /* a main-strip list up: every knob scrolls it */
-    int seq = piano(view) && (knob == KNOB_LENGTH || knob == KNOB_STEPMODE) && !boxed;
-    if (!arp && !info && !scale && !voice && !seq && !boxed)
+    if (!arp && !info && !scale && !voice && !boxed)
         return 0;
     if (info && k->kind != KS_NUMBER)
         open_number(k, k->info_number);
@@ -1043,7 +1053,7 @@ int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
     else if (arp && knob == KNOB_LIST && k->kind != KS_BOX_ARP)
         open_box(k, KS_BOX_ARP, KS_P_ARP);
     int per = COUNTS, r = 0;
-    if (k->kind == KS_NUMBER && !seq) {
+    if (k->kind == KS_NUMBER) {
         r = row_of(k, k->param);
         if (rows[r].counts)
             per = rows[r].counts;
@@ -1052,10 +1062,6 @@ int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
     k->acc[knob] = (int16_t)(acc - steps * per);
     if (!steps)
         return 1;
-    if (seq) {
-        seq_knob(k, view, knob, steps);
-        return 1;
-    }
     if (scale) {
         scale_step(view, steps);
         return 1;

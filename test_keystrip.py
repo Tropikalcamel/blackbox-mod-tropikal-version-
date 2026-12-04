@@ -209,6 +209,9 @@ check("ARP held: the arp strip, ARP | GTE | OCT | SPD, the types listed over the
       and rows() == ["Up", "3 Up", "Down", "3 Down"] and lit() == [0] and lit_btns() == [0], (labels(), rows(), lit()))
 check("(the number box: a stock button, id 0x803, hidden, in the middle {100, 87, 120, 40})",
       e.r32(VAL + 0x14) == 0x803 and hidden(VAL) and rect(VAL) == (100, 87, 120, 40), (hex(e.r32(VAL + 0x14)), rect(VAL)))
+check("SEQ 0n.3: ... drawn in the background pass, as stock's menu rows (+ 0x97 / + 0x86 = 1: on the unit the piano's "
+      "keys filled over it in that pass, GTE / OCT / SPD / Ratch / Chance / Length / Step under the black keys)",
+      e.r8(VAL + 0x97) == 1 and e.r8(VAL + 0x86) == 1, (e.r8(VAL + 0x97), e.r8(VAL + 0x86)))
 knob(K4, 400)
 check("knob 4: the type moves and is taken as it turns (3 Up)", lit() == [1] and e.r8(KS + BOX + 0x1310 + 8) == 1,
       (lit(), e.r8(KS + BOX + 0x1310 + 8)))
@@ -440,15 +443,30 @@ for a in DRAWN + (0x08099504,):
 e.call(0x080AD978, VIEW, count=200_000_000)              # back to the emulator's own scale
 tick(13600)
 
-# ---- Clear ----
-posted.clear()
+# ---- Clear (SEQ 0n.3: the main page's Clear Seq, 0x25; 0n.2's 0x26 = the SEQS page's CLR did nothing on the unit) ----
+# The sequence view posts EDIT's Clear Seq (0x080c0f5a) as {0x25, tag, cell, pattern | 0x100, pattern}; the app's
+# dispatcher hands 0x25 to FUN_0809f820 (current pattern from pattern A's store param 0xc0, snapshot, clear).
+check("stock: the app dispatcher calls FUN_0809f820 (Clear Seq) with the message (0x080a1c88: add r1, sp, #0xc; bl)",
+      bytes(e.uc.mem_read(0x080A1C88, 6)) == bytes.fromhex("03a9fdf7c9fd"))
+check("stock: the sequence view's Clear Seq is click id 0x25 (0x080c0a40's case at 0x080c0f5a stores the pattern | 0x100)",
+      bytes(e.uc.mem_read(0x080C0F66, 8)) == bytes.fromhex("97f89434" "43f48073"))
+PAT_STORE = 0x24021C88 + 1 * 0x370 + 2 * 0xB0         # cell 0x112: row 1, column 2
+e.stubs[0x08093E9C] = lambda: e.ret(2) if e.arg(0) == PAT_STORE and e.arg(1) == 0xC0 else None
+raw.clear()
 e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x112))
 tap(2, 12000)
-check("Clear tapped: the SEQS page's CLR goes up with the Keys view's cell (0x26, tag, 0x112)",
-      posted == [(0x26, TAG, 0x112)], posted)
-posted.clear()
+check("Clear tapped: Clear Seq goes up as the main page sends it (0x25, tag, 0x112, pattern C | 0x100, 2)",
+      raw == [(0x25, TAG, 0x112, 0x102, 2)], raw)
+raw.clear()
 tap(2, 13000, held=600)
-check("Clear held: its UNDO (0x11e)", posted == [(0x11E, TAG, 0x112)], posted)
+check("Clear held: its UNDO (0x11e, the cell)", [r[:3] for r in raw] == [(0x11E, TAG, 0x112)], raw)
+raw.clear()
+e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x012))
+tap(2, 13100)
+check("Clear on a pad's Keys (cell 0x012, no sequence): nothing posted (the app would clear sequence 1, 2's)",
+      raw == [], raw)
+e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x112))
+del e.stubs[0x08093E9C]
 
 # ---- the pad overlay and SEQ mode (Blackbox 3's Keys page) ----
 # The grid icon top left (+ 0x1fb0, a toggle, id 0x119) opens the pad overlay (+ 0x2080): pads 1 .. 16 and a SEQ
@@ -553,43 +571,22 @@ ptick(16300)
 check("... and closes under the piano's pad overlay", hidden(KS + BOX))
 e.uc.mem_write(PIANO + 0xCE0 + 0x30, bytes([1]))
 parp_menu(16350)
-posted.clear()
+raw.clear()
 e.uc.mem_write(PIANO + 0x38, struct.pack("<H", 0x123))
+e.stubs[0x08093E9C] = lambda: e.ret(1) if e.arg(1) == 0xC0 else None
 ptap(2, 16400)
-check("Clear on the piano: CLR with the piano's cell (+ 0x38)", posted == [(0x26, TAG, 0x123)], posted)
+del e.stubs[0x08093E9C]
+check("Clear on the piano: Clear Seq with the piano's cell (+ 0x38), its pattern (B)",
+      raw == [(0x25, TAG, 0x123, 0x101, 1)], raw)
 ptap(3, 16500, held=600)
 pmsg(2, ROW_ID + 1, 16600)
 check("a chord picked on the piano: chord.c has it (no root button there to label)", shape() == 1, shape())
-# knobs 1 and 2 on the piano: the sequence's Length and Step Mode (stock's four all scroll the piano's keys)
-seqp = {0x86: 16, 0x88: 0}
-
-
-def seq_param_get():
-    if e.arg(2) in seqp:
-        e.w32(e.arg(3), seqp[e.arg(2)])
-    e.ret(1)
-
-
-e.stubs[0x08099504] = seq_param_get
+# SEQ 0n.3: knobs 1 and 2 on the piano are stock's again (0m .. 0n.2 set Length / Step Mode; removed, the user's call)
 e.uc.mem_write(PIANO + 0x38, struct.pack("<H", 0x123))
 raw.clear()
-steps.clear()
 knob_p(0, 400 * 16)
-check("piano, knob 1: Length 16 -> 32, set as stock's settings list does (0x6e, the piano's cell, 0x86), shown",
-      raw == [(0x6E, TAG, 0x123, 0x86, 32)] and num() == "Length 32" and not hidden(VAL) and steps == [], (raw, num()))
-raw.clear()
 knob_p(1, 400)
-check("piano, knob 2 right: Step Mode on (0x88 = 1), 'Step On'", raw == [(0x6E, TAG, 0x123, 0x88, 1)]
-      and num() == "Step On", (raw, num()))
-seqp[0x88] = 1
-raw.clear()
-knob_p(1, -400)
-check("... left: off (0x88 = 0), 'Step Off'", raw == [(0x6E, TAG, 0x123, 0x88, 0)] and num() == "Step Off", (raw, num()))
-ptick(16700)
-e.w32(TICKS, 18300)
-ptick(18300)
-check("... the box shuts by itself", hidden(VAL))
-del e.stubs[0x08099504]
+check("piano, knobs 1 and 2: stock's (nothing posted, no box)", raw == [] and hidden(VAL), (raw, hidden(VAL)))
 e.w32(CHORD + 4, 0)
 tick(17000)
 check("KEYS again, the grid view's frame: the strip back there, the grids still above it",
@@ -841,6 +838,41 @@ tick(23920)
 check("Latch off, ARP off: the arp engine off", setting()[0] == 0, setting())
 for a in (0x0804C61C, 0x0804C5D4):
     del e.stubs[a]
+
+# ---- SEQ 0n.3: replace while recording: the notes the audio task skipped are deleted in the app (0xdb) ----
+import arpoffs  # noqa: E402
+AO = arpoffs.offsets()
+AST = KS - 0x44110 + 0x46110                             # the arp's state, 0x2000 behind the strip's
+stores[STORE(0x112)][0xC0] = 2                           # Seq 0x112 edits pattern C
+e.stubs[0x08093E9C] = store_get
+
+
+def queue(*items):
+    w = e.r8(AST + AO["live.del_w"])
+    for cell, pat, nid in items:
+        e.uc.mem_write(AST + AO["live.del"] + 8 * (w % 32), struct.pack("<HBBI", cell, pat, 0, nid))
+        w = (w + 1) & 0xFF
+    e.uc.mem_write(AST + AO["live.del_w"], bytes([w]))
+
+
+raw.clear()
+queue((0x112, 2, 101), (0x112, 2, 102))
+tick(24000)
+check("queued deletes: each posted as the piano roll's delete (0xdb, the cell, the note id)",
+      raw == [(0xDB, TAG, 0x112, 101, 0), (0xDB, TAG, 0x112, 102, 0)] and e.r8(AST + AO["live.del_r"])
+      == e.r8(AST + AO["live.del_w"]), raw)
+raw.clear()
+queue((0x112, 1, 103), (0x012, 2, 104))
+tick(24100)
+check("... not when the sequence edits another pattern now, nor for a pad's cell: skipped, the queue emptied",
+      raw == [] and e.r8(AST + AO["live.del_r"]) == e.r8(AST + AO["live.del_w"]), raw)
+raw.clear()
+queue(*[(0x112, 2, 200 + i) for i in range(10)])
+tick(24200)
+n1 = len(raw)
+tick(24300)
+check("... eight a frame (the rest the next frame)", n1 == 8 and len(raw) == 10, (n1, len(raw)))
+del e.stubs[0x08093E9C]
 
 # Clear: stock's SEQS CLR clears only on the SEQS screen (app + 0x8ca4 == 0x2c); the Keys screens may too now
 from unicorn.arm_const import UC_ARM_REG_CPSR  # noqa: E402

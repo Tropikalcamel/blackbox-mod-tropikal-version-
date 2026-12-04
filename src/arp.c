@@ -337,8 +337,78 @@ static void sound(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, u
     }
 }
 
+/* ---- SEQ 0n.3: replace while recording with the live arp ----
+ *
+ * The live arp's notes record into the sequence that is recording (the recorder FUN_0805c810: seq + 0x51 and + 0x5f
+ * set), which is what the user wants. On a short loop the notes of the last pass played again under the new ones.
+ * Now, while the live arp holds notes, a recording sequence's notes that come due in this block (start in
+ * [the last block's end, this one's) of the playing pattern, from the play index on) are skipped: the play index
+ * moves past them (the player's own index, seqfix.c), so they do not sound, and they go into live.del[] for the GUI
+ * task to delete in the app (0xdb {cell + 8, id + 0xc}: FUN_08098110 deletes from the cell's edit pattern and tells
+ * the engine). Notes recorded on this pass land behind the window, so they stay. A note at the very start of the
+ * loop can slip past once (the player's wrap resets the index in the block we do not see). The seq's id at + 0x18
+ * is the engine's cell code (type << 16 | row << 8 | col, as FUN_0804c7e8 sends it), its playing pattern's index
+ * at pattern + 0x40 (both as the recorder copies them into a recorded note, 0x0805c91e / 0x0805c926).
+ */
+#define SEQ_RECORDING 0x51
+#define SEQ_REC_ARMED 0x5f
+#define SEQ_CODE      0x18
+#define SEQ_STRETCHED 0x5e
+#define SEQ_PLAYING   0xc20
+#define PAT_LIST      0x0c       /* [0] u16 *handles (sorted by start), [1] count, [2] play index, [4] -> pool */
+#define PAT_BASE      0x38       /* int64: this pass's loop start */
+#define PAT_INDEX     0x40
+#define EV_SIZE       0x18
+#define EV_START      0x04
+#define EV_ID         0x0c
+
+void arp_replace(arp_state_t *a, uint8_t *seq, int64_t now)
+{
+    volatile struct arp_live *L = &a->live;
+    uint8_t *pat = *(uint8_t **)(seq + SEQ_PLAYING);
+    if (!seq[SEQ_RECORDING] || !seq[SEQ_REC_ARMED] || seq[SEQ_STRETCHED] || !pat)
+        return;
+    int64_t rel = now - *(const int64_t *)(pat + PAT_BASE);
+    if (L->rep_seq != seq || !L->rep_has) {           /* the first block: the window starts here */
+        L->rep_seq = seq;
+        L->rep_prev = rel;
+        L->rep_has = 1;
+        return;
+    }
+    int64_t from = rel < L->rep_prev ? 0 : L->rep_prev;   /* the loop went round: from its start */
+    L->rep_prev = rel;
+    uint32_t *list = (uint32_t *)(pat + PAT_LIST);
+    const uint16_t *h = (const uint16_t *)list[0];
+    const uint8_t *pool = list[4] ? *(const uint8_t **)list[4] : 0;
+    if (!h || !pool)
+        return;
+    uint32_t code = *(const uint32_t *)(seq + SEQ_CODE);
+    uint16_t cell = (uint16_t)((((code >> 16) & 0x1fu) << 8) | (((code >> 8) & 0xfu) << 4) | (code & 0xfu));
+    if (cell != L->keys_cell)                          /* only the sequence on Keys (the one the arp records into) */
+        return;
+    uint32_t k = list[2], count = list[1];
+    while (k < count) {
+        const uint8_t *ev = pool + (h[k] & 0x3fffu) * EV_SIZE;
+        int64_t st = (int64_t)*(const uint32_t *)(ev + EV_START);
+        if (st >= rel || st < from)                    /* not due yet; or behind the window (just recorded): stock's */
+            break;
+        uint8_t w = L->del_w;
+        if ((uint8_t)(w - L->del_r) >= ARP_DELS)       /* the queue full: leave it to play (deleted next pass) */
+            break;
+        L->del[w & (ARP_DELS - 1)].cell = cell;
+        L->del[w & (ARP_DELS - 1)].pat = (uint8_t)*(const uint16_t *)(pat + PAT_INDEX);
+        L->del[w & (ARP_DELS - 1)].id = *(const uint32_t *)(ev + EV_ID);
+        __asm volatile("dmb" ::: "memory");
+        L->del_w = (uint8_t)(w + 1);
+        k++;
+    }
+    list[2] = k;
+}
+
 void arp_tick(seqmod_state_t *s, arp_state_t *a, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, int64_t limit)
 {
+    if (a && a->live.replace)
+        arp_replace(a, seq, limit);
     if (!a || !a->used)
         return;
     volatile struct arp_run *r = run_of(a, seq, 0);
@@ -584,6 +654,10 @@ void arp_live_tick(arp_state_t *a, uint8_t *engine, int frames)
     L->now = s0;
     L->engine = engine;
     take_keys(L, s0);
+    uint8_t rep = L->run.n && L->arp[ARP_ON] == 1;     /* 0n.3: the live arp holds notes: replace */
+    if (!rep)
+        L->rep_has = 0;                                /* off: the next time starts a fresh window */
+    L->replace = rep;
     const volatile uint8_t *set = L->arp;
     unsigned n = L->n >= 1 && L->n <= 16 ? L->n : 1u, d = L->d >= 1 && L->d <= 16 ? L->d : 1u;
     int32_t base = grid_base(set[ARP_S_SPD]);

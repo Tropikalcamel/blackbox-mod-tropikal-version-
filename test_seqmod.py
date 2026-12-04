@@ -1222,7 +1222,7 @@ check("... the held key's key-up is still the arp's (its note-on never went)", k
 e.stub(0x08069C94, lambda: e.uc.mem_write(e.arg(0), struct.pack("<q", (e.arg(2) | (e.arg(3) << 32)) // 25)))
 e.stub(0x08069E84, lambda: e.uc.mem_write(e.arg(0), struct.pack("<q", struct.unpack("<q", bytes(e.uc.mem_read(e.arg(2), 8)))[0] * 25)))
 e.uc.mem_write(ARPS, bytes(0x1800))
-e.w32(ARPS, 0x41525032)                          # the magic kept: else the next call clears the settings below
+e.w32(ARPS, 0x41525033)                          # the magic kept ("ARP3", 0n.3): else the next call clears the settings below
 clk["s"] = 6000 * 40 + 1000                      # 1000 samples past a grid point
 live(typ=13, oct_=1)
 e.uc.mem_write(SCREEN, bytes([0x2B]))
@@ -1257,6 +1257,30 @@ check("tick thunk: on at 0x0805d1dc with r0 - r3 as given, the push done (r4 and
       e.uc.reg_read(UC_ARM_REG_PC) == 0x0805D1DC and [e.uc.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
       UC_ARM_REG_R3)] == [SEQ_R, CLOCK, 7, 9] and e.uc.reg_read(UC_ARM_REG_SP) == sp - 36
       and e.r32(sp - 36) == 0x44 and e.r32(sp - 4) == 0x0805D9A9, (hex(e.uc.reg_read(UC_ARM_REG_PC)), [hex(e.uc.reg_read(r)) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP)], hex(sp), hex(e.r32(sp - 36)), hex(e.r32(sp - 4) & 0xffffffff)))
+# SEQ 0n.3: with replace on (the live arp holds notes), the entry goes on to arp_tick -> arp_replace even with no run
+# and no ratchet pending (0n.2's early return would have skipped it)
+import arpoffs  # noqa: E402
+AO = arpoffs.offsets()
+ARPST = BLOCK + 0x56800 + 0x46110
+reps = []
+e.stub(e.sym["arp_replace"], lambda: reps.append(e.arg(1)))
+e.w32(ARPST, 0x41525033)                          # "ARP3": arp_state() keeps it
+e.w32(ARPST + 4, 0)                               # no run
+e.uc.mem_write(ARPST + AO["live.replace"], bytes([1]))
+for reg, v in ((UC_ARM_REG_R0, SEQ_R), (UC_ARM_REG_R1, CLOCK), (UC_ARM_REG_R2, 7), (UC_ARM_REG_R3, 9),
+               (UC_ARM_REG_SP, sp), (UC_ARM_REG_LR, 0x0805D9A9)):
+    e.uc.reg_write(reg, v)
+e.uc.emu_start(e.sym["seqmod_ratchet_tick_thunk"] | 1, 0x0805D1DC, count=200_000_000)
+check("0n.3: replace on, no run, no ratchet: the player's entry still reaches arp_replace for the sequence",
+      reps == [SEQ_R], reps)
+reps.clear()
+e.uc.mem_write(ARPST + AO["live.replace"], bytes([0]))
+for reg, v in ((UC_ARM_REG_R0, SEQ_R), (UC_ARM_REG_R1, CLOCK), (UC_ARM_REG_R2, 7), (UC_ARM_REG_R3, 9),
+               (UC_ARM_REG_SP, sp), (UC_ARM_REG_LR, 0x0805D9A9)):
+    e.uc.reg_write(reg, v)
+e.uc.emu_start(e.sym["seqmod_ratchet_tick_thunk"] | 1, 0x0805D1DC, count=200_000_000)
+check("... replace off: not called", reps == [], reps)
+del e.stubs[e.sym["arp_replace"]]
 # the loader: a note's ratchet attribute (find / parse stubbed: attribute 0x777 holds the value)
 EV = 0x24074000
 attr = {"v": None}

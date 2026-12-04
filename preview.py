@@ -5,7 +5,7 @@
 
 Writes preview/matrix-*.png (2x size): the Mode Matrix on Main, its A - D pop-up open, and Follow on pattern C.
 --page keys writes preview/keys-*.png instead: the Keys screen with its strip (SEQ 0l), a scale turned on knob 3, the INFO strip, the
-  arp strip with its type list and its GTE and SPD numbers, the chord box,
+  arp strip with its type list and its GTE and SPD numbers (and GTE's on the piano, drawn in the unit's two passes), the chord box,
   stock's pad overlay over it, SEQ mode, and the piano (the first Keys page) with the strip and its arp box.
 --compare-fonts writes preview/fonts-matrix-<theme>.png (a row per font: Main | Follow) and fonts-sheet-<theme>.png.
 
@@ -141,10 +141,16 @@ def colours(theme):
     return [struct.pack(">I", pal[c] if c < len(pal) else 0xFFFF00FF)[1:] for c in range(256)]
 
 
-def screen(theme="Stock"):
-    """the list view and the title bar, drawn by stock's code: H rows of W RGB triples"""
+def screen(theme="Stock", passes=False):
+    """the list view and the title bar, drawn by stock's code: H rows of W RGB triples. passes: as the unit's GUI task
+    draws a frame where only a background mark was set (a widget's + 0x32, or'd into ctx[1] by its tick: the piano's
+    keys every frame): a whole draw, then one with ctx {0, 1} over it, without clearing"""
     e.uc.mem_write(BUF, bytes(W * H))
     draw(VIEW)
+    if passes:
+        e.uc.mem_write(CTX, bytes([0, 1]))
+        draw(VIEW)
+        e.uc.mem_write(CTX, bytes([1, 1]))
     draw(GUI + 0x280 + 0x3C)
     rgb, px = colours(theme), bytes(e.uc.mem_read(BUF, W * H))
     return [[rgb[c] for c in px[y * W:(y + 1) * W]] for y in range(H)]
@@ -164,8 +170,8 @@ def save(path, pixels, scale=2):
     print("wrote", path)
 
 
-def shot(path, theme="Stock", scale=2):
-    save(path, screen(theme), scale)
+def shot(path, theme="Stock", scale=2, passes=False):
+    save(path, screen(theme, passes), scale)
 
 
 # ---- fonts: host/fonts/*.txt, swapped in through the font record (0x240000d0 {table, 6, 8}, in RAM) ----
@@ -386,35 +392,23 @@ if __name__ == "__main__":
         piano(12, 27100, 1, g["ID"])                        # ARP held: the arp strip
         piano(12, 27700, 2, g["ID"])
         shot(f"preview/keys-piano-arp-{tag}.png", theme)
-        # knobs 1 and 2 on the piano: the sequence's Length and Step Mode (0x6e with the piano's cell; the app stands in)
-        seqp = {0x86: 16, 0x88: 0}
-
-        def seq_post():
-            kind, cell, par, val = struct.unpack_from("<H6xH2xIi", bytes(e.uc.mem_read(e.arg(1), 20)))
-            if kind == 0x6E and par in seqp:
-                seqp[par] = val
-
-        def seq_get():
-            if e.arg(2) in seqp:
-                e.w32(e.arg(3), seqp[e.arg(2)])
-                e.ret(1)
-
-        e.stub(0x080AED14, seq_post)
-        e.stubs[0x08099504] = seq_get
-
-        def pknob(k, delta, t):
-            e.w32(TICKS, t)
-            e.uc.mem_write(MSG, struct.pack("<HHIIIi", 0x32, 0, g["TAG"], 0, k, delta))
-            e.call(vt(13), PIANO, MSG, count=50_000_000)
-
         piano(12, 27800, 1, g["ID"])                        # ARP tapped: its list shut, the arp strip stays
         piano(12, 27850, 2, g["ID"])
-        pknob(0, 400 * 16, 27900)                           # knob 1: Length 16 -> 32
-        piano(0, 27950)
-        shot(f"preview/keys-piano-length-{tag}.png", theme)
-        pknob(1, 400, 28000)                                # knob 2 right: Step Mode on
-        piano(0, 28050)
-        shot(f"preview/keys-piano-step-{tag}.png", theme)
+        # SEQ 0n.3: GTE's number box on the piano, drawn as the unit draws a frame (whole, then the background pass):
+        # 0l .. 0n.2's box drew only in the whole pass, and the piano's keys filled over it in the background pass
+        piano(12, 28100, 1, g["ID"] + 1)                    # GTE tapped: its number in the middle
+        piano(12, 28150, 2, g["ID"] + 1)
+        piano(0, 28200)
+        shot(f"preview/keys-piano-gte-{tag}.png", theme, passes=True)
+        if "--check" in sys.argv:                           # test_keydraw.py: the box's own colour still fills it
+            px = screen(theme, passes=True)
+            vx, vy, vw, vh = struct.unpack_from("<4i", bytes(e.uc.mem_read(g["KS"] + g["BOX"] + 0x1310 + 32 + 4, 16)))
+            top = H - vy - vh
+            inside = [px[y][x] for y in range(top + 3, top + vh - 3) for x in (vx + 3, vx + vw - 4)]
+            box = px[top + 2][vx + vw // 2]
+            bad = sum(1 for c in inside if c != box)
+            print(f"GTE box edges: {len(inside) - bad} of {len(inside)} in the box's colour")
+            sys.exit(1 if bad else 0)
         sys.exit(0)
     shot(f"preview/matrix-main-{tag}.png", theme)
     g["press"]()

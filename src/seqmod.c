@@ -385,7 +385,7 @@ void seqmod_ratchet_tick(uint8_t *seq, uint8_t *clock, int32_t a3, int32_t a4, u
     if (!s)
         return;
     arp_state_t *a = arp_state(master_block());   /* SEQ 0n: the arp's steps first, then every hit due (theirs too) */
-    if (!s->hits_used && !(a && a->used))
+    if (!s->hits_used && !(a && (a->used || a->live.replace)))   /* 0n.3: replace runs in arp_tick too */
         return;
     int64_t now = *(const int64_t *)clock + a3 + a4, limit;
     groove_s2t(&limit, clock, (uint32_t)now, (int32_t)(now >> 32));
