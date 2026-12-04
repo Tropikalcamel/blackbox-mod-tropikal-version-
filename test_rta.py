@@ -24,7 +24,8 @@ for base, size in ((0x38800000, 0x1000), (0x58024000, 0x1000), (0xC0000000, 0x80
 MEM = 0xC0000000
 e.w32(0x38800F70, MEM)                                  # master_block(): Prism's SDRAM block and its check word
 e.w32(0x38800F74, MEM ^ 0x5052534D)
-RTA = MEM + 0x56800 + 0x2D100
+RTA = MEM + 0x200000                                   # the analyser's heap block (dyn.h, SEQ 0m.4)
+e.w32(MEM + 0x56800 + 0x3E100 + 12, RTA)                # dynmem.c's table: slot 3 = the analyser
 e.call("b2_live", count=50_000_000)
 fails = 0
 

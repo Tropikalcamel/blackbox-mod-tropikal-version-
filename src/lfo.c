@@ -121,7 +121,7 @@ _Static_assert(sizeof(struct lfo_state) <= 0x1000, "master.c gives the LFOs 0x10
 #define DUCK_TRIGS (*(volatile uint16_t *)(0x2405ff70u + 14))   /* duck_state's spare bytes: a bit per pad, set at voice start */
 
 uint8_t *master_block(void);     /* master.c: the boot-time SDRAM block, or 0 */
-#define LFO_OFFSET 0x56800u      /* behind Prism's */
+#define LFO_OFFSET (0x56800u + 0x37800u)   /* dyn.h's permanent block (SEQ 0m.4: was 0x56800 + 0) */
 
 static struct lfo_state *lfo_state(void)
 {

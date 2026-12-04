@@ -89,9 +89,12 @@ def f32(x):
 
 
 from unicorn import UC_HOOK_CODE
-PRISM, CTX = 0xC0000000, 0x24058000
+PRISM, CTX = 0xC0100000, 0x24058000              # PRISM: Prism's heap block (dyn.h, SEQ 0m.4)
+PERM = 0xC0000000                                 # the permanent block (DYN_FIRST .. DYN_END)
+MEM = PERM - (0x56800 + 0x37700)                  # master_block(): offsets count from here
+TABLE = MEM + 0x56800 + 0x3E100                   # dynmem.c's table: slot 1 = Prism
 PMEM, PCHECK = 0x38800F70, 0x38800F74
-e.uc.mem_map(0xC0000000, 0x9D000)               # the master block (0x9c910) and a little over
+e.uc.mem_map(0xC0000000, 0x200000)
 FX = [["Drive", "Sweet", "Fuzz", "Snarl", "Bloom"], ["Doubler", "Vibrato", "Phaser", "Tremolo", "Pitch"],
       ["PingPong", "Tape", "Hall", "Scatter", "Reverse"], ["Filter", "Clamp", "Cassette", "Glitch", "Static"]]
 
@@ -166,10 +169,9 @@ check("VHS page: its seven knobs, no type knob (the type is on the Tools row, as
 # --- memory: taken once at boot from the firmware's permanent allocator
 allocs = []
 e.stub(0x0806AA80, lambda: allocs.append(("line", e.arg(0), e.arg(1))))
-e.stub(0x0804436C, lambda: allocs.append(("perm", e.arg(0))), value=PRISM)
-def perm():                                        # the master block, then stretch.c's area: refused here
+def perm():                                        # the permanent block; anything after it: refused here
     allocs.append(("perm", e.arg(0)))
-    e.ret(PRISM if len([a for a in allocs if a[0] == "perm"]) == 1 else 0)
+    e.ret(PERM if len([a for a in allocs if a[0] == "perm"]) == 1 else 0)
 e.stubs[0x0804436C] = perm
 e.uc.mem_write(PMEM, b"\0" * 8)
 settings(mfx=2, fx0=0, amt0=1000)
@@ -180,15 +182,18 @@ check("the meter is up before the boot hook runs here (the emulator starts that 
 e.call("master_alloc", 0x24076000, 192000)
 check("master_alloc is the once-a-boot hook: it wipes the meter's state, and the bank 2 verdict with it (cpu_boot)", e.r32(0x2405FFD0) == 0)
 e.meter_up()                                      # ...and the audio task's first wake sets it up again, before any block
-check("master_alloc: the delay's line is allocated as before, then 0x9c910 bytes (Prism's 0x56800 + 0x2000 for keystrip.c's Keys strip and box (0l) + 0x3000 for pianostrip.c's buttons and menus + 0x10 for stretch.c's pointer + 0x1000 for seqmod.c's state + 0x2000 for seqpage.c's (0k: its A - D pop-up is stock's menu, 0x1310) + 0x1000 for the LFOs + 0x6000 for the USB audio ring + 0x4000 for the S950 filters + 0x22000 for the pad inserts + 0x100 for the clipper + 0x10000 for the EQ screen's RTA + 0x1000 for the filter's switch crossfade), pointer + check word stored",
-      allocs[:2] == [("line", 0x24076000, 192000), ("perm", 0x9C910)] and e.r32(PMEM) & 0xFFFFFFFF == PRISM and e.r32(PCHECK) & 0xFFFFFFFF == PRISM ^ 0x5052534D, (allocs, hex(e.r32(PMEM)), hex(e.r32(PCHECK))))
-check("...then stretch.c's own area (a refusal here only turns the Stretch models off), its address in the block's last word",
-      len(allocs) == 3 and allocs[2][0] == "perm" and allocs[2][1] >= 0x40000 and e.r32(PRISM + 0x94900) == 0, allocs)
+check("master_alloc: the delay's line is allocated as before, then only the permanent 0xea10 bytes (SEQ 0m.4: dyn.h's DYN_FIRST .. DYN_END; Prism, the inserts, the RTA and stretch's area come from the heap when needed), base + check word stored",
+      allocs[:2] == [("line", 0x24076000, 192000), ("perm", 0xEA10)] and e.r32(PMEM) & 0xFFFFFFFF == MEM and e.r32(PCHECK) & 0xFFFFFFFF == MEM ^ 0x5052534D, (allocs, hex(e.r32(PMEM)), hex(e.r32(PCHECK))))
+check("...and nothing else permanent (0m.3 also took stretch's ~360 KB here)", len(allocs) == 2, allocs)
+check("...the heap-block table starts empty", all(e.r32(TABLE + 4 * k) == 0 for k in range(4)))
+l, r = block(x)
+check("Prism on but its heap block not taken yet: passes through untouched", l == f32(x) and r == f32(x))
+e.w32(TABLE + 4, PRISM)                           # dynmem.c took Prism's block
 check("the patched call in the delay constructor goes to master_alloc", e.uc.mem_read(0x0805462A, 4) != bytes.fromhex("16f029fa") and e.sym["master_alloc"] != 0)
 e.w32(PCHECK, 0x12345678)
 l, r = block(x)
 check("a stale pointer (check word wrong): passes through", l == f32(x))
-e.w32(PCHECK, PRISM ^ 0x5052534D)
+e.w32(PCHECK, MEM ^ 0x5052534D)
 
 # --- audio
 settings(mfx=2, mix=1000, tilt=500)

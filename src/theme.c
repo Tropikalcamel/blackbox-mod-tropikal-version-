@@ -92,6 +92,9 @@ static unsigned theme_now(void)
 }
 
 void chop_poll(void);
+#include "dyn.h"
+int b2_live(void);
+uint8_t *master_block(void);
 
 /* Replaces the GUI loop's compose call (bl @0x08043e4c). */
 void theme_compose(uint8_t *gui)
@@ -111,6 +114,8 @@ void theme_compose(uint8_t *gui)
             gui[GUI_HOLDER + 0x39] = 1;
         }
     }
+    if (b2_live())
+        dyn_poll(master_block());                       /* dynmem.c: take a block the audio task asked for (SEQ 0m.4) */
     chop_poll();                                        /* chop.c: a ChopShop operation's next step (GUI task) */
     fw_compose(gui);
 }

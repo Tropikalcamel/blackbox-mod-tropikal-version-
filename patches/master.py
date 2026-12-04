@@ -34,6 +34,9 @@ PATCHES = [
     hook(0x080A3220, SET_SCREEN, "master_back"),
     # delay constructor, its third line allocation: also take Prism's SDRAM block (once per boot)
     hook(0x0805462A, 0x0806AA80, "master_alloc"),
+    # SEQ 0m.4: every preset load request (PresetMgr RequestPresetLoad, five calls) hands the mod's heap blocks back
+    # first, and may skip a boot's load that keeps dying (src/dynmem.c, src/master_thunk.S)
+    *[hook(at, 0x08090B78, "dyn_request_thunk") for at in (0x0809E172, 0x0809E1F4, 0x0809E2F6, 0x0809E8A6, 0x0809E94E)],
     # the card loader (src/b2load.c): the disk task's three calls to the file command step go through it first
     *[hook(at, 0x08092F5C, "b2load_thunk") for at in (0x0807443E, 0x0807446E, 0x080744D8)],
     # per-pad insert (src/insert.c, src/insert_thunk.S): a separate mix buffer for a pad with an insert, and the effect

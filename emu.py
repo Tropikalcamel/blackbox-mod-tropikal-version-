@@ -64,7 +64,10 @@ class Emu:
     def __init__(self, image, elf, align_check=True):
         nm = [l.split() for l in subprocess.run(
             ["arm-none-eabi-nm", elf], capture_output=True, text=True, check=True).stdout.splitlines()]
-        self.sym = {f[2]: int(f[0], 16) for f in nm if len(f) == 3}
+        # a global wins over a static of the same name (bank 2 has its own static seq_set: which one nm listed last
+        # decided before SEQ 0m.4, and test_seqfix called the wrong one once bank 2 grew)
+        self.sym = {f[2]: int(f[0], 16) for f in nm if len(f) == 3 and f[1].islower()}
+        self.sym.update({f[2]: int(f[0], 16) for f in nm if len(f) == 3 and not f[1].islower()})
         code = sorted((int(f[0], 16), f[2]) for f in nm if len(f) == 3 and f[1] in "tT" and int(f[0], 16) >= 0x08000000)
         self._code_at, self._code_name = [a for a, _ in code], [n for _, n in code]
         self.cave_start = code[0][0] if code else CAVE_END
@@ -83,7 +86,7 @@ class Emu:
         try:
             uc.mem_write(0x08100000, open(b2, "rb").read())
         except FileNotFoundError:
-            pass
+            b2 = None
         uc.mem_map(0x24000000, 0x80000)
         uc.mem_map(0xE0000000, 0x100000)             # the core's own registers: SCB, NVIC, DWT, cache maintenance
         uc.mem_map(0x52002000, 0x1000)               # FLASH: b2_paired reads bank 2's ECC flags (0 = clean)
@@ -95,7 +98,10 @@ class Emu:
         uc.reg_write(UC_ARM_REG_C1_C0_2, 0xF << 20)   # FPU on
         uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
         self.stubs, self.calls = _Stubs(uc), []
+        self.primask = 0
         self._primask_ops(image)
+        if b2:
+            self._primask_ops(b2, 0x08100000)          # bank 2 too (SEQ 0m.4: dynmem.c's heap calls, interrupts off)
         # Alignment (SEQ 0g's boot loop): the M7 faults on what Unicorn lets through. On by default; align_check=False
         # only for a fault in stock code that is the test's own doing, and say so where it is used.
         self.align_check, self.align_fault = align_check, None
@@ -215,15 +221,14 @@ class Emu:
             return _PLAIN
         return _WORD if insn.id in _WORD_OPS else _EXCL if insn.id in _EXCL_OPS else _PLAIN
 
-    def _primask_ops(self, image):
+    def _primask_ops(self, image, base=BASE):
         """The A-profile core here has no PRIMASK: `mrs rd, primask`, `cpsid i` and `msr primask, rn` (cpu.c's
         b2_step, rc4) are invalid instructions to it. Each one in the image runs here against a stand-in register.
         Keyed by address, so a match inside data or mid-instruction never fires."""
-        self.primask = 0
         regs = [getattr(arm_const, f"UC_ARM_REG_R{n}") for n in range(13)]
         img = open(image, "rb").read()
         for off in range(0, len(img) - 3, 2):
-            a = BASE + off
+            a = base + off
             h0, h1 = struct.unpack_from("<HH", img, off)
             if h0 == 0xF3EF and h1 & 0xF0FF == 0x8010:                 # mrs rd, primask
                 def op(a=a, rd=regs[(h1 >> 8) & 0xF]):

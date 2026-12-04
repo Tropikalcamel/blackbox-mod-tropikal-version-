@@ -12,7 +12,7 @@
 #define INTERPS       (FIRST_CRUNCH + CRUNCHES)
 
 #define OBJ_RATE  0x60           /* filter object: the voice's playback rate, for a machine's output stage */
-#define S9_OFFSET (0x56800u + 0x7000u)                  /* in master.c's block: the S950 bank, then the hold stash ... */
+#define S9_OFFSET (0x56800u + 0x38800u) /* dyn.h (SEQ 0m.4: was + 0x7000) */                 /* in master.c's block: the S950 bank, then the hold stash ... */
 #define SD_OFFSET (S9_OFFSET + 0x3800u)                 /* ... and SLICE_DIAG's rows (filter.c) */
 #define XF_OFFSET (0x56800u + 0x3d100u)                /* the filter's switch crossfade: scratch, 2 x XF_FRAMES floats */
 #define XF_FRAMES 512

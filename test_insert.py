@@ -27,8 +27,9 @@ img = open(IMG, "rb").read()
 BASE = 0x08040000
 e.uc.mem_map(0x38800000, 0x1000)
 e.uc.mem_map(0x58024000, 0x1000)
-e.uc.mem_map(0xC0000000, 0x90000)
-BLOCK, BANK = 0xC0000000, 0xC0000000 + 0x56800 + 0xB000
+e.uc.mem_map(0xC0000000, 0x200000)
+BLOCK, BANK = 0xC0000000, 0xC0100000              # BANK: the insert's heap block (dyn.h, SEQ 0m.4)
+TABLE = BLOCK + 0x56800 + 0x3E100                  # dynmem.c's table: slot 2 = the inserts
 PMEM, PCHECK, UI = 0x38800F70, 0x38800F74, 0x38800B1C
 APP = 0x24020088
 APP_PADS = APP + 0x1840
@@ -46,6 +47,7 @@ def check(label, cond, detail=""):
 def memory(on=True):
     e.w32(PMEM, BLOCK if on else 0)
     e.w32(PCHECK, (BLOCK ^ 0x5052534D) if on else 0)
+    e.w32(TABLE + 8, BANK if on else 0)
     e.uc.mem_write(BANK, bytes(0x22000))
 
 

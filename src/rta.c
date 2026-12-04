@@ -35,10 +35,13 @@ typedef unsigned (*index_fn)(int *obj);
 uint8_t *master_block(void);
 int b2_live(void);
 
+#include "dyn.h"
+_Static_assert(RTA_BYTES <= DYN_RTA_BYTES, "dynmem.c takes DYN_RTA_BYTES for the analyser");
+
+/* SEQ 0m.4: a sample-heap block dynmem.c takes while the EQ screen asks for it (dyn.h); 0 = no analyser yet */
 static struct rta_state *rta(void)
 {
-    uint8_t *mem = master_block();
-    return mem ? (struct rta_state *)(mem + RTA_OFFSET) : 0;
+    return (struct rta_state *)dyn_block(DYN_RTA);
 }
 
 /* EQ graph vtable slot 1 (word @0x080f0660). dc: {full pass, overlay pass, .., canvas @+4}; graph +4: x, y, w, h. */
@@ -46,9 +49,12 @@ void rta_graph_draw(uint8_t *graph, uint8_t *dc)
 {
     if (dc[1] && b2_live()) {
         struct rta_state *s = rta();
+        uint8_t *mem = master_block();
         if (s) {
             rta_frame(s, (const int32_t *)(graph + 4), *(void **)(dc + 4));
             s->alive = ALIVE;   /* after: the first frame sets the state up */
+        } else if (mem) {
+            DYN_WANT(mem, DYN_RTA);   /* the EQ screen is up: ask dynmem.c for the analyser's memory */
         }
     }
     fw_graph_draw(graph, dc);

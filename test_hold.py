@@ -33,7 +33,7 @@ e.uc.mem_map(0x58024000, 0x1000)
 e.uc.mem_map(MEM, 0x800000)
 e.w32(0x38800F70, MEM)
 e.w32(0x38800F74, MEM ^ 0x5052534D)
-e.uc.mem_write(MEM + 0x56800 + 0x7000 + 0x3700, b"\xa5" * 0x100)     # the stash starts as garbage
+e.uc.mem_write(MEM + 0x56800 + 0x38800 + 0x3700, b"\xa5" * 0x100)     # the stash starts as garbage
 
 PAD, SRC, SCR, OUT, SCRD, OUTD, VARS, PARAMS, BUF, ARR = (0x24060000, 0x24062000, 0x24063000, 0x24063100, 0x24064000,
                                                           0x24066000, 0x24063200, 0x24063300, 0x24063400, 0x24073000)

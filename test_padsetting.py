@@ -27,7 +27,7 @@ def check(label, cond, detail=""):
 
 
 MEM = 0xC0000000
-PS = MEM + 0x56800 + 0x7000 + 0x3720
+PS = MEM + 0x56800 + 0x38800 + 0x3720
 e.uc.mem_map(0x38800000, 0x1000)
 e.uc.mem_map(0x58024000, 0x1000)
 e.uc.mem_map(MEM, 0x800000)

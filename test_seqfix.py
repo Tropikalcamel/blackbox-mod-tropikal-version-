@@ -166,5 +166,17 @@ play_at(0)
 e.call("seq_set", SEQ, EVT, 0, 40)
 check("pattern number out of range: ignored, as stock", starts() == [0, 960])
 
+# What the firmware calls is the image's vtable, not a name (SEQ 0m.4 on the unit: notes did not play - add / update
+# pointed at bank 2's static seq_set, as nm listed it last). Every image the suites patch, and the global symbol.
+import subprocess
+glob = {f[2]: int(f[0], 16) for f in (l.split() for l in subprocess.run(["arm-none-eabi-nm", "out/cave.elf"],
+        capture_output=True, text=True, check=True).stdout.splitlines()) if len(f) == 3 and f[1].isupper()}
+for img in ("out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+fx2+munchi+master+fault+cave/BLACKBOX.bin",
+            "out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+munchi+master+fault+cave/BLACKBOX.bin"):
+    d = open(img, "rb").read()
+    got = [struct.unpack_from("<I", d, 0x080D0744 + k - 0x08040000)[0] for k in (0x58, 0x5C)]
+    check(f"{img.split('+')[10] if 'seqmod' in img else 'normal'} image: the note-seq vtable's add / update and delete "
+          "are the global seq_set / seq_del", got == [glob["seq_set"] | 1, glob["seq_del"] | 1], [hex(x) for x in got])
+
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)

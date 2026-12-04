@@ -142,18 +142,15 @@ struct ins_bank {
 };
 #define INS_MAGIC  0x494e5333u   /* "INS3" (3.3.u: the Transient's state): bumped with the layout. The SDRAM keeps its contents through a reset and a
                                     reflash, so an old magic would vouch for bytes an older build never wrote. */
-#define INS_OFFSET (0x56800u + 0xb000u)                  /* behind Prism, the LFOs, the USB ring and the S950 bank */
-_Static_assert(sizeof(struct ins_bank) <= 0x21800, "master.c's EXTRA_BYTES gives the bank 0x22000, of which repeat.c "
-               "keeps the last 0x800");
+#include "dyn.h"
+_Static_assert(sizeof(struct ins_bank) <= DYN_INSERT_BYTES, "dynmem.c takes DYN_INSERT_BYTES for the bank");
 
-uint8_t *master_block(void);     /* master.c: the boot-time SDRAM block, or 0 */
-
+/* SEQ 0m.4: the bank is a sample-heap block dynmem.c takes while a pad's Insert or Input is on (dyn.h); 0 = bypass */
 static struct ins_bank *bank(void)
 {
-    uint8_t *mem = master_block();
-    if (!mem)
+    struct ins_bank *b = (struct ins_bank *)dyn_block(DYN_INSERT);
+    if (!b)
         return 0;
-    struct ins_bank *b = (struct ins_bank *)(mem + INS_OFFSET);
     if (b->magic != INS_MAGIC) {
         /* Everything the audio path reads before insert_tick has been round all sixteen pads (43 ms). `input` was
            not cleared here at first: it came up as whatever the SDRAM held, so on the first blocks after a boot

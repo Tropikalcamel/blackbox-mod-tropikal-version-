@@ -49,7 +49,7 @@ struct prof {
     uint32_t freeze;             /* PROF_FROZEN: measure/cpu_prof.py holds the record still while it reads it */
 };
 #define PROF_FROZEN 0x465a5221u  /* "!RZF" */
-#define PROF_OFFSET (0x56800u + 0x7000u + 0x3800u)
+#define PROF_OFFSET (0x56800u + 0x38800u + 0x3800u)
 #define PROF_MAGIC  0x50524631u   /* "PRF1" */
 _Static_assert(0x3800 + sizeof(struct prof) <= 0x4000, "inside the S950 bank's 0x4000");
 

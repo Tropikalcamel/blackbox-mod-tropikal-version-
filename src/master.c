@@ -12,7 +12,7 @@
  * INFO steps Tools -> page 1 -> page 2 -> Tools; BACK always returns to Tools. The Master FX type itself is picked on
  * its Tools row. Nothing on a page changes what another knob is.
  * The header of these pages is the global cell's name: master_title supplies it (cpu.c's cpu_name asks).
- * Prism's memory (PRISM_BYTES of SDRAM) comes from the firmware's own permanent allocator, once, at boot: master_alloc.
+ * Prism's memory (PRISM_BYTES of SDRAM): from the sample heap while Master FX is Prism or Tape (SEQ 0m.4, dynmem.c / dyn.h).
  *
  * VHS (clean-room, after the Chase Bliss Generation Loss manual: a worn tape / VHS machine):
  *   Saturate -> short modulated delay (Wow slow + deep, Flutter fast + shallow) -> Dropout (random level dropouts, one
@@ -29,6 +29,7 @@
  */
 #include <stdint.h>
 #include "vhs.h"
+#include "dyn.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -138,7 +139,8 @@ int b2_live(void);               /* cpu.c: is bank 2, where prism_block lives, t
 #define PRISM_MEM   (*(volatile uint32_t *)0x38800f70u)
 #define PRISM_CHECK (*(volatile uint32_t *)0x38800f74u)
 #define PRISM_KEY   0x5052534du
-#define EXTRA_BYTES 0x46110u      /* behind Prism's: (+ 0x2000 at 0x44110: keystrip.c's strip and its box, KEYS_OFFSET) (+ 0x2000 at 0x42110: seqpage.c's side menu and Mode Matrix, SEQPAGE_OFFSET) (+ 0x3000 at 0x3f110: pianostrip.c's buttons and menus, STRIP_OFFSET) (+ 0x1000 at 0x3e110: seqmod.c's state, SEQMOD_OFFSET) (+ 0x10 at 0x3e100: stretch.c's pointer word, STR_PTR_OFFSET) lfo.c's state (0x1000), usbdev.c's audio ring (0x6000), filter.c's S950 bank (0x4000), insert.c's bank (0x22000), comp.c's clipper (0x100), the EQ screen's RTA (0x10000, rta.h), the filter's switch crossfade (0x1000, filter.h) */
+/* EXTRA_BYTES is gone (SEQ 0m.4): the permanent block is dyn.h's DYN_FIRST .. DYN_END; Prism, the inserts, the
+   analyser and the stretch area come from the sample heap while in use (dynmem.c). The USB audio ring went with usbdev.c. */
 
 /* which master page the knob screen shows, and whether it is showing one (backup SRAM, next to munchi's words) */
 struct master_ui {
@@ -476,7 +478,6 @@ typedef uint32_t (*perm_alloc_fn)(uint32_t bytes, int one);
  * Replaces the last of the delay constructor's three line allocations (bl FUN_0806aa80 @0x0805462a): runs once per
  * boot, at the point where stock itself takes permanent SDRAM. Takes Prism's block after it.
  */
-void stretch_alloc(uint8_t *master);   /* stretch.c */
 
 void master_alloc(int *line, int floats)
 {
@@ -485,32 +486,37 @@ void master_alloc(int *line, int floats)
                                                                because this is the one hook that runs once per boot,
                                                                and it runs before any audio block. */
     fw_line_alloc(line, floats);
-    uint32_t mem = fw_perm_alloc(PRISM_BYTES + EXTRA_BYTES, 1);
+    uint32_t perm = fw_perm_alloc(DYN_PERM, 1);              /* SEQ 0m.4: only the permanent part (dyn.h) */
+    uint32_t mem = perm ? perm - DYN_FIRST : 0;              /* the base the offsets count from (never read below DYN_FIRST) */
     bkp_enable();
     PRISM_MEM = mem;
     PRISM_CHECK = mem ^ PRISM_KEY;
-    if (mem) {
-        *(volatile uint32_t *)mem = 0;                       /* Prism and the LFOs start clean, whatever a reset left there */
-        *(volatile uint32_t *)(mem + PRISM_BYTES) = 0;
-        *(volatile uint32_t *)(mem + PRISM_BYTES + 0x7000u) = 0;
-        *(volatile uint32_t *)(mem + PRISM_BYTES + 0xb000u) = 0;    /* insert.c's bank */
-        *(volatile uint32_t *)(mem + PRISM_BYTES + 0x2d000u) = 0;   /* comp.c's clipper */
-        *(volatile uint32_t *)(mem + PRISM_BYTES + 0x2d100u) = 0;   /* rta_dsp.c */
-        *(volatile uint32_t *)(mem + PRISM_BYTES + 0x3e110u) = 0;   /* seqmod.c */
-        *(volatile uint32_t *)(mem + PRISM_BYTES + 0x3f110u) = 0;   /* pianostrip.c: built again on the first frame */
-        *(volatile uint32_t *)(mem + PRISM_BYTES + 0x42110u) = 0;   /* seqpage.c */
-        *(volatile uint32_t *)(mem + PRISM_BYTES + 0x44110u) = 0;   /* keystrip.c: built again on the first frame */
+    if (perm) {                                              /* each part starts clean, whatever a reset left there */
+        static const uint32_t clear[] = {DYN_STATE_OFFSET, LFO_OFFSET, S9_OFFSET, CLIP_OFFSET, DYN_TABLE_OFFSET,
+                                         DYN_TABLE_OFFSET + 4, DYN_TABLE_OFFSET + 8, DYN_TABLE_OFFSET + 12,
+                                         0x56800u + 0x3e110u, 0x56800u + 0x3f110u, 0x56800u + 0x42110u, 0x56800u + 0x44110u};
+        for (unsigned i = 0; i < sizeof clear / sizeof clear[0]; i++)
+            *(volatile uint32_t *)(mem + clear[i]) = 0;      /* seqmod, pianostrip, seqpage, keystrip: built again */
     }
-    stretch_alloc(mem ? (uint8_t *)mem : 0);                 /* stretch.c: its own allocation, after this one */
 }
 
-static uint8_t *prism_mem(void)
+static uint8_t *prism_mem(void)                              /* the base (master_block), checked */
 {
-    uint32_t mem = PRISM_MEM;
-    return mem >= 0xc0000000u && mem < 0xc4000000u - PRISM_BYTES - EXTRA_BYTES && (mem ^ PRISM_KEY) == PRISM_CHECK ? (uint8_t *)mem : 0;
+    uint32_t mem = PRISM_MEM, perm = mem + DYN_FIRST;
+    return perm >= 0xc0000000u && perm <= 0xc4000000u - DYN_PERM && (mem ^ PRISM_KEY) == PRISM_CHECK ? (uint8_t *)mem : 0;
 }
 
-/* lfo.c: the same block (its part starts PRISM_BYTES in) */
+/* A heap block dynmem.c holds for one slot (dyn.h), or 0: not needed, not yet taken, or handed back for a load. */
+uint8_t *dyn_block(unsigned slot)
+{
+    uint8_t *mem = prism_mem();
+    if (!mem || slot >= DYN_SLOTS)
+        return 0;
+    uint32_t p = ((volatile uint32_t *)(mem + DYN_TABLE_OFFSET))[slot];
+    return p >= 0xc0000000u && p < 0xc4000000u ? (uint8_t *)p : 0;
+}
+
+/* the permanent block's base: offsets in dyn.h (lfo.c, filter, seqmod, the strips, ...) */
 uint8_t *master_block(void)
 {
     bkp_enable();
@@ -519,9 +525,9 @@ uint8_t *master_block(void)
 
 static void prism(float bpm, float *l, float *r, int n)
 {
-    uint8_t *mem = prism_mem();
+    uint8_t *mem = dyn_block(DYN_PRISM);
     if (!mem)
-        return;                                              /* no memory (the boot hook did not run): pass through */
+        return;                                              /* no memory (not taken yet, or no room): pass through */
     struct prism_params p;
     for (int b = 0; b < 4; b++) {
         p.fx[b] = (uint32_t)fw_setting(SETTINGS, P_PR_FX + b);
@@ -538,7 +544,7 @@ static void prism(float bpm, float *l, float *r, int n)
 
 static void tapescam(float *l, float *r, int n)
 {
-    uint8_t *mem = prism_mem();
+    uint8_t *mem = dyn_block(DYN_PRISM);
     if (!mem || !b2_live())       /* no memory, or TAPESCAM's DSP (bank 2) not there: pass through */
         return;
     struct tapescam_params p;
@@ -570,7 +576,7 @@ int master_on(void)
     if (type != MFX_VHS && *VHS_MAGIC_AT == VHS_MAGIC)
         *VHS_MAGIC_AT = 0;
     if (type != MFX_PRISM && type != MFX_TAPE) {       /* TAPESCAM borrows Prism's block: one Master FX at a time */
-        uint8_t *mem = prism_mem();
+        uint8_t *mem = dyn_block(DYN_PRISM);
         if (mem && *(volatile uint32_t *)mem != 0)
             *(volatile uint32_t *)mem = 0;               /* either's magic: the next one selected starts fresh */
     }

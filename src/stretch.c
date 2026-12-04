@@ -9,6 +9,7 @@
  * the master block so a failed allocation only turns the models off. Its address sits in the master block.
  */
 #include <stdint.h>
+#include "dyn.h"
 #include "stretch.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
@@ -64,26 +65,16 @@ void stretch_defaults(void *store)
     chop_defaults(store);
 }
 
-/* master_alloc, once per boot: the area, its address into the master block's word, and a clean start */
-void stretch_alloc(uint8_t *master)
-{
-    if (!master)
-        return;
-    uint32_t mem = fw_perm_alloc(STR_BYTES, 1);
-    *(volatile uint32_t *)(master + STR_PTR_OFFSET) = mem;
-    if (mem)
-        *(volatile uint32_t *)mem = 0;
-}
+/* SEQ 0m.4: the area is a sample-heap block dynmem.c takes while a pad's Stretch is on or a screen asks (dyn.h);
+   its address is in the master block's table (STR_PTR_OFFSET = the table's first word). 0 = stock playback. */
+_Static_assert(STR_BYTES <= DYN_STRETCH_BYTES, "dynmem.c takes DYN_STRETCH_BYTES for the area");
+_Static_assert(STR_PTR_OFFSET == DYN_TABLE_OFFSET + 4 * DYN_STRETCH, "the area's word is the table's stretch slot");
 
 static struct str_bank *bank(void)
 {
-    uint8_t *m = master_block();
-    if (!m)
+    struct str_bank *b = (struct str_bank *)dyn_block(DYN_STRETCH);
+    if (!b)
         return 0;
-    uint32_t a = *(volatile uint32_t *)(m + STR_PTR_OFFSET);
-    if (a < 0xc0000000u || a > 0xc4000000u - STR_BYTES)
-        return 0;
-    struct str_bank *b = (struct str_bank *)a;
     if (b->magic != STR_BANK_MAGIC) {
         uint32_t *w = (uint32_t *)b;
         for (unsigned i = 0; i < ((uint8_t *)b->scratch - (uint8_t *)b) / 4; i++)
@@ -105,9 +96,13 @@ static struct str_bank *bank(void)
 
 void sel_tempo_tick(struct str_bank *b);             /* clipsel.c */
 
-struct str_bank *stretch_bank(void)                  /* clipsel.c */
+struct str_bank *stretch_bank(void)                  /* clipsel.c, chopmode.c: the screens */
 {
-    return bank();
+    struct str_bank *b = bank();
+    uint8_t *m = master_block();
+    if (!b && m)
+        DYN_WANT(m, DYN_STRETCH);                        /* a screen wants it: dynmem.c takes it when it can */
+    return b;
 }
 
 /* duck_block, once per engine block: one pad's setting per call */

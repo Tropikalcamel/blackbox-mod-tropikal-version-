@@ -60,7 +60,7 @@ typedef void (*store_add_fn)(void *store, int param, int value);
 #define PARAM_CLIP     0x1b2     /* how hard the mix is pushed into the clipper */
 #define PARAM_SHAPE    0x1b3     /* soft .. hard */
 #define PARAM_CLIPPER  0x1b4     /* Off, Clean, Diode */
-#define CLIP_OFFSET    (0x56800u + 0x2d000u)                 /* in master.c's block, behind insert.c's bank */
+#define CLIP_OFFSET    (0x56800u + 0x3d000u)                 /* dyn.h's permanent block (SEQ 0m.4: was + 0x2d000) */
 uint8_t *master_block(void);
 
 void bkp_enable(void);
@@ -190,8 +190,18 @@ static void clip_stage(int *obj, void *bufs)
 #define comp_process comp_process_body   /* prof.c times it under the hooked name */
 #endif
 void rta_tap(int *obj, void *bufs);                        /* rta.c: the EQ screen's analyser, Out 1 after the EQ */
+#ifdef MEM_DIAG
+void memdiag_tick(void);                                   /* memdiag.c, bank 2 */
+#endif
+void dyn_tick(uint8_t *mem);                               /* dynmem.c, bank 2: the mod's heap blocks (dyn.h) */
 int comp_process(int *obj, void *bufs)
 {
+    if (b2_live())
+        dyn_tick(master_block());                          /* SEQ 0m.4: take / count before anything uses them */
+#ifdef MEM_DIAG
+    if (b2_live())
+        memdiag_tick();
+#endif
     rta_tap(obj, bufs);
     unsigned model = (unsigned)fw_setting(SETTINGS, PARAM_COMP);
     float *l, *r;

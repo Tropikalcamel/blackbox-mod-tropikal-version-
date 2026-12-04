@@ -52,90 +52,24 @@ void bkp_enable(void)
         PWR_CR1 |= DBP;                                      /* backup domain writes */
 }
 
-static volatile struct od_slot *slot_for(const void *obj)
-{
-    bkp_enable();
-    if (BANK->magic != MAGIC) {
-        for (int i = 0; i < SLOTS; i++)
-            BANK->slot[i].obj = 0;
-        BANK->magic = MAGIC;
-    }
-    int free = -1;
-    for (int i = 0; i < SLOTS; i++) {
-        if (BANK->slot[i].obj == obj)
-            return &BANK->slot[i];
-        if (free < 0 && BANK->slot[i].obj == 0)
-            free = i;
-    }
-    if (free < 0)
-        return 0;
-    volatile struct od_slot *s = &BANK->slot[free];
-    for (int c = 0; c < 2; c++)
-        s->hp_x[c] = s->hp_y[c] = s->lp[c] = 0.0f;
-    s->obj = obj;
-    return s;
-}
+int b2_live(void);                               /* cpu.c */
+void od_drive(const uint8_t *obj, float *left, float *right, int n);   /* od_dsp.c, bank 2 */
 
-/* log2 for 1 <= x <= 64, from the float's exponent plus a quadratic on the mantissa (error < 0.01). */
-static float log2_approx(float x)
-{
-    union { float f; uint32_t u; } v = {x};
-    float e = (float)((int)((v.u >> 23) & 0xff) - 128);     /* the polynomial below carries the missing +1 */
-    v.u = (v.u & 0x007fffffu) | 0x3f800000u;                /* mantissa in [1, 2) */
-    float m = v.f;
-    return e + (-0.34484843f * m + 2.02466578f) * m - 0.67487759f;
-}
-
-/* Soft clip: unity slope at zero, flat at |u| = 1.5, ceiling 1. */
-static inline __attribute__((always_inline)) float clip(float u)
-{
-    u = u > 1.5f ? 1.5f : u < -1.5f ? -1.5f : u;
-    return u * (1.0f - 0.148148f * u * u);
-}
-
-/* Replaces both calls to the stock overdrive process (sample pads @0x08059ab6, clip / slicer pads @0x08068b12). */
+/* Replaces both calls to the stock overdrive process (sample pads @0x08059ab6, clip / slicer pads @0x08068b12).
+   The curve is in bank 2 (od_dsp.c, SEQ 0m.4); with the overdrive off, or bank 2 not paired: make-up gain only. */
 void od_process(const uint8_t *obj, float *left, float *right, int n)
 {
-    float makeup = *(const float *)(obj + OD_MAKEUP);
-    if (!obj[OD_ON]) {                                       /* off: what stock does, make-up gain only */
-        if (makeup != 1.0f)
-            for (int i = 0; i < n; i++) {
-                left[i] *= makeup;
-                if (right)
-                    right[i] *= makeup;
-            }
+    if (obj[OD_ON] && b2_live()) {
+        od_drive(obj, left, right, n);
         return;
     }
-    float d = log2_approx(*(const float *)(obj + OD_PRE)) * (1.0f / 6.0f);
-    d = d < 0.0f ? 0.0f : d > 1.0f ? 1.0f : d;
-    float gain = 1.0f + 24.0f * d * d;
-    float head = 2.0f - d, inv_head = 1.0f / head;
-    float k = 0.3f * (d < 0.25f ? 4.0f * d : 1.0f);
-    float post = makeup / (1.0f + 0.5f * (gain - 1.0f) / (1.0f + 0.12f * gain));   /* ~1/sqrt(gain) without a sqrt */
-    float tone = 1.0f - 0.4f * d;                            /* one-pole coefficient: 1 = open */
-
-    volatile struct od_slot *s = slot_for(obj);
-    float *ch[2] = {left, right};
-    for (int c = 0; c < 2; c++) {
-        float *x = ch[c];
-        if (!x)
-            continue;
-        float hx = s ? s->hp_x[c] : 0.0f, hy = s ? s->hp_y[c] : 0.0f, lp = s ? s->lp[c] : 0.0f;
+    float makeup = *(const float *)(obj + OD_MAKEUP);
+    if (makeup != 1.0f)
         for (int i = 0; i < n; i++) {
-            float c = head * clip(x[i] * gain * inv_head);
-            float y = c + k * c * c;
-            float h = y - hx + DC_R * hy;
-            hx = y;
-            hy = h;
-            lp += tone * (h - lp);
-            x[i] = lp * post;
+            left[i] *= makeup;
+            if (right)
+                right[i] *= makeup;
         }
-        if (s) {
-            s->hp_x[c] = hx;
-            s->hp_y[c] = hy;
-            s->lp[c] = lp;
-        }
-    }
 }
 
 int pad_machine_mode(const uint8_t *pad);       /* filter.c */

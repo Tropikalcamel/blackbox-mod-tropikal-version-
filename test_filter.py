@@ -428,7 +428,7 @@ def q12(x):
 
 # backup SRAM (master.c keeps the SDRAM block's address there) and its clock: mapped at the top
 e.uc.mem_map(0xC0000000, 0x100000)                  # the whole block (0x94900 since 3.3.z)
-SDRAM, BANK = 0xC0000000, 0xC0000000 + 0x56800 + 0x7000
+SDRAM, BANK = 0xC0000000, 0xC0000000 + 0x56800 + 0x38800
 
 
 def sdram(on=True):

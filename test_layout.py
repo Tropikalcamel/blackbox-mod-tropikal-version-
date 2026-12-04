@@ -13,8 +13,8 @@ Checks:
      of the audited members in STOCK_MEMBERS - is at a multiple of 4 within its outermost struct, and an array of
      them has a stride that is a multiple of 4. A struct holding one is a "holder".
   2. every SDRAM sub-block in master.c's block (`mem + X_OFFSET`, every file) is at a multiple of 8 and of its
-     struct's alignment, lies inside PRISM_BYTES + EXTRA_BYTES, and overlaps no other (by sizeof); each one EXTRA_BYTES'
-     comment reserves room for is where the comment says and fits in it; master.c's boot-time clears hit block starts.
+     struct's alignment, lies inside the permanent block DYN_FIRST .. DYN_END (dyn.h, SEQ 0m.4), and overlaps no other
+     (by sizeof); master.c's boot-time clears (its clear[] list) hit block starts or the table's words.
   3. every struct at a fixed address ((struct x *)0x...) is at a multiple of its alignment (of 8 for a holder).
   4. no `*(T *)(p + CONST)` in src/ has a CONST that is not a multiple of T's size (up to 4), p's element size counted.
 NOT checked: the alignment stock's allocator gives the block (FUN_0804436c rounds every size up to 16, so 16 while the
@@ -53,7 +53,7 @@ STOCK_MEMBERS = [("seqpage", "seqpage", "btn", "4 stock buttons"),
 # SDRAM sub-blocks that are not a struct cast: macro -> size expression (in macros)
 PLAIN_REGIONS = {"PS_OFFSET": "40",                  # filter_dsp.c: 20 pads x 2 bytes
                  "XF_OFFSET": "2 * XF_FRAMES * 4",   # filter.h: 2 x XF_FRAMES floats
-                 "STR_PTR_OFFSET": "0x10"}           # stretch.h: the pointer word (EXTRA_BYTES gives 0x10)
+                 "DYN_TABLE_OFFSET": "4 * 4"}        # dyn.h: the heap blocks' table, one word per slot (DYN_SLOTS)
 # debug-only blocks that exclude each other (prof.c #errors on both)
 EXCLUSIVE = {frozenset({"SD_OFFSET", "PROF_OFFSET"})}
 VARIANTS = {"filter": ["-DSLICE_DIAG=1"], "prof": ["-DCPU_PROF=1"]}
@@ -304,9 +304,9 @@ for cfile, sname, member, what in STOCK_MEMBERS:
 
 # ---- 2. SDRAM sub-blocks of master.c's block ----
 mdefs = macros_of("master")
-PRISM, EXTRA = evaluate("PRISM_BYTES", mdefs), evaluate("EXTRA_BYTES", mdefs)
-check("master.c: PRISM_BYTES and EXTRA_BYTES evaluate", PRISM is not None and EXTRA is not None)
-TOTAL = (PRISM or 0) + (EXTRA or 0)
+PRISM, TOTAL = evaluate("DYN_FIRST", mdefs), evaluate("DYN_END", mdefs)    # PRISM: the permanent block's first byte
+check("master.c: dyn.h's DYN_FIRST and DYN_END evaluate", PRISM is not None and TOTAL is not None)
+TOTAL = TOTAL or 0
 PLACE = re.compile(r"\(\s*((?:volatile\s+|const\s+)*)struct\s+(\w+)\s*\*\s*\)\s*\(\s*\w+\s*\+\s*([A-Z_][A-Z0-9_]*_OFFSET)\s*\)")
 USE = re.compile(r"\b(?:mem|m)\s*\+\s*([A-Z_][A-Z0-9_]*_OFFSET)\b")
 regions = {}                                          # macro -> (offset, size, what, file)
@@ -342,7 +342,7 @@ for mac, (off, size, what, f, align) in sorted(regions.items(), key=lambda kv: k
     need = max(8, align)
     check(f"SDRAM {mac} ({what}, {f}) at {off:#x} - PRISM {off - (PRISM or 0):#x} - is a multiple of {need}",
           off % need == 0, f"{off:#x} % {need} = {off % need}")
-    check(f"SDRAM {mac} ({what}, {size:#x} bytes) inside the block's {TOTAL:#x}", off >= (PRISM or 0)
+    check(f"SDRAM {mac} ({what}, {size:#x} bytes) inside the permanent block {PRISM or 0:#x} .. {TOTAL:#x}", off >= (PRISM or 0)
           and off + size <= TOTAL, f"{off:#x} .. {off + size:#x}")
 items = sorted(regions.items(), key=lambda kv: kv[1][0])
 overlaps = []
@@ -354,15 +354,14 @@ for i, (a, ra) in enumerate(items):
             overlaps.append(f"{a} {ra[0]:#x}+{ra[1]:#x} / {b} {rb[0]:#x}+{rb[1]:#x}")
 check(f"SDRAM sub-blocks ({len(items)}) do not overlap", not overlaps, "; ".join(overlaps))
 mtext = open(os.path.join(SRC, "master.c"), encoding="utf-8", errors="replace").read()
-for size, at, mac in re.findall(r"\(\+ (0x[0-9a-f]+) at (0x[0-9a-f]+): [^()]*?(\w+_OFFSET)\)", mtext):
-    size, at = int(size, 16), int(at, 16) + (PRISM or 0)
-    r = regions.get(mac)
-    check(f"EXTRA_BYTES' comment: {mac} at PRISM + {at - (PRISM or 0):#x}, {size:#x} bytes", r is not None and r[0] == at
-          and r[1] <= size, f"code has {r[0]:#x} + {r[1]:#x}" if r else "not used in code")
 starts = {r[0] for r in regions.values()}
-for expr in re.findall(r"\*\(volatile uint32_t \*\)\(mem \+ (PRISM_BYTES[^)]*)\) = 0", mtext):
-    v = evaluate(expr, mdefs)
-    check(f"master.c clears a block's first word at {expr.replace('u', '')}", v is not None and v % 4 == 0 and v in starts,
+table = regions.get("DYN_TABLE_OFFSET", (None, 0))
+cm = re.search(r"static const uint32_t clear\[\] = \{([^}]*)\}", mtext)
+check("master.c: master_alloc's clear[] list found", cm is not None)
+for expr in [x.strip() for x in (cm.group(1).split(",") if cm else []) if x.strip()]:
+    v = evaluate(expr.replace("0x56800u + ", "DYN_ORIGIN + "), mdefs)
+    ok = v is not None and v % 4 == 0 and (v in starts or (table[0] is not None and table[0] <= v < table[0] + table[1]))
+    check(f"master.c clears a block's first word at {expr}", ok,
           f"{v:#x} is not a sub-block's start" if v is not None else "does not evaluate")
 
 # ---- 3. structs at fixed addresses ----

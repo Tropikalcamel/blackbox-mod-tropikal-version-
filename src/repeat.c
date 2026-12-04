@@ -29,7 +29,7 @@
  *    that is bit for bit stock's. This covers taps as well as repeats. External clock (+0x2c68 set): stock's.
  * First hit: at once if the press lands within a quarter of a division after a grid point (or the transport is
  * stopped), else on the next grid point.
- * State: in insert.c's SDRAM bank's spare tail (INS_OFFSET + 0x21800; both sides assert it).
+ * State: in the permanent block (dyn.h REPEAT_OFFSET, 0x800; until 0m.3 the insert bank's spare tail).
  * CPU (estimate): idle ~10 instructions a block; a held pad ~2 map calls + a message per block (~0.02 %); each repeat
  * costs what a tap on that pad costs.
  */
@@ -61,7 +61,7 @@ uint8_t *master_block(void);                                                   /
 #define CLOCK_SYNC   0x2c68                  /* external clock state (FUN_080696d8: param_1[0xb1a]) */
 #define CLOCK_RAW    0x30
 
-#define REPEAT_OFFSET (0x56800u + 0xb000u + 0x21800u)    /* insert.c's bank tail (it asserts its bank stays below) */
+#define REPEAT_OFFSET (0x56800u + 0x3c800u)    /* dyn.h's permanent block (SEQ 0m.4: was insert.c's bank tail) */
 #define DIVS 7
 static const uint16_t div_ticks[DIVS] = {960, 480, 320, 240, 160, 120, 80};
 static const char *const div_names[DIVS] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T"};

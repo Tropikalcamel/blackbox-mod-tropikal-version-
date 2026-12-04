@@ -17,3 +17,25 @@ master_info_thunk:
     pop     {r0, lr}
     ubfx    r2, r3, #4, #4
     bx      lr
+
+/*
+ * SEQ 0m.4 (dynmem.c, dyn.h): every preset load request - the five calls to PresetMgr's RequestPresetLoad
+ * FUN_08090b78 (r0 = PresetMgr 0x2401f508, r1 = the preset's path) - comes here first. dyn_release hands the mod's
+ * heap blocks back so the load meets the pool as stock would, and may skip a boot's load that keeps dying (the
+ * safety net): 0 = do not load. Without bank 2 the request goes straight through.
+ */
+    .global dyn_request_thunk
+    .thumb_func
+    .type dyn_request_thunk, %function
+dyn_request_thunk:
+    push    {r0, r1, r2, lr}
+    bl      b2_live
+    cbz     r0, 1f
+    bl      master_block
+    bl      dyn_release
+    cbz     r0, 2f
+1:  pop     {r0, r1, r2, lr}
+    ldr     ip, =0x08090b79
+    bx      ip
+2:  pop     {r0, r1, r2, pc}
+    .ltorg

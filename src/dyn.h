@@ -1,0 +1,83 @@
+/*
+ * The mod's SDRAM (SEQ 0m.4): a small permanent block at boot, the big buffers only while they are used.
+ *
+ * Why (2026-12-03): the firmware's one pool is 64 MB; permanent buffers bump up from the bottom (FUN_0804436c), the
+ * heap that holds samples grows down from the top (FUN_08044404, freed by FUN_08044470). When a request does not fit
+ * the firmware spins (b . at 0x0808a37c) and the window watchdog resets the unit ~10 s later. Up to 0m.3 the mod took
+ * ~978 KB permanently at boot; project "06 DISCOKIT" then came within 10 KB of the end while loading (SEQ MEM1 on the
+ * unit: lowest 10 / 46 KB, and a watchdog reset at 0x0808a37c), where stock keeps ~1 MB to spare.
+ *
+ * Now (dynmem.c):
+ *  - Permanent, at boot (master_alloc): only what is always in use, DYN_FIRST .. DYN_END below (~59 KB): the LFOs, the
+ *    S950 bank, note repeat, the clipper, the filter crossfade, the table below, the sequencer, the strips.
+ *  - From the sample heap, only while needed, and never while a preset loads:
+ *      Prism / Tape (Master FX is Prism or Tape), the pad inserts (a pad's Insert or Input is on), the stretch area
+ *      (a pad's Stretch is not Stock, or the Waveform / ChopShop screens ask), the EQ analyser (the EQ screen asks).
+ *    Taken only once no preset load is running, the heap has been still for ~1 s, and at least DYN_RESERVE stays free.
+ *    All of it is handed back just before every preset load (the load request hook), so a load meets the pool as
+ *    stock would, less the permanent ~59 KB.
+ *
+ * Addresses: master_block() still returns the base the offsets below are counted from ("PRISM_BYTES in" is where
+ * the old block's extras started), so every OFFSET keeps its 0x56800 + x form. The permanent block is the part from
+ * DYN_FIRST to DYN_END; the base itself is never dereferenced below DYN_FIRST.
+ */
+#ifndef DYN_H
+#define DYN_H
+#include <stdint.h>
+
+#define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
+#define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
+#define DYN_END       (DYN_ORIGIN + 0x46110u)      /* one past the last (keystrip.c's 0x2000 at 0x44110) */
+#define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
+
+/* the permanent block, low to high */
+#define DYN_STATE_OFFSET (DYN_ORIGIN + 0x37700u)   /* struct dyn_state, 0x100 */
+#define LFO_OFFSET       (DYN_ORIGIN + 0x37800u)   /* lfo.c, 0x1000 */
+#define S9_OFFSET        (DYN_ORIGIN + 0x38800u)   /* filter_dsp.c's S950 bank, hold stash, pad settings, meter, prof: 0x4000 */
+#define REPEAT_OFFSET    (DYN_ORIGIN + 0x3c800u)   /* repeat.c, 0x800 */
+#define CLIP_OFFSET      (DYN_ORIGIN + 0x3d000u)   /* comp.c's clipper, 0x100 */
+#define XF_OFFSET        (DYN_ORIGIN + 0x3d100u)   /* the filter's switch crossfade, 0x1000 */
+#define DYN_TABLE_OFFSET (DYN_ORIGIN + 0x3e100u)   /* 4 words: the heap blocks' addresses (0 = not held) */
+/* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x3000, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000 */
+
+/* the table's slots, and what each one holds */
+enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_SLOTS };
+#define DYN_PRISM_BYTES   0x56800u                 /* prism.c (Tape borrows it) */
+#define DYN_INSERT_BYTES  0x21800u                 /* insert.c's struct ins_bank */
+#define DYN_RTA_BYTES     0x10000u                 /* rta.h */
+#define DYN_STRETCH_BYTES 0x58000u                 /* stretch.c's STR_BYTES (it asserts) */
+
+#define DYN_RESERVE   0x100000u                    /* never take a block that would leave less than 1 MB free */
+
+/* Asks from screen code (set in the table's neighbour, dyn_state.want): the stretch area and the analyser are wanted
+   while their screens are up, not by a setting the audio task can read. */
+#define DYN_WANT(mem, slot) \
+    (((volatile struct dyn_state *)((mem) + DYN_STATE_OFFSET))->want |= 1u << (slot))
+
+struct dyn_state {
+    uint32_t magic;               /* DYN_MAGIC; 0 at every boot (master_alloc) */
+    volatile uint32_t blocks;     /* audio blocks run */
+    volatile uint32_t want;       /* bit per slot: a screen asked (DYN_WANT) */
+    volatile uint32_t unmet;      /* bit per slot: needed, but no room */
+    uint32_t heap_seen, still;    /* the heap's edge last block, and for how many blocks it has not moved */
+    uint32_t holdoff;             /* blocks before anything may be taken again (after a release) */
+    uint8_t loading_seen;         /* a preset load has been seen running since the last release */
+    uint8_t requests;             /* load requests this boot (the safety net acts on the first) */
+    uint8_t note;                 /* Tools: 'S' the boot's load was skipped (the safety net) */
+    uint8_t scan;                 /* pad scan position */
+    uint32_t pad_needs;           /* bit per slot, from the last full pad scan */
+    volatile uint32_t ask;        /* slot + 1: the audio task asks the GUI task to take that block (0 = nothing) */
+    volatile uint32_t frames;     /* GUI frames run (dyn_poll) */
+};
+#define DYN_MAGIC 0x314e5944u     /* "DYN1" */
+
+/* bank 2 (dynmem.c); bank 1 calls them only when b2_live() */
+void dyn_tick(uint8_t *mem);                       /* audio task, every block */
+int dyn_release(uint8_t *mem);                     /* before a preset load request: 0 = skip this load */
+char dyn_note(uint8_t *mem);                       /* Tools: 0, 'M' something needs memory it could not get, 'S' */
+void dyn_poll(uint8_t *mem);                       /* GUI task, every frame: takes the block the audio task asked for */
+
+/* bank 1 (master.c): a slot's block, or 0 */
+uint8_t *dyn_block(unsigned slot);
+
+#endif

@@ -13,13 +13,14 @@ mkdir -p out out/obj
 
 # The files that live in bank 2. Leaf DSP only: nothing the engine reaches before bank 2 has been checked, and
 # nothing holding state that bank 1 needs at boot.
-BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2 chop clipsel2 strip2 keystrip2"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
+BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2 chop clipsel2 strip2 keystrip2 od_dsp dynmem"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
 # BANK 2 IS FOR LEAF DSP ONLY. A function the firmware reaches through a patched call site must stay in bank 1,
 # or a bad bank 2 faults before anything can check it - which is how 3.2.m's first cut would have boot-looped.
 # munchi.o holds munchi_process, munchi_register, munchi_list and fx_screen_msg, all hooks, so it stays in bank 1;
 # 3.3.y split Munchi's engine out into munchi_dsp.cpp, which goes up.
 # seqcore: SEQ 0b.7, the sequencer timing core; seqmod.c keeps the hooks and calls it only when b2_live().
 BANK2_OBJS="out/munchi_dsp.o"
+[ "${MEM_DIAG:-0}" = 1 ] && BANK2_SRCS="$BANK2_SRCS memdiag"   # before B2_ID: its own bank 2 id
 
 # One id for both banks in a build, so bank 1 can tell a matching bank 2 from a stale one. It is a hash of the
 # bank 2 sources and the flags, NOT a timestamp: identical code has to give an identical id, or reflashing an
@@ -39,6 +40,8 @@ CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestandi
 [ "${USB_DIAG:-0}" = 1 ] && CFLAGS="$CFLAGS -DUSB_DIAG=1"
 # SLICE_DIAG=1: per-trigger rows for clip / slicer voices in SDRAM, read with measure/slice_diag.py (filter.c). Debug only.
 [ "${SLICE_DIAG:-0}" = 1 ] && CFLAGS="$CFLAGS -DSLICE_DIAG=1"
+# MEM_DIAG=1: diagnostic only - TOOLS shows the SDRAM pool's free span, its lowest since boot and the last boot's (memdiag.c, bank 2)
+[ "${MEM_DIAG:-0}" = 1 ] && CFLAGS="$CFLAGS -DMEM_DIAG=1"
 # RAM_SHOW=1: TOOLS shows the SDRAM pool (free / heap / permanent, MB) instead of the SD card's free space (cpu.c)
 [ "${RAM_SHOW:-0}" = 1 ] && CFLAGS="$CFLAGS -DRAM_SHOW=1"
 # SEQPROOF=1: the stage 0c.2 proof (seqproof.c); patch with the extra set `seqproof`

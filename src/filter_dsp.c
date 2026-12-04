@@ -177,7 +177,7 @@ void s950_read(float grid, const float *fir, int32_t base, float sgn, float gain
 unsigned s950_filter_count(float clock, unsigned index);
 void s950_filter(float *z, float **ch, int n, unsigned count);
 
-#define S9_OFFSET (0x56800u + 0x7000u)
+#define S9_OFFSET (0x56800u + 0x38800u)    /* dyn.h (SEQ 0m.4: was + 0x7000) */
 #define S9_SLOTS  256
 #define S9_MAGIC  0x53393530u    /* "S950" */
 struct s9_slot {

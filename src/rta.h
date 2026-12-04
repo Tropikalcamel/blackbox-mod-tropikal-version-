@@ -3,7 +3,6 @@
 #define RTA_H
 #include <stdint.h>
 
-#define RTA_OFFSET (0x56800u + 0x2d100u)                /* in master.c's SDRAM block, behind comp.c's clipper */
 #define RTA_BYTES  0x10000u
 #define RTA_N      2048                                 /* FFT length: 42.7 ms, 23.4 Hz a bin */
 #define RTA_COLS   320                                  /* one value per pixel column of the EQ graph */

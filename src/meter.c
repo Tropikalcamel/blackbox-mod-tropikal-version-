@@ -35,7 +35,7 @@ typedef void (*fill_fn)(const int32_t *rect, int colour, void *canvas);
 uint8_t *master_block(void);
 void bkp_enable(void);
 
-#define METER_OFFSET (0x56800u + 0x7000u + 0x3760u)    /* filter.c's S9_OFFSET + 0x3760: free up to 0x3800 */
+#define METER_OFFSET (0x56800u + 0x38800u + 0x3760u)    /* filter.c's S9_OFFSET + 0x3760: free up to 0x3800 */
 #define METER_MAGIC  0x4d455452u                        /* "RTEM" */
 
 struct meter_state {
