@@ -4,7 +4,10 @@
  *   ARP     tap: the arp on / off (lit while on). Long press: the arp strip, ARP | GTE | OCT | SPD (the type, gate,
  *           octaves and speed); ARP held there again: back.
  *   Latch   tap: on / off (lit): the keys let go keep playing (keystrip.c holds their key-ups back) until the next
- *           press after every key is up, or Latch off.
+ *           press after every key is up, or Latch off. SEQ 0n.2: with ARP off, Latch replays the held keys together
+ *           at its rate (the arp engine, type Chord), as a sample does not hold like a synth: long notes build a
+ *           drone. Long press: the rates' list (1/4, 1/2, 1 bar, 2 bars; 1/4 at boot; not saved). With ARP on the
+ *           arp steps the latched keys at its own SPD.
  *   Clear   tap: the sequence cleared, all four patterns (the SEQS page's CLR: stock snapshots it first; keystrip.c's
  *           ks_clr_gate lets stock's clear run from the Keys screens). Long press: that snapshot back (UNDO).
  *   Chords  tap = chord mode (the grid's squares named as chords, see "chord mode" below; knob 1 the inversion, knob
@@ -149,6 +152,11 @@ static const struct row {
     [ARP_D] = {"D", 0, 16, 0, SHOW_PLUS1},
 };
 
+/* SEQ 0n.2: Latch's repeat rates, as Step Len indices (stock's names: 0x080eca30) */
+static const uint8_t latch_rates[] = {6, 4, 3, 2};   /* 1/4, 1/2, 1 bar, 2 bars */
+#define LATCH_RATES ((int)(sizeof latch_rates / sizeof latch_rates[0]))
+#define T_CHORD_TYPE 13                           /* arp.c's Chord: every held note at once, each step */
+
 /* the arp setting a strip button stands for, on the strip showing */
 static int row_of(const struct keystrip *k, int p)
 {
@@ -209,7 +217,7 @@ static void chord_text(int r, char *s)
 
 static int count(const struct keystrip *k)
 {
-    return k->kind == KS_BOX_ARP ? rows[row_of(k, k->param)].count : k->shapes;
+    return k->kind == KS_BOX_ARP ? rows[row_of(k, k->param)].count : k->kind == KS_BOX_LATCH ? LATCH_RATES : k->shapes;
 }
 
 static void fill(struct keystrip *k)
@@ -230,6 +238,8 @@ static void fill(struct keystrip *k)
         if (r < n) {
             if (k->kind == KS_BOX_ARP)
                 value_text(row_of(k, k->param), r, s);
+            else if (k->kind == KS_BOX_LATCH)
+                s[put(s, 0, STEP_NAMES[latch_rates[r]])] = 0;
             else
                 chord_text(r, s);
         }
@@ -247,14 +257,14 @@ static void lights(struct keystrip *k)
         return;
     }
     strip_pressed(k->btn[KS_ARP], k->arp_on);
-    strip_pressed(k->btn[KS_LATCH], k->latch);
+    strip_pressed(k->btn[KS_LATCH], k->latch || k->kind == KS_BOX_LATCH);
     strip_pressed(k->btn[KS_CHORDS], k->chord_on || k->shape != 0 || k->kind == KS_BOX_CHORDS);
     k->lit_shape = k->shape;
 }
 
 static uint8_t *box_btn(struct keystrip *k)
 {
-    return k->btn[k->kind == KS_BOX_ARP ? k->param : KS_CHORDS];
+    return k->btn[k->kind == KS_BOX_ARP ? k->param : k->kind == KS_BOX_LATCH ? KS_LATCH : KS_CHORDS];
 }
 
 static void close_box(struct keystrip *k)
@@ -298,7 +308,7 @@ static void open_box(struct keystrip *k, int kind, int p)
     k->kind = (uint8_t)kind;
     k->param = (uint8_t)p;
     k->top = 0;
-    k->sel = kind == KS_BOX_CHORDS ? k->shape : k->arp[row_of(k, p)];
+    k->sel = kind == KS_BOX_CHORDS ? k->shape : kind == KS_BOX_LATCH ? k->latch_rate : k->arp[row_of(k, p)];
     fill(k);
     strip_box_show(k->box, box_btn(k), 1);
     lights(k);
@@ -643,6 +653,7 @@ static void build(struct keystrip *k, uint8_t *view)
     k->kind = KS_CLOSED;
     k->top = k->sel = 0;
     k->arp_on = k->latch = 0;
+    k->latch_rate = 0;                            /* 1/4 */
     k->arp_cell = 0;
     k->close = 0;
     k->pick = KS_NO_PICK;
@@ -763,6 +774,8 @@ static void row_tapped(struct keystrip *k, int r)
     if (k->kind == KS_BOX_CHORDS) {
         k->pick = (uint8_t)r;                     /* bank 1 hands it to chord.c */
         k->shape = (uint8_t)r;
+    } else if (k->kind == KS_BOX_LATCH) {
+        k->latch_rate = (uint8_t)r;
     } else {
         k->arp[row_of(k, k->param)] = (uint8_t)r;
         arp_save(k, row_of(k, k->param));
@@ -802,8 +815,13 @@ static void released(struct keystrip *k, uint8_t *view, int b, int held)
             arp_save(k, -1);
         }
         break;
-    case KS_LATCH:
-        k->latch ^= 1;
+    case KS_LATCH:                                /* tap: on / off; long press: the rates' box (again: shut) */
+        if (k->kind == KS_BOX_LATCH)
+            close_box(k);
+        else if (held)
+            open_box(k, KS_BOX_LATCH, 0);
+        else
+            k->latch ^= 1;
         break;
     case KS_CLEAR:
         post(view, held ? MSG_UNDO : MSG_CLEAR);
@@ -950,6 +968,16 @@ static void arp_publish(struct keystrip *k)
     a->live.arp[ARP_S_RATCH] = k->arp[ARP_RATCH];
     a->live.arp[ARP_S_CHANCE] = k->arp[ARP_CHANCE];
     a->live.arp[ARP_ON] = k->arp_on;              /* 0n.1: a pad's Keys too (saved only for a sequence) */
+    if (!k->arp_on && k->latch) {                 /* 0n.2, Latch alone: the held keys replay together at its rate */
+        a->live.n = a->live.d = 1;
+        a->live.arp[ARP_S_TYPE] = T_CHORD_TYPE;
+        a->live.arp[ARP_S_SPD] = latch_rates[k->latch_rate < LATCH_RATES ? k->latch_rate : 0];
+        a->live.arp[ARP_S_OCT] = 0;
+        a->live.arp[ARP_S_GATE] = 127;
+        a->live.arp[ARP_S_RATCH] = 0;
+        a->live.arp[ARP_S_CHANCE] = 10;
+        a->live.arp[ARP_ON] = 1;
+    }
 }
 
 /* one arp setting changed here: to the sequence (the app stores it in pattern A's store and tells the engine) */
@@ -1004,8 +1032,9 @@ int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
     int grid = k->mode == KS_MAIN && quiet && !piano(view) && !view[VIEW_SLICES];
     int scale = grid && knob == KNOB_NUMBER;
     int voice = grid && k->chord_on && (knob == KNOB_INV || knob == KNOB_VOICING);
-    int seq = piano(view) && (knob == KNOB_LENGTH || knob == KNOB_STEPMODE) && k->kind != KS_BOX_CHORDS;
-    if (!arp && !info && !scale && !voice && !seq && k->kind != KS_BOX_CHORDS)
+    int boxed = k->kind == KS_BOX_CHORDS || k->kind == KS_BOX_LATCH;   /* a main-strip list up: every knob scrolls it */
+    int seq = piano(view) && (knob == KNOB_LENGTH || knob == KNOB_STEPMODE) && !boxed;
+    if (!arp && !info && !scale && !voice && !seq && !boxed)
         return 0;
     if (info && k->kind != KS_NUMBER)
         open_number(k, k->info_number);
@@ -1063,6 +1092,8 @@ int ks_note_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg)
             k->shape = (uint8_t)s;
             lights(k);
         }
+    } else if (k->kind == KS_BOX_LATCH) {
+        k->latch_rate = (uint8_t)s;               /* taken as it turns */
     } else {
         if (k->arp[ARP_TYPE] != s) {
             k->arp[ARP_TYPE] = (uint8_t)s;        /* taken as it turns */

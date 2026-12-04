@@ -25,7 +25,8 @@ enum { KS_ARP, KS_LATCH, KS_CLEAR, KS_CHORDS };      /* the main strip */
 enum { KS_P_ARP, KS_P_GTE, KS_P_OCT, KS_P_SPD };     /* the arp strip (ARP held): its parameters */
 enum { KS_P_RATCH, KS_P_CHANCE };                  /* the INFO strip: its parameters */
 enum { KS_MAIN, KS_ARP_STRIP, KS_INFO_STRIP };
-enum { KS_CLOSED, KS_BOX_ARP, KS_BOX_CHORDS, KS_NUMBER, KS_READOUT };   /* KS_READOUT: the number box showing a
+enum { KS_CLOSED, KS_BOX_ARP, KS_BOX_CHORDS, KS_NUMBER, KS_READOUT, KS_BOX_LATCH };   /* KS_BOX_LATCH (0n.2): Latch's
+                                                              repeat rates */   /* KS_READOUT: the number box showing a
                                                               chord-mode knob's value for a moment */   /* KS_BOX_ARP: the arp types' list; KS_NUMBER: the number
                                                               box of the arp strip's GTE / OCT / SPD */
 
@@ -75,6 +76,9 @@ struct keystrip {
     /* SEQ 0n: whose arp settings arp[] / arp_on show: the sequence cell they were loaded from (0 = none yet). Each
        sequence keeps its own (seqmod.h, P_ARP_*, saved in pattern A's store); a change is posted to the app (0x6e). */
     uint16_t arp_cell;
+    /* SEQ 0n.2: Latch repeats its held keys (the arp engine, all of them together) at this rate, an index into
+       keystrip2.c's latch_rates (1/4, 1/2, 1 bar, 2 bars): a sample does not hold like a synth. Not saved. */
+    uint8_t latch_rate;
 };
 
 /* bank 2 (keystrip2.c), called by the bank-1 stand-ins only while b2_live() */

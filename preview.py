@@ -323,6 +323,13 @@ if __name__ == "__main__":
         shot(f"preview/keys-info-chance-{tag}.png", theme)
         key(0x0C)                                           # INFO again: the main strip
         g["tick"](21300)
+        g["tap"](1, 21400, held=600)                        # Latch held (0n.2): its repeat rates' list
+        shot(f"preview/keys-latch-rate-{tag}.png", theme)
+        g["msg"](2, g["ROW_ID"] + 2, 21500)                 # 1 bar picked: the list shuts
+        g["tap"](1, 21600)                                  # Latch tapped: on (lit)
+        g["tick"](21650)
+        shot(f"preview/keys-latch-on-{tag}.png", theme)
+        g["tap"](1, 21700)                                  # off again, as the shots after this were made
         g["tap"](3, 22000, held=600)                        # Chords held: the shapes' box
         shot(f"preview/keys-chords-{tag}.png", theme)
         g["tap"](3, 23000)

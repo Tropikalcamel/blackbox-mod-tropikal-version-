@@ -800,6 +800,45 @@ tap(0, 23100)
 tick(23120)
 on(62), off(62)
 check("ARP off: plain notes again", played == [("on", 62), ("off", 62)] and queued() == [], (played, queued()))
+
+# SEQ 0n.2: Latch alone repeats the held keys (a sample does not hold like a synth): the arp engine, type Chord, at
+# Latch's rate; long press Latch: the rates' list
+LBOX = KS + BOX
+setting = lambda: (e.r8(LIVE), list(bytes(e.uc.mem_read(LIVE + 1, 6))), e.r8(LIVE + 7), e.r8(LIVE + 8))
+tap(1, 23200)
+tick(23220)
+check("Latch on, ARP off: the arp engine runs as Latch's repeat: Chord, 1/4 (Step Len 6), OCT 0, GTE 127, no ratchets, 1:1",
+      setting() == (1, [13, 6, 0, 127, 0, 10], 1, 1), setting())
+e.uc.mem_write(KQ_W, bytes([0, 0]))
+played.clear()
+on(60), off(60)
+check("... a key pressed and let go: the arp's, held (it repeats), nothing to the engine",
+      played == [] and queued() == [(60, 1)], (played, queued()))
+on(64)
+check("... the next press after every key is up: the latched one lets go, the new one repeats",
+      played == [] and queued() == [(60, 1), (60, 0), (64, 1)], (played, queued()))
+off(64)
+tap(1, 23300, held=600)
+check("Latch held: the rates' list, 1/4 lit; Latch stays lit", not hidden(LBOX) and rows() == ["1/4", "1/2", "1 bar", "2 bars"]
+      and lit() == [0] and pressed(btn(1)), (rows(), lit()))
+msg(2, ROW_ID + 2, 23400)
+tick(23420)
+check("1 bar tapped: picked, the list shut, the repeat at 1 bar (Step Len 3)", hidden(LBOX) and setting()[1][1] == 3,
+      setting())
+tap(1, 23500, held=600)
+knob(K4, -400)
+tick(23520)
+check("the list again: knob 4 picks as it turns (1/2)", lit() == [1] and setting()[1][1] == 4, (lit(), setting()))
+tap(1, 23600, held=600)
+check("Latch held again: the list shut, Latch still on", hidden(LBOX) and pressed(btn(1)))
+tap(0, 23700)
+tick(23720)
+check("ARP on with Latch: the arp's own settings again (not Chord / the Latch rate)",
+      setting()[0] == 1 and setting()[1][:2] != [13, 4], setting())
+tap(0, 23800)
+tap(1, 23900)
+tick(23920)
+check("Latch off, ARP off: the arp engine off", setting()[0] == 0, setting())
 for a in (0x0804C61C, 0x0804C5D4):
     del e.stubs[a]
 
