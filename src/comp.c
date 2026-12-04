@@ -23,6 +23,7 @@
  */
 #include <stdint.h>
 #include "clip.h"
+#include "mix.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -60,6 +61,7 @@ typedef void (*store_add_fn)(void *store, int param, int value);
 #define PARAM_CLIP     0x1b2     /* how hard the mix is pushed into the clipper */
 #define PARAM_SHAPE    0x1b3     /* soft .. hard */
 #define PARAM_CLIPPER  0x1b4     /* Off, Clean, Diode */
+#define PARAM_HP_OUT   MIX_PARAM_PHONES   /* Phones Out (SEQ 0o, mix.h): what the phones jack plays */
 #define CLIP_OFFSET    (0x56800u + 0x3d000u)                 /* dyn.h's permanent block (SEQ 0m.4: was + 0x2d000) */
 uint8_t *master_block(void);
 
@@ -113,6 +115,9 @@ void comp_register(void *table, int param, int type, const char *label, int min,
     fw_register_list(table, PARAM_CLIPPER, "Clipper:", b2_present() ? clip_names : clip_names_none, CLIP_TYPES, "clipper");
     fw_register_num(table, PARAM_CLIP, TYPE_PCT, "Clip:", 0, 1000, "clipamount");
     fw_register_num(table, PARAM_SHAPE, TYPE_PCT, "Shape:", 0, 1000, "clipshape");
+    static const char *const hp_out_names[3] = {"Master", "Cue", "Out 4"};
+    fw_register_list(table, PARAM_HP_OUT, "Phones Out:", hp_out_names, 3, "hpout");
+    fw_register_num(table, MIX_PARAM_OUT4, 1, "Out 4 Pads:", 0, 0xffff, "out4pads");   /* on no page: mix.h */
 }
 
 /* Replaces the "Compressor defaults to 1" entry of the global settings defaults (bl @0x08094886): add ours after it. */
@@ -130,6 +135,7 @@ void comp_defaults(void *store, int param, int value)
     fw_store_add(store, PARAM_CLIPPER, CLIP_OFF);
     fw_store_add(store, PARAM_CLIP, 300);                    /* +5.4 dB into it once it is switched on */
     fw_store_add(store, PARAM_SHAPE, 800);                   /* mostly hard: rounded over the last fifth */
+    fw_store_add(store, PARAM_HP_OUT, 0);                    /* Master: the phones play what stock plays (82 of 96) */
 }
 
 /* Pad Overdrive is now a different circuit (od.c): its label on the pad page. */
@@ -260,4 +266,12 @@ int comp_process(int *obj, void *bufs)
     if (!next)
         return 1;
     return (*(chain_fn *)(*next + 0xc))(next, bufs);
+}
+
+/* The project's global cell defaults (kind 0x1f: tempo, swing, ...), its last entry (bl @0x08094500): then the Out 4
+   mask (SEQ 0o, mix.h), 8 of the cell's 64 */
+void mix_cell_defaults(void *store, int param, int value)
+{
+    fw_store_add(store, param, value);
+    fw_store_add(store, MIX_PARAM_OUT4, 0);
 }

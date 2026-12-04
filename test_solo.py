@@ -1,5 +1,9 @@
 """Run the patched image's solo code under Unicorn against a fake mixer view.
 
+SEQ 0o: the Mixer's Solo moved to bank 2 (mix2.c) behind solo.c's stand-ins, and MIX gained a Cue page (Mixer ->
+Mute -> Solo -> Cue -> Mixer). Bank 2 (out/bank2.bin) and the SDRAM block are loaded so b2_live() says yes; the
+last sections check the Cue page, the Mixer's cue dots, and stock's Mixer when bank 2 is not live.
+
 Real firmware runs for: cell set-unmuted (0x080a4f10), view set-mode (0x080b5e44), cell set-mode.
 Stubbed and recorded: post msg, hit-test, set-screen, fill, outline, original touch handlers.
 """
@@ -26,6 +30,17 @@ uc.mem_map(0x38800000, 0x1000)                    # backup SRAM + RCC: note repe
 uc.mem_map(0x58024000, 0x1000)
 uc.mem_write(RET, b"\x00\xbf\x00\xbf")
 uc.mem_write(STATE, b"\xa5" * 64)  # uninitialised RAM: ensure() must cope
+# bank 2: the payload this build linked. b2_live() (cpu.c: the pairing check, test_b2load.py / test_cpu.py) is stubbed
+# below with B2_LIVE, so the stand-ins can be run both ways.
+uc.mem_write(0x08100000, open("out/bank2.bin", "rb").read())
+from unicorn.arm_const import UC_ARM_REG_C1_C0_2, UC_ARM_REG_FPEXC
+uc.reg_write(UC_ARM_REG_C1_C0_2, 0xF << 20)            # FPU on (bank 2's code may use it)
+uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
+# master.c's SDRAM block (mix_state at MIX_OFFSET), its address in backup SRAM; not zeroed, as after a boot
+SDRAM, MIX = 0xC0000000, 0xC0000000 + 0x57800
+uc.mem_map(SDRAM, 0xA0000)
+uc.mem_write(MIX, b"\xa5" * 16)
+uc.mem_write(0x38800F70, struct.pack("<II", SDRAM, SDRAM ^ 0x5052534D))
 
 calls = []
 
@@ -75,6 +90,8 @@ stub(0x0808EA22, lambda: (calls.append(("fill", uc.reg_read(UC_ARM_REG_R1))), re
 stub(0x0808E994, lambda: (calls.append(("outline", uc.reg_read(UC_ARM_REG_R1))), ret()))
 stub(0x080B5F44, lambda: (calls.append(("orig_down",)), ret()))
 stub(0x080B5EBC, lambda: (calls.append(("orig_move",)), ret()))
+B2_LIVE = [1]
+stub(SYM["b2_live"], lambda: ret(B2_LIVE[0]))
 
 
 def on_code(uc, addr, size, _):
@@ -243,8 +260,13 @@ call("solo_set_mode", VIEW, 1)
 # Solo -> Mixer, and the move handler
 check("move in Solo is swallowed", call("solo_touch_move", VIEW, PT, 0) == [])
 set_screen(0x2F)
-check("MIX in Solo goes to Mixer (0x2e)", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2E)])
+check("MIX in Solo goes to Cue (0x2f again, Cue pending)", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2F)]
+      and rd8(MIX + 7) == 1)
+call("solo_set_mode", VIEW, 1)
+check("Cue page: Cue active, Solo not", rd8(MIX + 6) == 1 and rd8(STATE + 4) == 0 and rd8(MIX + 7) == 0)
+check("MIX in Cue goes to Mixer (0x2e)", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2E)])
 call("solo_set_mode", VIEW, 0)
+check("Cue disarmed on Mixer", rd8(MIX + 6) == 0)
 check("Solo disarmed on Mixer", rd8(STATE + 4) == 0)
 check("move on Mixer reaches the original handler", call("solo_touch_move", VIEW, PT, 0) == [("orig_move",)])
 c = call("solo_mute_fill", cell(0) + 4, 0xB, 0)
@@ -261,6 +283,118 @@ check("INFO path lands in Mute, not Solo", rd8(STATE + 4) == 0)
 # from another screen MIX goes to Mixer
 set_screen(0x02)
 check("MIX from Pads goes to Mixer", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2E)])
+
+# ---------------- Cue page (SEQ 0o, mix2.c) ----------------
+for i in range(16):
+    uc.mem_write(cell(i) + 0x189, b"\x01")
+    uc.mem_write(REC(i), b"\0")
+uc.mem_write(STATE + 12, b"\0\0\0\0")               # no solo set
+uc.mem_write(MIX, b"\xa5" * 16)                        # garbage, as after a boot
+set_screen(0x2E)
+call("solo_set_mode", VIEW, 0)
+check("mix state set up on the first show: magic, nothing cued", rd32(MIX) == 0x4D495831 and rd8(MIX + 4) == 0
+      and rd8(MIX + 5) == 0 and rd8(MIX + 6) == 0 and rd8(MIX + 7) == 0)
+check("Mixer -> Mute", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2F)])
+set_screen(0x2F)
+call("solo_set_mode", VIEW, 1)
+check("Mute -> Solo", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2F)] and rd8(STATE + 5) == 1)
+call("solo_set_mode", VIEW, 1)
+check("Solo -> Cue", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2F)])
+call("solo_set_mode", VIEW, 1)
+check("on the Cue page", rd8(MIX + 6) == 1 and rd8(STATE + 4) == 0)
+call("solo_set_mode", VIEW, 1)
+check("a re-show of the Cue page (same screen, mute mode) stays Cue (preview, 12-04: it fell back to Mute)",
+      rd8(MIX + 6) == 1 and rd8(STATE + 4) == 0)
+before = unmuted()
+c = touch(3)
+check("a tap cues the pad, posts nothing, stock's handler not reached", struct.unpack("<H", uc.mem_read(MIX + 4, 2))[0] == 0x0008
+      and not [x for x in c if x[0] in ("post", "orig_down")], (hex(struct.unpack("<H", uc.mem_read(MIX + 4, 2))[0]), c))
+touch(3)
+check("a second tap un-cues it", struct.unpack("<H", uc.mem_read(MIX + 4, 2))[0] == 0)
+touch(0)
+touch(9)
+cue = struct.unpack("<H", uc.mem_read(MIX + 4, 2))[0]
+check("several pads cued: 0 and 9", cue == 0x0201, hex(cue))
+check("cueing changes no mute", unmuted() == before)
+c = call("solo_mute_fill", cell(0) + 4, 0xB, 0)
+check("Cue page: a cued pad fills blue (5), no solo outline", c == [("fill", 5)], c)
+c = call("solo_mute_fill", cell(1) + 4, 0xC, 0)
+check("Cue page: an un-cued pad fills grey (9), muted or not", c == [("fill", 9)], c)
+check("move on the Cue page is swallowed", call("solo_touch_move", VIEW, PT, 0) == [])
+check("Cue -> Mixer", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2E)])
+set_screen(0x2E)
+call("solo_set_mode", VIEW, 0)
+check("Mixer: Cue page off, the cues kept", rd8(MIX + 6) == 0 and struct.unpack("<H", uc.mem_read(MIX + 4, 2))[0] == 0x0201)
+check("Mixer: a tap reaches stock's handler", touch(5) == [("orig_down",)])
+
+# the Mixer page's dots: a 4 x 4 fill at the cell's top-right for each cued pad with content
+rects = []
+stub(0x0808EA22, lambda: (rects.append((struct.unpack("<4i", uc.mem_read(uc.reg_read(UC_ARM_REG_R0), 16)),
+                                        uc.reg_read(UC_ARM_REG_R1))), ret()))
+for i in range(16):
+    uc.mem_write(cell(i) + 4, struct.pack("<4i", 32 + (i % 4) * 64, (i // 4) * 55, 64, 55))
+    uc.mem_write(cell(i) + 0x188, b"\x01")
+    uc.mem_write(cell(i) + 0x30, b"\0")
+uc.mem_write(cell(9) + 0x188, b"\0")                   # pad 9 is empty: no dot
+call("solo_dots", VIEW, 0x24051000)
+check("dots: one, on pad 0, at x + 56, 2 px under the top, 4 x 4, blue", rects == [((32 + 56, 55 - 2 - 4, 4, 4), 5)], rects)
+rects.clear()
+uc.mem_write(VIEW + 0x1E40, b"\x01")
+call("solo_dots", VIEW, 0x24051000)
+check("dots: on the Mute / Solo pages too (Roi, 12-04)", rects == [((32 + 56, 55 - 2 - 4, 4, 4), 5)], rects)
+uc.mem_write(VIEW + 0x1E40, b"\x00")
+stub(0x0808EA22, lambda: (calls.append(("fill", uc.reg_read(UC_ARM_REG_R1))), ret()))
+
+# the cues survive the cycle and come back on the Cue page
+for scr in (0x2F, 0x2F, 0x2F):
+    call("solo_mix_pressed", APP, 0x2E, 0, 0)
+    set_screen(scr)
+    call("solo_set_mode", VIEW, 1)
+check("back on the Cue page, cues as left", rd8(MIX + 6) == 1 and struct.unpack("<H", uc.mem_read(MIX + 4, 2))[0] == 0x0201)
+rects = []
+stub(0x0808EA22, lambda: (rects.append(uc.reg_read(UC_ARM_REG_R1)), ret()))
+call("solo_dots", VIEW, 0x24051000)
+check("dots: none on the Cue page (its cells are blue)", rects == [], rects)
+stub(0x0808EA22, lambda: (calls.append(("fill", uc.reg_read(UC_ARM_REG_R1))), ret()))
+call("solo_mix_pressed", APP, 0x2E, 0, 0)
+set_screen(0x2E)
+call("solo_set_mode", VIEW, 0)
+
+# a solo set alive: Mixer -> Solo -> Cue -> Mixer, and the solo's mutes stand on the Cue page
+call("solo_mix_pressed", APP, 0x2E, 0, 0)
+set_screen(0x2F)
+call("solo_mix_pressed", APP, 0x2E, 0, 0)
+call("solo_set_mode", VIEW, 1)
+touch(6)                                                 # solo pad 6
+held = unmuted()
+call("solo_mix_pressed", APP, 0x2E, 0, 0)
+call("solo_set_mode", VIEW, 1)
+check("Solo -> Cue with a set alive", rd8(MIX + 6) == 1 and rd8(STATE + 4) == 0)
+touch(1)
+check("cueing under a solo leaves the solo's mutes and set",
+      unmuted() == held and struct.unpack("<H", uc.mem_read(STATE + 12, 2))[0] == 0x40)
+call("solo_mix_pressed", APP, 0x2E, 0, 0)
+set_screen(0x2E)
+call("solo_set_mode", VIEW, 0)
+call("solo_mix_pressed", APP, 0x2E, 0, 0)
+set_screen(0x2F)
+call("solo_set_mode", VIEW, 1)
+check("Mixer -> Solo again while the set lives", rd8(STATE + 4) == 1 and rd8(MIX + 6) == 0)
+touch(6)                                                 # un-solo: mutes back
+call("solo_set_mode", VIEW, 0)
+set_screen(0x2E)
+
+# bank 2 not live (no matching BBEXTRA.BIN): stock's Mixer, no Solo, no Cue, no dots
+B2_LIVE[0] = 0
+check("no bank 2: MIX passes stock's screen through", call("solo_mix_pressed", APP, 0x2F, 0, 0) == [("screen", 0x2F)])
+set_screen(0x2F)
+check("no bank 2: MIX on Mute passes stock's choice (Mixer)", call("solo_mix_pressed", APP, 0x2E, 0, 0) == [("screen", 0x2E)])
+call("solo_set_mode", VIEW, 1)
+check("no bank 2: a tap on Mute reaches stock's handler", touch(2) == [("orig_down",)])
+check("no bank 2: fills pass through", call("solo_mute_fill", cell(0) + 4, 0xB, 0) == [("fill", 0xB)])
+check("no bank 2: no dots", call("solo_dots", VIEW, 0x24051000) == [])
+B2_LIVE[0] = 1
+call("solo_set_mode", VIEW, 0)
 
 # ---------------- Pads screen: MUTE / SOLO on a third knob position ----------------
 PADS, SLIDER, BUTTONS, PVT, MSG = 0x24040000, 0x24048000, 0x24049000, 0x2404A000, 0x2404B000
@@ -350,7 +484,8 @@ check("the press itself (before the click) is swallowed without acting", r == 0 
 r, c = button(0x1F3)
 check("RPT (was a blank button) is handled here and posts nothing to the app", r == 0 and c == [])
 r, c = button(0x1F4)
-check("the division button (0x1f4): handled here, its label rewritten (no SDRAM block in this harness: still 1/16)", r == 0 and c == [("label", 0x34, "1/16")], (r, c))
+check("the division button (0x1f4): handled here, its label rewritten (the harness has the SDRAM block since SEQ 0o:"
+      " 1/16 -> 1/16T)", r == 0 and c == [("label", 0x34, "1/16T")], (r, c))
 r, c = button(0x28)
 check("clipboard buttons go to the stock handler untouched", c == [("stock_child",)] and r == 1, (r, c))
 

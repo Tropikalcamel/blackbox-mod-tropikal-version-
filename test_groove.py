@@ -152,9 +152,9 @@ sites = {0x0805D238: "groove_s2t", 0x0805DC90: "groove_s2t", 0x0805DE58: "groove
 check("the player's three swing calls go to the groove functions",
       all(bl_target(a) == e.sym[n] & ~1 for a, n in sites.items()), {hex(a): hex(bl_target(a)) for a in sites})
 main = struct.unpack_from("<14H", fw, 0x080EED18 - 0x08040000)
-clock = struct.unpack_from("<6H", fw, 0x080EEDF0 - 0x08040000)
-check("Groove on the Clock tab after its four stock rows, not on Main (Main holds 12 rows at most: test_toolstabs.py)",
-      list(clock[:6]) == [0xEF, 0xF0, 0x10F, 0x110, 0x145, 0] and 0x145 not in main, ([hex(x) for x in main], [hex(x) for x in clock]))
+clock = struct.unpack_from("<9H", fw, 0x080EEDF0 - 0x08040000)
+check("Groove on the Clock tab after its four stock rows, then the metronome rows (SEQ 0o), not on Main (Main holds 12 rows at most: test_toolstabs.py)",
+      list(clock[:9]) == [0xEF, 0xF0, 0x10F, 0x110, 0x145, 0xCD, 0xF6, 0xF7, 0] and 0x145 not in main and 0xCD not in main, ([hex(x) for x in main], [hex(x) for x in clock]))
 regs = []
 e.stub(0x0808C0D8, lambda: regs.append((e.arg(1), e.cstr(e.arg(2)), [e.cstr(e.r32(e.arg(3) + 4 * i) & 0xFFFFFFFF)
                                                                       for i in range(e.r32(e.uc.reg_read(UC_ARM_REG_SP)))])))

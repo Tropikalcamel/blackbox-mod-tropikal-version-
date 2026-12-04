@@ -10,6 +10,7 @@
  * the ChopShop flag), Roll (any turn rolls new Find / Random chops; not stored) and Tempo (1/2, x1, x2 on the
  * detected tempo: kept in P_SEL_BEATS, unused on Slicer pads; a new sample or a mode change resets it). A new sample on a ChopShop pad keeps it ChopShop and chops it again.
  * CPU: none per audio block; UI events only.
+ * SEQ 0o: the set handler and the page builder moved to bank 2 (chopmode2.c), for room in bank 1.
  */
 #include <stdint.h>
 #include "chop.h"
@@ -110,9 +111,7 @@ const char *const chop_mode_names[7] = {
 };
 static const char *const type_names[9] = { "--", "Off", "1/4", "1/2", "Beat", "2 Beats", "Bar", "Find", "Random" };
 static const char *const tempo_names[3] = { "1/2", "x1", "x2" };
-/* the Tempo row's list position <-> the stored code (0 x1 so a fresh pad reads x1, 1 half, 2 double) */
-static int tempo_pos(int code) { return code == 1 ? 0 : code == 2 ? 2 : 1; }
-static int tempo_code(int pos) { return pos == 0 ? 1 : pos == 2 ? 2 : 0; }
+/* the Tempo row's list position <-> the stored code (0 x1 so a fresh pad reads x1, 1 half, 2 double): chopmode2.c */
 
 static int is_chop(const void *store)
 {
@@ -144,47 +143,18 @@ static void run_type(int q, int chop)                /* P_CHOP -> chop.c: 2..6 B
         chop_request(q, type == 6 ? CHOP_OP_FIND : CHOP_OP_RANDOM, 0, 64);   /* 64 chops (10-27; 32 since 10-25) */
 }
 
-/* The app's set handler for message 0x6e (BL @0x080a1be6): the Mode list positions, and our two rows. */
+/* The app's set handler for message 0x6e (BL @0x080a1be6): the Mode list positions, our rows, Out 4's Output.
+   Bank 2 (chopmode2.c) since SEQ 0o; without it, only the Mode list's positions (ChopShop is a plain Slicer then). */
+int chop_set_b2(struct str_bank *b, uint8_t *app, void *ref, int id, int value, int extra);
+int chop_pages_b2(uint8_t *app, void *ref, void *list, int page);
+
 int chop_set(uint8_t *app, void *ref, int id, int value, int extra)
 {
-    if (id == P_MODE) {
-        uint8_t *cell = fw_cell(app, ref);
-        int was = is_chop(cell), want = value == POS_CHOP;
-        if (cell)
-            fw_set(cell, P_CHOP, want ? (was ? fw_setting(cell, P_CHOP) : 1) : 0);   /* before stock: its re-send and
-                                                                                         redraw already see it */
-        int v = want ? MODE_SLICER : value > POS_CHOP ? value - 1 : value;
-        if (cell && want != was)
-            fw_set(cell, P_SEL_BEATS, 0);            /* the Tempo row's code (ChopShop) / the Clip selection's Beats:
-                                                        each mode's meaning stays its own */
-        int r = fw_set_param(app, ref, id, v, extra);
-        if (want && !was) {                          /* entering ChopShop: its defaults, through stock's own path */
-            fw_set_param(app, ref, P_LAUNCH, 1, extra);
-            fw_set_param(app, ref, P_SLICESYNC, 1, extra);
-            fw_set_param(app, ref, P_STRETCH, STRETCH_CYCLIC, extra);
-        }
-        return r;
-    }
-    if (id == P_CHOP_TEMPO) {                        /* store the code, then chop again at the corrected tempo */
-        uint8_t *cell = fw_cell(app, ref);
-        int r = fw_set_param(app, ref, id, value, extra);
-        if (is_chop(cell)) {
-            int old = fw_setting(cell, P_SEL_BEATS), now = tempo_code(value), chop = fw_setting(cell, P_CHOP);
-            fw_set(cell, P_SEL_BEATS, now);
-            if (now != old && chop >= 2 && !chop_retempo(pad_q(ref), old, now))
-                run_type(pad_q(ref), chop);          /* no detection to reuse: detect, which reads the new code */
-        }
-        return r;
-    }
-    if (id == P_CHOP && value < 1)
-        value = 1;                                   /* the Chop row never leaves ChopShop: the Mode list does that */
-    int r = fw_set_param(app, ref, id, value, extra);
-    if (id == P_CHOP || id == P_CHOP_ROLL) {
-        uint8_t *cell = fw_cell(app, ref);
-        if (is_chop(cell))
-            run_type(pad_q(ref), fw_setting(cell, P_CHOP));
-    }
-    return r;
+    if (b2_live())
+        return chop_set_b2(stretch_bank(), app, ref, id, value, extra);
+    if (id == P_MODE)
+        value = value == POS_CHOP ? MODE_SLICER : value > POS_CHOP ? value - 1 : value;
+    return fw_set_param(app, ref, id, value, extra);
 }
 
 /* the Mode popups' highlight: Waveform screen (BL @0x080a5a5a) and the pad view (BL @0x080b8aa2) */
@@ -198,38 +168,11 @@ int chop_show_pad(uint8_t *popup, int mode, int a, int b)
     return fw_popup_value(popup, pos_of(popup - 0xe3bc + 0x7d8, mode), a, b);
 }
 
-/* A row list (FUN_080a5038): u32 count, then 12-byte entries. Move the last k entries to the front, in order. */
-static void rows_to_front(uint32_t *list, unsigned k)
-{
-    unsigned n = list[0];
-    if (k == 0 || k >= n)
-        return;
-    uint32_t *e = list + 1;
-    for (unsigned t = 0; t < k; t++) {               /* k rotations by one entry: k is 2, n <= 47 */
-        uint32_t a = e[(n - 1) * 3], b = e[(n - 1) * 3 + 1], c = e[(n - 1) * 3 + 2];
-        for (unsigned i = n - 1; i > 0; i--) {
-            e[i * 3] = e[(i - 1) * 3];
-            e[i * 3 + 1] = e[(i - 1) * 3 + 1];
-            e[i * 3 + 2] = e[(i - 1) * 3 + 2];
-        }
-        e[0] = a; e[1] = b; e[2] = c;
-    }
-}
-
-/* the pad view's page builder (BL @0x080b8956): ChopShop's POS page gets Chop and Roll, at the TOP */
+/* the pad view's page builder (BL @0x080b8956): ChopShop's POS page gets Chop, Roll and Tempo at the top; an Out 4
+   pad's Output row. Bank 2 (chopmode2.c) since SEQ 0o. */
 int chop_pages(uint8_t *app, void *ref, void *list, int page)
 {
-    int r = fw_pages(app, ref, list, page);
-    uint8_t *cell = fw_cell(app, ref);
-    if (r && page == 1 && is_chop(cell)) {
-        unsigned before = *(uint32_t *)list;
-        fw_row_add(list, P_CHOP, fw_setting(cell, P_CHOP));
-        fw_row_add(list, P_CHOP_ROLL, 50);           /* mid-range: a 0..99 knob stops re-rolling at its ends, and
-                                                        every chop's rebuild (0x66) puts it back here */
-        fw_row_add(list, P_CHOP_TEMPO, tempo_pos(fw_setting(cell, P_SEL_BEATS)));
-        rows_to_front(list, *(uint32_t *)list - before);   /* the list is full at 47: then fewer (or none) were added */
-    }
-    return r;
+    return b2_live() ? chop_pages_b2(app, ref, list, page) : fw_pages(app, ref, list, page);
 }
 
 /* The pad view's per-frame tick (its vtable slot 0, 0x080f1284; Waveform's twin is sel_view_tick): on the POS page,

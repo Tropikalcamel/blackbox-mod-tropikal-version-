@@ -251,9 +251,10 @@ void insert_tick(void)
 /* insert_buf_a / _b: does this pad need its own mix buffer for an insert? No floating point in here: the thunks are
    entered with the caller's float registers live. */
 int meter_alive(void);          /* meter.c: the Mixer is showing (its meters need every pad in a buffer of its own) */
+int mix_buffer(const uint8_t *pad);      /* meter.c: a cued pad (SEQ 0o, the Cue page) needs a buffer of its own too */
 int insert_on(const uint8_t *pad)
 {
-    if (meter_alive())
+    if (meter_alive() || mix_buffer(pad))
         return 1;
     struct ins_bank *b = bank();
     if (!b)

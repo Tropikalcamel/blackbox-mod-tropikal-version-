@@ -16,6 +16,8 @@ PATCHES = [
     # mixer view vtable: touch down / touch move
     (0x080F0F20, word(0x080B5F45), word(sym["solo_touch_down"] | 1)),
     (0x080F0F24, word(0x080B5EBD), word(sym["solo_touch_move"] | 1)),
+    (0x080F0F40, word(0x080B5A4D), word(sym["solo_msg"] | 1)),          # Mixer messages (slot 12): the strip's buttons
+    (0x080F0F44, word(0x080B5C71), word(sym["solo_note"] | 1)),         # Mixer notifications (slot 13): knob 4 on Outs
     # Pads screen: a third position on the lower-right knob (Velocity slider / clipboard / MUTE + SOLO)
     (0x080B4704, bytes.fromhex("0221"), bytes.fromhex("0321")),                       # column stepper: 2 -> 3 positions
     (0x080B43A4, bytes.fromhex("42f65435" "3544"), bl(0x080B43A4, sym["pads_panels_thunk"]) + bytes.fromhex("1de7")),
@@ -33,4 +35,9 @@ PATCHES = [
     (0x08068C0E, bl(0x08068C0E, 0x0804DA6C), bl(0x08068C0E, sym["meter_add"])),
     (0x080F0F10, word(0x080B6601), word(sym["meter_view_tick"] | 1)),
     (0x080F0F14, word(0x080AEAF9), word(sym["meter_view_draw"] | 1)),
+    # the Cue page's audio (SEQ 0o, src/mix.h): the phones' left / right buffers just before stock's Headphone gain
+    (0x0804CEEA, bl(0x0804CEEA, 0x0805FD14), bl(0x0804CEEA, sym["mix_phones_l"])),
+    (0x0804CEF8, bl(0x0804CEF8, 0x0805FD14), bl(0x0804CEF8, sym["mix_phones_r"])),
+    # Out 4 (SEQ 0o): the project's global cell gets the Out 4 mask after its last stock default (0x8a)
+    (0x08094500, bl(0x08094500, 0x08093EF6), bl(0x08094500, sym["mix_cell_defaults"])),
 ]

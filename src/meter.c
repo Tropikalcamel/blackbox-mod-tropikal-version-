@@ -78,6 +78,71 @@ static struct meter_state *state(void)
 
 /* ---- audio ---- */
 
+/* ---- the Cue page's audio (SEQ 0o): stand-ins for bank 2 (mix2.c, see mix.h) ---- */
+#include "mix.h"
+int b2_live(void);
+void meter_peak(const uint8_t *pad, const int32_t *buf);
+
+static struct mix_state *mix_block(void)        /* the state's memory, set up or not (bank 2 sets it up) */
+{
+    if (!b2_live())
+        return 0;
+    uint8_t *mem = master_block();
+    return mem ? (struct mix_state *)(mem + MIX_OFFSET) : (struct mix_state *)0;
+}
+
+static struct mix_state *mix_state_live(void)
+{
+    struct mix_state *x = mix_block();
+    return x && x->magic == MIX_MAGIC ? x : (struct mix_state *)0;
+}
+
+/* meter_thunk.S: the pad's buffer on its way into the bus; the bus to add it to (0 = none) */
+uint8_t *mix_tap(const uint8_t *pad, uint8_t *bus, const int32_t *buf)
+{
+    meter_peak(pad, buf);
+    struct mix_state *x = mix_state_live();
+    return x ? mix2_tap(x, pad, bus, (const struct mix_bus *)buf) : bus;
+}
+
+/* insert.c's insert_on: a cued or Out 4 pad needs its own buffer, or stock renders it straight into the bus past the
+   tap */
+int mix_buffer(const uint8_t *pad)
+{
+    struct mix_state *x = mix_state_live();
+    if (!x || !x->own)
+        return 0;
+    uint32_t id = *(const uint32_t *)(pad + 0x18);
+    return ((x->own >> (((id >> 8) & 3u) * 4u + (id & 3u))) & 1u) != 0;
+}
+
+/* the phones' left / right buffer just before stock's Headphone gain (FUN_0805fd14 @0x0804ceea / 0x0804cef8) */
+typedef void (*gain_fn)(float *buf, int n, float gain);
+#define fw_gain ((gain_fn)FN(0x0805fd14))
+
+void mix_phones_l(float *buf, int n, float gain)
+{
+    struct mix_state *x = mix_block();
+    if (x)
+        mix2_phones(x, buf, n, 0);
+    fw_gain(buf, n, gain);
+}
+
+void mix_phones_r(float *buf, int n, float gain)
+{
+    struct mix_state *x = mix_block();
+    if (x)
+        mix2_phones(x, buf, n, 1);
+    fw_gain(buf, n, gain);
+}
+
+/* fxout.c's fxret_mix: an FX return set to Out 4 goes here while Phones Out is Out 4 (0: Out 1, as stock) */
+void *mix_out4(void)
+{
+    struct mix_state *x = mix_state_live();
+    return x && x->phones == PHONES_OUT4 ? &x->out4_bus : (void *)0;
+}
+
 /* insert.c's insert_on: while the Mixer shows, every pad gets its own mix buffer. Integer only (thunk context). */
 int meter_alive(void)
 {
@@ -157,9 +222,12 @@ static unsigned pixels(float p)
 }
 
 /* Mixer view vtable slot 0 (word @0x080f0f10): the per-frame tick. flags: {full, overlay} redraw wanted. */
+void solo_tick(uint8_t *view);                   /* solo.c */
+
 void meter_view_tick(uint8_t *view, uint8_t *flags)
 {
     fw_mixer_tick(view, flags);
+    solo_tick(view);                                 /* the strip under the Mixer (SEQ 0o, mix2.c) */
     struct meter_state *m = state();
     if (!m)
         return;
@@ -201,9 +269,12 @@ static int zone(unsigned px)
 }
 
 /* Mixer view vtable slot 1 (word @0x080f0f14): draw. dc: {full pass, overlay pass, ..., canvas @+4}. */
+void solo_dots(uint8_t *view, void *canvas);         /* solo.c -> mix2.c: the cue dots (SEQ 0o) */
+
 void meter_view_draw(uint8_t *view, uint8_t *dc)
 {
     fw_view_draw(view, dc);
+    solo_dots(view, *(void **)(dc + 4));                /* every pass, every page but Cue (mix2.c) */
     if (!dc[1] || view[VIEW_MUTEMODE])
         return;
     struct meter_state *m = state();
@@ -217,7 +288,7 @@ void meter_view_draw(uint8_t *view, uint8_t *dc)
                 continue;
             unsigned id = *(const uint16_t *)(cell + CELL_ID), q = ((id >> 4) & 3u) * 4u + (id & 3u);
             const int32_t *rect = (const int32_t *)(cell + 4);
-            int32_t x = rect[0] + STRIP_X, y = rect[1] + STRIP_Y;
+            int32_t x = rect[0] + STRIP_X, y = rect[1] + rect[3] - (54 - STRIP_Y);   /* 54: a stock cell; 46 under the strip */
             unsigned h = m->shown[q], hold = m->hold[q];
             bar(canvas, x, y, 0, h < GREEN_TO ? h : GREEN_TO, 11);
             bar(canvas, x, y, GREEN_TO, h < YELLOW_TO ? h : YELLOW_TO, 20);

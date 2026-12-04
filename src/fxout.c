@@ -6,6 +6,7 @@
  *   Level    -12 .. +12 dB (param 0x149, TYPE_DB, milli-dB), default +4 dB (picked in testing)
  *   Low Cut  Off, 30 .. 600 Hz, a 12 dB/oct high-pass on the wet only (param 0x14a), default Off
  *   Output   Out 1 / Out 2 / Out 3: which output the return is mixed into (param 0x148, 3.3.x), default Out 1 = stock.
+ *            SEQ 0o: Out 4 (3) is on the list while Tools > Phones Out is Out 4 (mix.h; mix2.c switches the list).
  *            The engine adds the delay's bus 10 and the reverb's bus 11 into Out 1's bus 0 (FUN_08053164 @0x08053506 /
  *            0x08053516, then the Master FX / compressor / clipper run on bus 0 only, then bus 0 / 1 / 2 go to
  *            Out 1 / 2 / 3 and all of them to Phones). fxret_mix adds it to bus 1 or 2 instead: such a return skips the
@@ -122,6 +123,7 @@ void fxout_defaults(void *store)
 /* fxret_thunk.S: replaces the engine's "Out 1 += this return" (FUN_0804da6c(out1, ret)); which = 0 delay, 1 reverb.
    bufs = the bus table stock's FUN_0805f37c takes. Audio task. */
 typedef void (*mix_fn)(void *dst, void *src);
+void *mix_out4(void);                                /* meter.c */
 typedef void *(*bus_fn)(void *bufs, int ch);
 #define fw_mix ((mix_fn)FN(0x0804da6c))
 #define fw_bus ((bus_fn)FN(0x0805f37c))
@@ -131,6 +133,10 @@ void fxret_mix(void *out1, void *ret, void *bufs, int which)
     void *to = out1;
     if ((dest == 1 || dest == 2) && bufs) {
         void *b = fw_bus(bufs, dest);
+        if (b)
+            to = b;
+    } else if (dest == 3) {                          /* Out 4 (SEQ 0o, mix.h): the phones, while Phones Out is Out 4 */
+        void *b = mix_out4();
         if (b)
             to = b;
     }
