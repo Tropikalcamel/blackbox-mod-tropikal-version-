@@ -538,13 +538,13 @@ SD = 0xC0000000
 wp.e.uc.mem_map(SD, 0xA0000)
 wp.e.w32(0x38800F70, SD)                                 # master.c's PRISM_MEM / PRISM_CHECK: master_block() = SD
 wp.e.w32(0x38800F74, SD ^ 0x5052534D)
-check("this image (no seqmod set) has no USER in stock's table: scales2.c must name the User slot itself",
+check("this image (no seqmod set) has nothing in stock's 24th slot: scales2.c builds Rast there and User at 32 itself",
       wp.e.r8(0x24015A38 + 23 * 0x1C) == 0)
 wp.e.stub(0x08093E9C, value=0x5B3)                       # the global settings read: userscale = Hijaz's notes
 wp.e.call("scales_poll", SD, count=5_000_000)
 del wp.e.stubs[0x08093E9C]
-for km, kr, name, mask in [(24, 3, "C Rast (8 notes)", 0xEB5), (27, 5, "D Bayati Shuri", 0x66D),
-                           (23, 3, "C User (set to Hijaz's notes)", 0x5B3)]:
+for km, kr, name, mask in [(23, 3, "C Rast (8 notes)", 0xEB5), (26, 5, "D Bayati Shuri", 0x66D),
+                           (32, 3, "C User, the last (set to Hijaz's notes)", 0x5B3)]:
     wp.song(km, kr)
     wp.m66(0)
     want = scale_list([30, 36, 43, 48, 60, 120], mask, (kr + 9) % 12)

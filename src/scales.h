@@ -10,9 +10,11 @@
  *
  * scales2.c (bank 2) builds the copy on the GUI task's first frame (theme.c) and keeps the User slot equal to the
  * global setting P_USERSCALE (settings.tml "userscale", a 12-bit note mask). Without bank 2 the copy is never
- * built: the Scale list still shows 33 names, but 24 .. 32 play as Chromatic (the lookup's stock fallback).
+ * built: the Scale list still shows 33 names; 23 plays Rast (keystrip.c scales_init fills stock's 24th slot with
+ * it), 24 .. 32 play as Chromatic (the lookup's stock fallback).
  *
- * Slots: 0 .. 22 stock, 23 User, 24 .. 32 the maqamat folded to 12 notes (Roi, 2026-12-04).
+ * Slots: 0 .. 22 stock, 23 .. 31 the maqamat folded to 12 notes (Roi, 2026-12-04), 32 User (Roi 2026-12-08: User
+ * last; 2a.2 had User at 23 and the maqamat at 24 .. 32, so a project saved there on one of them loads one off).
  */
 #ifndef SCALES_H
 #define SCALES_H
@@ -24,7 +26,8 @@
 #define SCALE_BYTES       0x1c
 #define SCALE_COUNT       0x10            /* the notes' count */
 #define SCALE_TAG         0x14            /* 4 letters and a 0 */
-#define SCALE_USER        23              /* the User slot (keystrip.c scales_init fills stock's own 24th) */
+#define SCALE_MAQAM       23              /* the first maqam slot (keystrip.c scales_init puts Rast in stock's 24th) */
+#define SCALE_USER        32              /* the User slot, last */
 #define SCALES_OFFSET     (0x56800u + 0x48110u)   /* dyn.h: the permanent block, 0x400 */
 #define SCALES_MAGIC      0x314c4353u     /* "SCL1" */
 #define P_USERSCALE       0x111           /* global setting: the User scale's notes, bit n = n semitones up */

@@ -351,11 +351,12 @@ if __name__ == "__main__":
         g["knob"](1, 400 * 3)                               # knob 2: row 4's voicing (Spread), its tag on the top row
         shot(f"preview/keys-chordmode-voicing-{tag}.png", theme)
         g["tick"](23200 + 1600)                             # the box shuts by itself
-        g["knob"](3, 400 * 22)                              # knob 3 from MAJ to USER (stage 2a: no longer the end)
+        e.call("scales_poll", g["KS"] - 0x56800 - 0x44110, count=5_000_000)   # 2a.3: User lives only in the 33-slot copy
+        g["knob"](3, 400 * 31)                              # knob 3 from MAJ to USER, the last (2a.3)
         e.call(0x080AD978, VIEW, count=200_000_000)
         g["tick"](24900)
         shot(f"preview/keys-chordmode-user-{tag}.png", theme)
-        g["knob"](3, -400 * 17)                             # back to Hijaz Kar (was Raga Bhairav)
+        g["knob"](3, -400 * 26)                             # back to Hijaz Kar (was Raga Bhairav)
         e.call(0x080AD978, VIEW, count=200_000_000)
         g["tick"](24920)
         shot(f"preview/keys-chordmode-hjkr-{tag}.png", theme)
@@ -370,7 +371,7 @@ if __name__ == "__main__":
         # pop-up and the header's tag for a few of the new names, then back to Hijaz Kar for the shots below
         e.call("scales_poll", g["KS"] - 0x56800 - 0x44110, count=5_000_000)
         t = 25100
-        for steps, name in ((18, "rast"), (5, "hijaz"), (-11, "phrygian"), (9, "bayatishuri"), (5, "suznak")):
+        for steps, name in ((17, "rast"), (5, "hijaz"), (-10, "phrygian"), (8, "bayatishuri"), (5, "suznak")):
             g["knob"](3, 400 * steps)
             e.call(0x080AD978, VIEW, count=200_000_000)
             g["msg"](1, 0xE7, t)
@@ -380,7 +381,7 @@ if __name__ == "__main__":
             e.uc.mem_write(VIEW + 0x4118 + 0x30, bytes([1]))
             g["tick"](t + 60)
             t += 100
-        g["knob"](3, -400 * 26)                             # Suznak (32) back to Hijaz Kar (6)
+        g["knob"](3, -400 * 25)                             # Suznak (31) back to Hijaz Kar (6)
         e.call(0x080AD978, VIEW, count=200_000_000)
         g["tick"](t)
         g["knob"](3, -400 * 3)                              # MIN again (from Hijaz Kar), as the shots after this were made

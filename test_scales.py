@@ -66,8 +66,9 @@ for at in (0x0806E8E0, 0x0806E930, 0x080ADA1E):
 
 # before scales2.c has built the copy: stock's table, stock's fallback
 check("no copy yet: id 3 is stock's slot 2 (Major Pent)", find(3) == STOCK(2), hex(find(3)))
-check("no copy yet: id 26 (Nahawand) is not there, slot 0 (Chromatic) as stock answers", find(26) == STOCK(0), hex(find(26)))
-check("no copy yet: id 24 is stock's 24th slot, scales_init's User", find(24) == STOCK(23))
+check("no copy yet: id 25 (Nahawand) is not there, slot 0 (Chromatic) as stock answers", find(25) == STOCK(0), hex(find(25)))
+check("no copy yet: id 24 is stock's 24th slot, scales_init's Rast (2a.3: was User)", find(24) == STOCK(23)
+      and notes(STOCK(23)) == [0, 2, 4, 5, 7, 9, 10, 11] and e.cstr(STOCK(23) + 0x14) == "RAST", notes(STOCK(23)))
 
 # scales_poll builds it
 e.call("scales_poll", SDRAM, count=5_000_000)
@@ -75,17 +76,18 @@ check("built: magic SCL1", e.r32(TABLE) == 0x314C4353, hex(e.r32(TABLE)))
 check("slots 0 .. 22: stock's bytes (Hijaz Kar's tag included)",
       all(bytes(e.uc.mem_read(SLOT(i), 0x1C)) == bytes(e.uc.mem_read(STOCK(i), 0x1C)) for i in range(23)))
 check("ids 1 .. 33 in order", [e.r8(SLOT(i)) for i in range(33)] == list(range(1, 34)))
-check("User (slot 23): Major while the setting is 0", notes(SLOT(23)) == [0, 2, 4, 5, 7, 9, 11] and e.cstr(SLOT(23) + 0x14) == "USER")
+check("User (slot 32, the last; Roi 2026-12-08): Major while the setting is 0", notes(SLOT(32)) == [0, 2, 4, 5, 7, 9, 11] and e.cstr(SLOT(32) + 0x14) == "USER")
 MAQAM = [("RAST", [0, 2, 4, 5, 7, 9, 10, 11]), ("NAHW", [0, 2, 3, 5, 7, 8, 10, 11]), ("BAYT", [0, 2, 3, 5, 7, 8, 9, 10]),
          ("BSHR", [0, 2, 3, 5, 6, 9, 10]), ("SABA", [0, 2, 3, 4, 7, 8, 10]), ("HJAZ", [0, 1, 4, 5, 7, 8, 10]),
          ("NKRZ", [0, 2, 3, 6, 7, 9, 10]), ("HUZM", [0, 1, 3, 4, 7, 8, 10]), ("SUZN", [0, 2, 4, 5, 7, 8, 11])]
-got = [(e.cstr(SLOT(24 + k) + 0x14), notes(SLOT(24 + k))) for k in range(9)]
-check("slots 24 .. 32: the maqamat as Roi listed them (plan doc 2a)", got == MAQAM, got)
-check("unused offsets past each count are 0", all(e.r8(SLOT(24 + k) + 1 + len(m[1])) == 0 for k, m in enumerate(MAQAM)))
+got = [(e.cstr(SLOT(23 + k) + 0x14), notes(SLOT(23 + k))) for k in range(9)]
+check("slots 23 .. 31: the maqamat as Roi listed them (plan doc 2a)", got == MAQAM, got)
+check("unused offsets past each count are 0", all(e.r8(SLOT(23 + k) + 1 + len(m[1])) == 0 for k, m in enumerate(MAQAM)))
 
 # stock's searches now read the copy
-check("FUN_0806e930: id 26 is Nahawand in the copy", find(26) == SLOT(25), hex(find(26)))
-check("FUN_0806e930: id 33 is Suznak", find(33) == SLOT(32))
+check("FUN_0806e930: id 25 is Nahawand in the copy", find(25) == SLOT(24), hex(find(25)))
+check("FUN_0806e930: id 32 is Suznak", find(32) == SLOT(31))
+check("FUN_0806e930: id 33 is User, the last", find(33) == SLOT(32) and e.cstr(SLOT(32) + 0x14) == "USER")
 check("FUN_0806e930: id 34 (none) answers slot 0 of the copy", find(34) == SLOT(0))
 e.w32(OUT + 4, 0)
 e.call(0x0806E8E0, OUT)
@@ -103,9 +105,9 @@ def notify(id_):
     return e.uc.reg_read(UC_ARM_REG_PC), seen
 
 
-pc, seen = notify(29)
-check("notification, id 29: Saba's tag to the widget at r4 + 0x4074, then on at 0x080ada46",
-      pc == 0x080ADA46 and seen == [(0x24070000 + 0x4074, SLOT(28) + 0x14)] and e.cstr(seen[0][1]) == "SABA", (hex(pc), seen))
+pc, seen = notify(28)
+check("notification, id 28: Saba's tag to the widget at r4 + 0x4074, then on at 0x080ada46",
+      pc == 0x080ADA46 and seen == [(0x24070000 + 0x4074, SLOT(27) + 0x14)] and e.cstr(seen[0][1]) == "SABA", (hex(pc), seen))
 pc, seen = notify(40)
 check("notification, id 40 (none): no tag update, on at 0x080ada46 (stock skips it the same way)", pc == 0x080ADA46 and seen == [])
 
@@ -114,13 +116,13 @@ for mask, want in ((0x5B3, [0, 1, 4, 5, 7, 8, 10]), (0x0FE, [0, 1, 2, 3, 4, 5, 6
                    (0x081, [0, 7]), (0, [0, 2, 4, 5, 7, 9, 11])):
     setting[0x111] = mask
     e.call("scales_poll", SDRAM, count=5_000_000)
-    check(f"User follows userscale {mask:#05x} (tonic always in, 0 = Major)", notes(SLOT(23)) == want
-          and all(e.r8(SLOT(23) + 1 + i) == 0 for i in range(len(want), 12)), notes(SLOT(23)))
-check("the copy's other slots are untouched by the User updates", got == [(e.cstr(SLOT(24 + k) + 0x14), notes(SLOT(24 + k))) for k in range(9)])
+    check(f"User follows userscale {mask:#05x} (tonic always in, 0 = Major)", notes(SLOT(32)) == want
+          and all(e.r8(SLOT(32) + 1 + i) == 0 for i in range(len(want), 12)), notes(SLOT(32)))
+check("the copy's other slots are untouched by the User updates", got == [(e.cstr(SLOT(23 + k) + 0x14), notes(SLOT(23 + k))) for k in range(9)])
 
 # without the copy again (a boot before the first frame): back to stock
 e.w32(TABLE, 0)
-check("magic cleared: id 26 answers stock's slot 0 again", find(26) == STOCK(0))
+check("magic cleared: id 25 answers stock's slot 0 again", find(25) == STOCK(0))
 check("master_alloc clears the table's magic at boot (its clear list holds 0x56800 + 0x48110)",
       "0x56800u + 0x48110u" in open("src/master.c").read())
 

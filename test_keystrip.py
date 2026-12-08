@@ -47,23 +47,23 @@ e.uc.mem_map(GUI, 0x80000)
 e.w32(0x2400008C, HEAP)
 e.w32(0x24000088, HEAP_END)
 e.call(word(0x080CAB64), count=50_000_000)             # the scale table (24 x 0x1c: id, offsets, count, name),
-                                                         # as the startup table builds it: stock's builder + USER
+                                                         # as the startup table builds it: stock's builder + RAST
 
 e.call(0x0808C158, struct.unpack_from("<I", img, 0x08097820 - 0x08040000)[0], count=200_000_000)
 SCALE = lambda i: 0x24015A38 + i * 0x1C
-check("the startup table's scale builder is ours (scales_init): stock's, then the USER scale",
+check("the startup table's scale builder is ours (scales_init): stock's, then RAST in the 24th slot",
       word(0x080CAB64) == e.sym["scales_init"] | 1)
-check("slot 24: USER, id 0x18, Major's notes until Settings edits them",
-      e.r8(SCALE(23)) == 0x18 and bytes(e.uc.mem_read(SCALE(23) + 1, 7)) == bytes([0, 2, 4, 5, 7, 9, 11])
-      and e.r8(SCALE(23) + 0x10) == 7 and e.cstr(SCALE(23) + 0x14) == "USER", e.cstr(SCALE(23) + 0x14))
+check("slot 24: RAST, id 0x18, its 8 notes (2a.3: User moved last, Rast took its place)",
+      e.r8(SCALE(23)) == 0x18 and bytes(e.uc.mem_read(SCALE(23) + 1, 8)) == bytes([0, 2, 4, 5, 7, 9, 10, 11])
+      and e.r8(SCALE(23) + 0x10) == 8 and e.cstr(SCALE(23) + 0x14) == "RAST", e.cstr(SCALE(23) + 0x14))
 check("Raga Bhairav renamed Hijaz Kar: HJKR, its notes kept (0 1 4 5 7 8 11)", e.cstr(SCALE(6) + 0x14) == "HJKR"
       and bytes(e.uc.mem_read(SCALE(6) + 1, 7)) == bytes([0, 1, 4, 5, 7, 8, 11]), e.cstr(SCALE(6) + 0x14))
 e.call(0x0808E2A4, 0x89)
 PARAM89 = (e.r32(0x2401F4FC) & 0xFFFFFFFF) + 0x89 * 0x1C
 scale_list = [e.cstr(e.r32(e.r32(PARAM89 + 8) + 4 * i) & 0xFFFFFFFF) for i in range(33)]
-check("the Scale setting lists 33 (stage 2a): ... Hijaz Kar ..., User at 23, the maqamat after it, Suznak last",
-      e.uc.reg_read(UC_ARM_REG_R0) == 33 and scale_list[6] == "Hijaz Kar" and scale_list[23] == "User"
-      and scale_list[24:] == ["Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz / Phr Dom", "Nikriz",
+check("the Scale setting lists 33 (stage 2a): ... Hijaz Kar ..., the maqamat at 23 .. 31, User last (Roi 2026-12-08)",
+      e.uc.reg_read(UC_ARM_REG_R0) == 33 and scale_list[6] == "Hijaz Kar" and scale_list[32] == "User"
+      and scale_list[23:32] == ["Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz / Phr Dom", "Nikriz",
                               "Huzam", "Suznak"]
       and scale_list[1] == "Major / Ajam" and scale_list[8] == "Gypsy/NawaAthar"
       and scale_list[18] == "Phrygian / Kurd" and scale_list[22] == "Locrian / Iraq"

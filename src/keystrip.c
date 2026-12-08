@@ -71,40 +71,41 @@ void kc_draw(uint8_t *cell, uint8_t *ctx)
 
 /* The USER scale (2026-12-03): stock's scale table has 24 slots and fills 23 (RAM 0x24015a38, 0x1c each: id + 0,
    semitone offsets + 1, count + 0x10, short name + 0x14; built at boot by the static initialiser FUN_0806e9dc, whose
-   entry in the startup table 0x080cab64 now points here). The 24th becomes USER, id 0x18 = the Scale setting's
-   value 23 + 1, its notes Major until Settings can edit them. Raga Bhairav (slot 6, 0 1 4 5 7 8 11) is renamed
-   Hijaz Kar / HJKR, the user's name for the same notes. The Scale setting (0x89) lists 24 names: patches/
-   seqmod.py gives its registration (0x0808ceb4) the count 24 and scale_names. */
+   entry in the startup table 0x080cab64 now points here). The 24th became USER in 0l; since 2a.3 (Roi 2026-12-08:
+   User last, scales.h) it is RAST, id 0x18 = the Scale setting's value 23 + 1, the first maqam, so without bank 2
+   value 23 still plays Rast; User (32) lives only in scales2.c's copy. Raga Bhairav (slot 6, 0 1 4 5 7 8 11) is
+   renamed Hijaz Kar / HJKR, the user's name for the same notes. The Scale setting (0x89) lists scale_names:
+   patches/seqmod.py gives its registration (0x0808ceb4) the count and the names. */
 typedef void (*init_fn)(void);
 #define fw_scales_build ((init_fn)FN(0x0806e9dc))
-#define SCALE_USER      ((uint8_t *)(0x24015a38u + 23 * 0x1c))
+#define SCALE_RAST      ((uint8_t *)(0x24015a38u + 23 * 0x1c))
 #define SCALE_HIJAZ_KAR ((uint8_t *)(0x24015a38u + 6 * 0x1c))
 
 /* Stage 2a (2026-12-04): 33 names. Stock scales that are the same notes as a maqam carry its name too (Roi), cut to the 15
-   characters the Scale pop-up shows after "Scale: " (Roi: Sikah dropped from Phrygian); 24 .. 32 are the maqamat
-   folded to 12 notes, built by scales2.c (scales.h). */
+   characters the Scale pop-up shows after "Scale: " (Roi: Sikah dropped from Phrygian); 23 .. 31 are the maqamat
+   folded to 12 notes, built by scales2.c (scales.h); User is last, 32 (Roi 2026-12-08). */
 const char *const scale_names[33] = {
     (const char *)0x080ce7e4, "Major / Ajam",         (const char *)0x080ce7f8, (const char *)0x080ce894,
     (const char *)0x080ce804, (const char *)0x080ce810, "Hijaz Kar",              (const char *)0x080ce82c,
     "Gypsy/NawaAthar",        (const char *)0x080ce840, (const char *)0x080ce848, (const char *)0x080ce854,
     (const char *)0x080ce860, (const char *)0x080ce868, (const char *)0x080ce874, (const char *)0x080ce880,
     (const char *)0x080ce890, (const char *)0x080ce89c, "Phrygian / Kurd",        (const char *)0x080ce8b0,
-    (const char *)0x080ce8b8, (const char *)0x080ce8c4, "Locrian / Iraq",         "User",
-    "Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz / Phr Dom", "Nikriz", "Huzam", "Suznak"};
+    (const char *)0x080ce8b8, (const char *)0x080ce8c4, "Locrian / Iraq",
+    "Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz / Phr Dom", "Nikriz", "Huzam", "Suznak", "User"};
 
 void scales_init(void)
 {
-    static const uint8_t notes[7] = {0, 2, 4, 5, 7, 9, 11};
-    uint8_t *s = SCALE_USER;
+    static const uint8_t notes[8] = {0, 2, 4, 5, 7, 9, 10, 11};
+    uint8_t *s = SCALE_RAST;
     fw_scales_build();
     s[0] = 0x18;
-    for (int i = 0; i < 7; i++)
+    for (int i = 0; i < 8; i++)
         s[1 + i] = notes[i];
-    s[0x10] = 7;
-    s[0x14] = 'U';
-    s[0x15] = 'S';
-    s[0x16] = 'E';
-    s[0x17] = 'R';
+    s[0x10] = 8;
+    s[0x14] = 'R';
+    s[0x15] = 'A';
+    s[0x16] = 'S';
+    s[0x17] = 'T';
     s[0x18] = 0;
     s = SCALE_HIJAZ_KAR;                          /* was RAGB */
     s[0x14] = 'H';
