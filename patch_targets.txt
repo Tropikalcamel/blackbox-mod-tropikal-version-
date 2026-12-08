@@ -298,6 +298,8 @@ seqmod 0x0806889c bl insert_run_b
 seqmod 0x08068b12 bl od_process_b
 seqmod 0x08068c0e bl meter_add
 seqmod 0x08068c6a bl sel_block
+seqmod 0x0806e8e6 bl scale_entry
+seqmod 0x0806e936 bl scale_entry
 seqmod 0x0807443e bl b2load_thunk
 seqmod 0x0807446e bl b2load_thunk
 seqmod 0x080744d8 bl b2load_thunk
@@ -402,6 +404,7 @@ seqmod 0x080ab028 bl cond_show
 seqmod 0x080ab044 bl ratchet_clear
 seqmod 0x080ab7b2 bl sp_title
 seqmod 0x080ab94a bl master_list
+seqmod 0x080ada20 bl scale_find
 seqmod 0x080ada8c bl chord_root_label
 seqmod 0x080ae178 bl chord_knob
 seqmod 0x080ae776 bl padsel_add_cell

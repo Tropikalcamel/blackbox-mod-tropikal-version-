@@ -106,9 +106,48 @@ PATCHES += [
     (0x080CAB64, word(0x0806E9DD), word(sym["scales_init"] | 1)),
     # SEQS CLR's screen gate: the Keys screens may clear too (keystrip.c ks_clr_gate; Z set = clear)
     (0x08098456, bytes.fromhex("00f5004393f8a43c2c2b"), bl(0x08098456, sym["ks_clr_gate"]) + bytes.fromhex("00bf00bf00bf")),
-    (0x0808CEB4, bytes([0x17, 0x23]), bytes([0x18, 0x23])),
+    (0x0808CEB4, bytes([0x17, 0x23]), bytes([0x21, 0x23])),        # stage 2a: 33 (was 24 with User)
     (0x0808D080, word(0x080EC894), word(sym["scale_names"])),        # its notifications
 ]
+
+# Stage 2a (src/scales.h): the scale table grows to 33 slots in SDRAM, whose address is only known at run time, so
+# stock's three searches of its 24-slot table are rewritten in place to call scales.c. Each keeps its own fallback:
+# FUN_0806e8e0 (id 1) and FUN_0806e930 (any id) answer slot 0 when the id is missing (scale_entry); the Scale
+# setting's notification skips its name update (scale_find, 0). Their literal words (0x0806e910, 0x0806e95c,
+# 0x080adaa4, 0x080adaa8) are left as they were and are no longer read. The table's builder (0x0806e9e6) still builds
+# stock's 24, which scales2.c copies.
+NOP = bytes.fromhex("00bf")
+
+
+def _site(at, old_hex, parts, size):
+    new = b""
+    for p in parts:
+        new += bl(at + len(new), sym[p]) if isinstance(p, str) else p
+    assert len(new) <= size and (size - len(new)) % 2 == 0, (hex(at), len(new))
+    return (at, bytes.fromhex(old_hex), new + NOP * ((size - len(new)) // 2))
+
+
+PATCHES += [
+    # FUN_0806e8e0(out): out[0] = the entry of id 1, out[1] = 0x50000
+    _site(0x0806E8E0, "dff82cc000236246c0f800c002e00133182b08d011781c320129f8d1c3ebc3030ceb830303604ff4a02343607047",
+          [bytes.fromhex("10b5" "0446" "0120"), "scale_entry",                    # push {r4, lr}; mov r4, r0; movs r0, #1
+           bytes.fromhex("2060" "4ff4a023" "6360" "10bd")], 0x2E),               # str r0, [r4]; mov.w r3, #0x50000; str r3, [r4, #4]; pop
+    # FUN_0806e930(out, id): out[0] = the entry of id (chord.c calls it too)
+    _site(0x0806E930, "00b5dff828e000237246c0f800e002e00133182b09d092f800c01c328c45f7d1c3ebc3030eeb8303036000bd",
+          [bytes.fromhex("10b5" "0446" "0846"), "scale_entry",                    # push {r4, lr}; mov r4, r0; mov r0, r1
+           bytes.fromhex("2060" "10bd")], 0x2C),                                  # str r0, [r4]; pop {r4, pc}
+]
+# the Scale setting's notification (FUN_080ad9c4's case 0x89): r5 = the value + 1; the entry's tag (+ 0x14) goes to
+# the widget at r4 + 0x4074 (bl 0x080a3dec), then on at 0x080ada46 either way
+_ada = bytes.fromhex("2846")                                                      # mov r0, r5
+_ada += bl(0x080ADA20, sym["scale_find"])
+_ada += bytes.fromhex("78b1")                                                     # cbz r0, 0x080ada46
+_ada += bytes.fromhex("00f11401" "44f27400" "2044")                               # add.w r1, r0, #0x14; movw r0, #0x4074; add r0, r4
+_ada += bl(0x080ADA30, 0x080A3DEC)
+_ada += bytes.fromhex("07e0")                                                     # b 0x080ada46
+assert len(_ada) == 0x18
+PATCHES.append((0x080ADA1E, bytes.fromhex("214b00211a78aa4204d001311c331829f8d109e0c1ebc1011c4b03eb810144f274002044f6f7d3f9"),
+                _ada + NOP * 8))
 # ... and the Mode Matrix: SEQS on the SEQS page opens stock's settings list as the 16 sequences' roles
 PATCHES += [
     (0x080A3292, bl(0x080A3292, 0x0809EAEC), bl(0x080A3292, sym["sp_seqs"])),          # the SEQS button

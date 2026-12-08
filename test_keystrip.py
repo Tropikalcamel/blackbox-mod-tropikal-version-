@@ -60,10 +60,16 @@ check("Raga Bhairav renamed Hijaz Kar: HJKR, its notes kept (0 1 4 5 7 8 11)", e
       and bytes(e.uc.mem_read(SCALE(6) + 1, 7)) == bytes([0, 1, 4, 5, 7, 8, 11]), e.cstr(SCALE(6) + 0x14))
 e.call(0x0808E2A4, 0x89)
 PARAM89 = (e.r32(0x2401F4FC) & 0xFFFFFFFF) + 0x89 * 0x1C
-scale_list = [e.cstr(e.r32(e.r32(PARAM89 + 8) + 4 * i) & 0xFFFFFFFF) for i in range(24)]
-check("the Scale setting lists 24: ... Hijaz Kar ..., User last",
-      e.uc.reg_read(UC_ARM_REG_R0) == 24 and scale_list[6] == "Hijaz Kar" and scale_list[23] == "User"
-      and scale_list[:2] == ["Chromatic", "Major"], (e.uc.reg_read(UC_ARM_REG_R0), scale_list))
+scale_list = [e.cstr(e.r32(e.r32(PARAM89 + 8) + 4 * i) & 0xFFFFFFFF) for i in range(33)]
+check("the Scale setting lists 33 (stage 2a): ... Hijaz Kar ..., User at 23, the maqamat after it, Suznak last",
+      e.uc.reg_read(UC_ARM_REG_R0) == 33 and scale_list[6] == "Hijaz Kar" and scale_list[23] == "User"
+      and scale_list[24:] == ["Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz / Phr Dom", "Nikriz",
+                              "Huzam", "Suznak"]
+      and scale_list[1] == "Major / Ajam" and scale_list[8] == "Gypsy/NawaAthar"
+      and scale_list[18] == "Phrygian / Kurd" and scale_list[22] == "Locrian / Iraq"
+      and scale_list[0] == "Chromatic", (e.uc.reg_read(UC_ARM_REG_R0), scale_list))
+check("every scale name fits the Scale pop-up: 15 characters after \"Scale: \" (Roi, 2026-12-04)",
+      all(len(n) <= 15 for n in scale_list), [n for n in scale_list if len(n) > 15])
 e.call(0x080AE1A0, VIEW, count=200_000_000)
 e.call(0x080AD978, VIEW, count=200_000_000)
 e.uc.mem_write(VIEW + 0x4148, bytes([1]))               # keys view: knobs active (test_chord.py)

@@ -45,6 +45,7 @@
  * piano's keys, laid out 182 tall by stock on every scroll, are fitted above it each frame.
  * Bank 2: calls only the firmware and strip2.c (strip.h under STRIP_B2). GUI task.
  */
+#include "scales.h"
 #include "keystrip.h"
 #include "seqmod.h"                               /* SEQ 0n: P_ARP_*, the arp's settings per sequence */
 
@@ -361,9 +362,13 @@ static const char *const voicing_tags[5] = {"Cls", "Dr2", "Opn", "Spr", "Shl"};
 enum { Q_MAJ, Q_MIN, Q_DIM, Q_AUG, Q_OTHER };
 #define NAME_FITS 6                               /* small letters a square holds */
 
+/* stage 2a: the 33-slot copy in the same block as k (scales.h) once scales2.c has built it, else stock's 24 */
 static const uint8_t *scale_of(const struct keystrip *k, int *n)
 {
-    const uint8_t *e = SCALES + (k->scale_now < SCALE_TABLE ? k->scale_now : 0) * SCALE_SIZE;
+    const struct scales *s = (const struct scales *)((const uint8_t *)k - (0x56800u + 0x44110u) + SCALES_OFFSET);
+    int big = s->magic == SCALES_MAGIC;
+    const uint8_t *t = big ? s->e[0] : SCALES;
+    const uint8_t *e = t + (k->scale_now < (big ? SCALE_SLOTS : SCALE_TABLE) ? k->scale_now : 0) * SCALE_SIZE;
     *n = e[0x10];
     return e + 1;
 }

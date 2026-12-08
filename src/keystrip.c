@@ -80,13 +80,17 @@ typedef void (*init_fn)(void);
 #define SCALE_USER      ((uint8_t *)(0x24015a38u + 23 * 0x1c))
 #define SCALE_HIJAZ_KAR ((uint8_t *)(0x24015a38u + 6 * 0x1c))
 
-const char *const scale_names[24] = {
-    (const char *)0x080ce7e4, (const char *)0x080ce7f0, (const char *)0x080ce7f8, (const char *)0x080ce894,
+/* Stage 2a (2026-12-04): 33 names. Stock scales that are the same notes as a maqam carry its name too (Roi), cut to the 15
+   characters the Scale pop-up shows after "Scale: " (Roi: Sikah dropped from Phrygian); 24 .. 32 are the maqamat
+   folded to 12 notes, built by scales2.c (scales.h). */
+const char *const scale_names[33] = {
+    (const char *)0x080ce7e4, "Major / Ajam",         (const char *)0x080ce7f8, (const char *)0x080ce894,
     (const char *)0x080ce804, (const char *)0x080ce810, "Hijaz Kar",              (const char *)0x080ce82c,
-    (const char *)0x080ce838, (const char *)0x080ce840, (const char *)0x080ce848, (const char *)0x080ce854,
+    "Gypsy/NawaAthar",        (const char *)0x080ce840, (const char *)0x080ce848, (const char *)0x080ce854,
     (const char *)0x080ce860, (const char *)0x080ce868, (const char *)0x080ce874, (const char *)0x080ce880,
-    (const char *)0x080ce890, (const char *)0x080ce89c, (const char *)0x080ce8a4, (const char *)0x080ce8b0,
-    (const char *)0x080ce8b8, (const char *)0x080ce8c4, (const char *)0x080ce8cc, "User"};
+    (const char *)0x080ce890, (const char *)0x080ce89c, "Phrygian / Kurd",        (const char *)0x080ce8b0,
+    (const char *)0x080ce8b8, (const char *)0x080ce8c4, "Locrian / Iraq",         "User",
+    "Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz / Phr Dom", "Nikriz", "Huzam", "Suznak"};
 
 void scales_init(void)
 {

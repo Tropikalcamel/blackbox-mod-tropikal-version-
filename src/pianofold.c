@@ -25,6 +25,7 @@
  * Cost: nothing on the audio side. GUI: a list rebuild (128-pitch bitmap + stock's 512 note slots) only when stock
  * asks for one (+ 0xb44c: note adds, refresh) or the moved note's pitch has no row; a few compares per frame.
  */
+#include "scales.h"
 #include <stdint.h>
 
 #define FN(addr) ((addr) | 1u)
@@ -93,12 +94,16 @@ typedef void (*memset_fn)(void *dst, int c, uint32_t n);
 #define ID_NOTES   0x7e0
 #define ID_SCALE   0x7e1
 
-/* Pitch classes of each keymode above its root, bit n = n semitones: stock's table (FUN_0806e9dc builds it in RAM at
-   boot from code immediates; test_pianofold.py runs that and compares). */
-static const uint16_t scale_mask[23] = {
-    0xfff, 0xab5, 0x295, 0x5ad, 0x4a9, 0x4e9, 0x9b3, 0x9cb, 0x9cd, 0x575, 0x4a5, 0x1a3,
-    0x8b1, 0x555, 0xb6d, 0x9ad, 0xaad, 0x6ad, 0x5ab, 0xad5, 0x6b5, 0x5ad, 0x56b,
-};
+/* Pitch classes of a keymode above its root, bit n = n semitones. Stage 2a: read from the scale table in use
+   (scales.c: the 33-slot copy, or stock's 24), so User and the maqamat fold too; was a copy of stock's 23. */
+static unsigned scale_mask(unsigned mode)
+{
+    const uint8_t *e = scale_entry(mode + 1);         /* id = the setting's value + 1 */
+    unsigned m = 0;
+    for (int i = 0; i < e[SCALE_COUNT] && i < 12; i++)
+        m |= 1u << (e[1 + i] % 12);
+    return m;
+}
 
 static unsigned song(unsigned param)
 {
@@ -129,7 +134,7 @@ void pf_build(uint8_t *roll)
         }
         if (roll[FOLD_SCALE]) {
             unsigned mode = song(P_KEYMODE), root = (song(P_KEYROOT) + 9) % 12;
-            unsigned mask = scale_mask[mode < 23 ? mode : 0];
+            unsigned mask = scale_mask(mode);
             for (int p = MIN_BASE; p < TOP; p++)
                 if (mask >> ((p + 12 - root) % 12) & 1 && !bm[p]) {
                     bm[p] = 2;

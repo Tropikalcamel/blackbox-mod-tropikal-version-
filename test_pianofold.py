@@ -59,6 +59,7 @@ def store(at, arr, entries):
 class World:
     def __init__(self, image):
         self.e = e = Emu(image, "out/cave.elf")
+        self.scales_boot = struct.unpack_from("<I", open(image, "rb").read(), 0x080CAB64 - 0x08040000)[0]
         for a in (0x38800000, 0x58024000):
             e.uc.mem_map(a, 0x1000)
         self.msgs, self.log, self.ev, self.seqtype = [], [], [], 1
@@ -107,7 +108,8 @@ class World:
     def reset(self, events, keymode=1, keyroot=3, seqtype=1):
         e = self.e
         e.uc.mem_write(0x24000000, self.snap)
-        global w
+        e.call(self.scales_boot, count=50_000_000)   # stage 2a: the fold reads the scale table in RAM (scale_entry),
+        global w                                      # which the snapshot wipes: the startup table's builder again
         w = self
         store(SEQ_CELL, ARR, [(0x88, 1), (0x86, 16)])            # Step Mode (note times = steps x 960), 16 steps
         store(SONG, ARR + 0x40, [(0x89, keymode), (0x8A, keyroot)])
@@ -307,9 +309,12 @@ for km in range(23):
                 m |= 1 << s
             derived.append(m)
             break
-ours = list(struct.unpack_from("<23H", img, sym["scale_mask"] - B))
-check("our 23 scale masks (flash) = the table stock's FUN_0806e9dc builds in RAM at boot (Chromatic .. Locrian)",
-      ours == derived == MASKS, (ours, derived))
+# stage 2a: pianofold.c no longer keeps its own copy (scale_mask reads the table in use through scale_entry); the
+# fold checks below run against stock's table here (no 33-slot copy built: scale_entry's fallback)
+check("stock's FUN_0806e9dc builds the 23 masks the fold checks below expect (Chromatic .. Locrian)",
+      derived == MASKS, derived)
+check("pianofold.c reads the masks from the table (no 23-entry copy: User and the maqamat fold too)",
+      "static const uint16_t scale_mask[" not in open("src/pianofold.c").read() and "scale_entry" in sym)
 
 # ---------------------------------------------------------------------------------------------- above 96 in stock
 NOTES = [(0, 1, 36, 11), (2, 1, 43, 12), (4, 1, 48, 13), (6, 1, 60, 14), (8, 1, 30, 15), (10, 1, 120, 16)]
@@ -528,6 +533,24 @@ for km, kr, name in [(3, 0, "A minor (keyroot 0 = A)"), (17, 5, "D Dorian"), (2,
     want = scale_list([30, 36, 43, 48, 60, 120], MASKS[km], (kr + 9) % 12)
     check(f"... {name}: picked up at the next refresh, list = its pitches + the notes", wp.lst() == want,
           (wp.lst()[:12], want[:12]))
+# stage 2a: with scales2.c's 33-slot copy built, User and the maqamat fold too (scale_entry reads the copy)
+SD = 0xC0000000
+wp.e.uc.mem_map(SD, 0xA0000)
+wp.e.w32(0x38800F70, SD)                                 # master.c's PRISM_MEM / PRISM_CHECK: master_block() = SD
+wp.e.w32(0x38800F74, SD ^ 0x5052534D)
+check("this image (no seqmod set) has no USER in stock's table: scales2.c must name the User slot itself",
+      wp.e.r8(0x24015A38 + 23 * 0x1C) == 0)
+wp.e.stub(0x08093E9C, value=0x5B3)                       # the global settings read: userscale = Hijaz's notes
+wp.e.call("scales_poll", SD, count=5_000_000)
+del wp.e.stubs[0x08093E9C]
+for km, kr, name, mask in [(24, 3, "C Rast (8 notes)", 0xEB5), (27, 5, "D Bayati Shuri", 0x66D),
+                           (23, 3, "C User (set to Hijaz's notes)", 0x5B3)]:
+    wp.song(km, kr)
+    wp.m66(0)
+    want = scale_list([30, 36, 43, 48, 60, 120], mask, (kr + 9) % 12)
+    check(f"... {name}: from the 33-slot table, list = its pitches + the notes", wp.lst() == want,
+          (wp.lst()[:12], want[:12]))
+wp.e.w32(0x38800F74, 0)                                  # master_block() = 0 again: stock's table for what follows
 wp.song(0, 3)
 wp.m66(0)
 L = wp.lst()

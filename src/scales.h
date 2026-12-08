@@ -1,0 +1,49 @@
+/*
+ * Stage 2a: the scale table grows from stock's 24 slots to SCALE_SLOTS (2026-12-04).
+ *
+ * Stock keeps its table at RAM 0x24015a38, 24 slots of 0x1c (id + 0 = slot + 1, semitone offsets + 1, count + 0x10,
+ * a 4-letter tag + 0x14), built at boot by FUN_0806e9dc; stock's RAM right after it (0x24015cd8 ..) is in use, so it
+ * cannot grow in place. The new table is a copy in master.c's permanent SDRAM block (SCALES_OFFSET), whose address
+ * is only known at run time. So stock's three searches of the table (FUN_0806e8e0, FUN_0806e930 and the Scale
+ * setting's notification at 0x080ada1e) are rewritten in place (patches/seqmod.py) to call scale_entry / scale_find
+ * (scales.c, bank 1), which read the copy when its magic is there and stock's table otherwise.
+ *
+ * scales2.c (bank 2) builds the copy on the GUI task's first frame (theme.c) and keeps the User slot equal to the
+ * global setting P_USERSCALE (settings.tml "userscale", a 12-bit note mask). Without bank 2 the copy is never
+ * built: the Scale list still shows 33 names, but 24 .. 32 play as Chromatic (the lookup's stock fallback).
+ *
+ * Slots: 0 .. 22 stock, 23 User, 24 .. 32 the maqamat folded to 12 notes (Roi, 2026-12-04).
+ */
+#ifndef SCALES_H
+#define SCALES_H
+#include <stdint.h>
+
+#define SCALE_STOCK       ((uint8_t *)0x24015a38u)
+#define SCALE_STOCK_SLOTS 24
+#define SCALE_SLOTS       33
+#define SCALE_BYTES       0x1c
+#define SCALE_COUNT       0x10            /* the notes' count */
+#define SCALE_TAG         0x14            /* 4 letters and a 0 */
+#define SCALE_USER        23              /* the User slot (keystrip.c scales_init fills stock's own 24th) */
+#define SCALES_OFFSET     (0x56800u + 0x48110u)   /* dyn.h: the permanent block, 0x400 */
+#define SCALES_MAGIC      0x314c4353u     /* "SCL1" */
+#define P_USERSCALE       0x111           /* global setting: the User scale's notes, bit n = n semitones up */
+#define USERSCALE_MAJOR   0xab5
+
+struct scales {
+    uint32_t magic;                       /* SCALES_MAGIC once built; master_alloc clears it at every boot */
+    uint16_t user;                        /* the mask the User slot was last built from */
+    uint16_t spare;
+    uint8_t e[SCALE_SLOTS][SCALE_BYTES];
+};
+_Static_assert(sizeof(struct scales) <= 0x400, "dyn.h gives the scale table 0x400");
+
+/* bank 1 (scales.c) */
+const uint8_t *scale_table(int *slots);   /* the table in use and its slot count */
+const uint8_t *scale_find(unsigned id);   /* the slot with this id, or 0 */
+const uint8_t *scale_entry(unsigned id);  /* ... or slot 0 (Chromatic), stock's fallback */
+void scales_register(void *table);     /* comp.c's registration hook: P_USERSCALE */
+void scales_defaults(void *store);
+/* bank 2 (scales2.c) */
+void scales_poll(uint8_t *mem);           /* GUI task, every frame: build once, then follow P_USERSCALE */
+#endif

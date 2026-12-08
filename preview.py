@@ -351,7 +351,7 @@ if __name__ == "__main__":
         g["knob"](1, 400 * 3)                               # knob 2: row 4's voicing (Spread), its tag on the top row
         shot(f"preview/keys-chordmode-voicing-{tag}.png", theme)
         g["tick"](23200 + 1600)                             # the box shuts by itself
-        g["knob"](3, 400 * 30)                              # knob 3 to the end of the list: USER
+        g["knob"](3, 400 * 22)                              # knob 3 from MAJ to USER (stage 2a: no longer the end)
         e.call(0x080AD978, VIEW, count=200_000_000)
         g["tick"](24900)
         shot(f"preview/keys-chordmode-user-{tag}.png", theme)
@@ -366,6 +366,23 @@ if __name__ == "__main__":
         e.uc.mem_write(VIEW + 0x4118 + 0x30, bytes([1]))     # the list shut again
         g["tick"](24990)
         g["tap"](3, 25000)                                  # chord mode off
+        # stage 2a: the 33-slot table (scales2.c builds it on the GUI task's first frame; here by hand), the Scale
+        # pop-up and the header's tag for a few of the new names, then back to Hijaz Kar for the shots below
+        e.call("scales_poll", g["KS"] - 0x56800 - 0x44110, count=5_000_000)
+        t = 25100
+        for steps, name in ((18, "rast"), (5, "hijaz"), (-11, "phrygian"), (9, "bayatishuri"), (5, "suznak")):
+            g["knob"](3, 400 * steps)
+            e.call(0x080AD978, VIEW, count=200_000_000)
+            g["msg"](1, 0xE7, t)
+            g["msg"](2, 0xE7, t + 20)
+            g["tick"](t + 40)
+            shot(f"preview/keys-2a-{name}-{tag}.png", theme)
+            e.uc.mem_write(VIEW + 0x4118 + 0x30, bytes([1]))
+            g["tick"](t + 60)
+            t += 100
+        g["knob"](3, -400 * 26)                             # Suznak (32) back to Hijaz Kar (6)
+        e.call(0x080AD978, VIEW, count=200_000_000)
+        g["tick"](t)
         g["knob"](3, -400 * 3)                              # MIN again (from Hijaz Kar), as the shots after this were made
         e.call(0x080AD978, VIEW, count=200_000_000)
         e.uc.mem_write(VIEW + 0x1FB0 + 0x96, bytes([0]))     # the grid icon top left (a toggle): the pad overlay

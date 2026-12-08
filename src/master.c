@@ -495,7 +495,7 @@ void master_alloc(int *line, int floats)
         static const uint32_t clear[] = {DYN_STATE_OFFSET, LFO_OFFSET, S9_OFFSET, CLIP_OFFSET, DYN_TABLE_OFFSET,
                                          DYN_TABLE_OFFSET + 4, DYN_TABLE_OFFSET + 8, DYN_TABLE_OFFSET + 12,
                                          0x56800u + 0x3e110u, 0x56800u + 0x3f110u, 0x56800u + 0x42110u, 0x56800u + 0x44110u,
-                                         0x56800u + 0x46110u};
+                                         0x56800u + 0x46110u, 0x56800u + 0x48110u};   /* + scales2.c's magic */
         for (unsigned i = 0; i < sizeof clear / sizeof clear[0]; i++)
             *(volatile uint32_t *)(mem + clear[i]) = 0;      /* seqmod, pianostrip, seqpage, keystrip, arp: built again */
     }

@@ -73,6 +73,8 @@ void theme_defaults(void *store);
 void groove_register(void *table);
 void groove_defaults(void *store);
 void seqmod_register(void *table);
+void scales_register(void *table);
+void scales_defaults(void *store);
 void master_fx(float bpm, float *l, float *r, int n);
 int master_on(void);
 void lfo_tempo(float bpm);
@@ -105,6 +107,7 @@ void comp_register(void *table, int param, int type, const char *label, int min,
     groove_register(table);
     theme_register(table);
     seqmod_register(table);                                  /* seqmod.c: Ratio N / D on the sequence settings page */
+    scales_register(table);                                  /* scales.c: the User scale (stage 2a) */
     static const char *const clip_names[CLIP_TYPES] = {"Off", "Clean", "Diode"};
     static const char *const clip_names_none[CLIP_TYPES] = {"Off", "---", "---"};   /* clip.c is in bank 2 (3.3.y) */
     fw_register_list(table, PARAM_CLIPPER, "Clipper:", b2_present() ? clip_names : clip_names_none, CLIP_TYPES, "clipper");
@@ -123,6 +126,7 @@ void comp_defaults(void *store, int param, int value)
     preroll_defaults(store);
     groove_defaults(store);
     theme_defaults(store);
+    scales_defaults(store);
     fw_store_add(store, PARAM_CLIPPER, CLIP_OFF);
     fw_store_add(store, PARAM_CLIP, 300);                    /* +5.4 dB into it once it is switched on */
     fw_store_add(store, PARAM_SHAPE, 800);                   /* mostly hard: rounded over the last fifth */
