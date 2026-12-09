@@ -3,7 +3,7 @@
 Real firmware runs for: fxout.c's fxret_mix, mix2_out_set, mix2_pages, meter_add (the thunk), mix_tap, meter_peak, mix2_tap, stock's bus add FUN_0804da6c (copy into an
 empty bus, add otherwise), mix_phones_l / _r, mix2_phones, insert_on, against the patched image and bank 2.
 Stubbed: the Headphone gain FUN_0805fd14 (recorded: what the buffer holds when stock scales it).
-Checked: Out 4: both Output lists get "Out 4" while Phones Out is Out 4 and lose it after; a Phones Out change clears
+Checked: Out 4: both Output lists get Out 4 ("Out4" pads, "Out 4" FX) while Phones Out is Out 4 and lose it after; a Phones Out change clears
 the Out 4 mask and any FX return on Out 4; mix2_out_set stores Out1 + the mask bit; the pad page shows Out 4; an Out 4
 pad skips its bus and reaches the phones with an FX return set to Out 4; with Phones Out not Out 4, a project's Out 4
 pad and return play on Out 1.
@@ -244,7 +244,7 @@ phones_out(OUT4)
 phones(main_l, main_r)
 check("Phones Out Out 4: the pad Output list gets Out 4 (10), the FX Output list too (4)",
       e.r32(REG + 0x95 * 28 + 0xC) == 10 and e.r32(REG + 0x148 * 28 + 0xC) == 4
-      and e.cstr(u32(u32(REG + 0x95 * 28 + 8) + 36)) == "Out 4" and e.cstr(u32(u32(REG + 0x148 * 28 + 8) + 12)) == "Out 4"
+      and e.cstr(u32(u32(REG + 0x95 * 28 + 8) + 36)) == "Out4" and e.cstr(u32(u32(REG + 0x148 * 28 + 8) + 12)) == "Out 4"
       and u32(u32(REG + 0x95 * 28 + 8)) == 0x080CC468)
 check("Phones Out Out 4: a change from Cue clears the earlier Out 4 settings (the delay's return back to Out 1)",
       get(FXC, 0x148) == 0 and get(GCELL, 0x13E) == 0)

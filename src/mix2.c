@@ -15,7 +15,7 @@
  *
  * Out 4 (Phones Out = Out 4): a pad whose Output is Out 4 leaves Out 1 .. 3 at the same tap and goes into the Out 4 bus,
  * which the phones play; an FX return set to Out 4 goes there too (fxout.c's fxret_mix, through meter.c's mix_out4).
- * "Out 4" is on the two Output lists only while Phones Out is Out 4: block_end points the registry at our longer lists
+ * Out 4 is on the two Output lists ("Out4" on the pad's, "Out 4" on the FX returns') only while Phones Out is Out 4: block_end points the registry at our longer lists
  * then. The pad's own Output stays Out1; the mask of Out 4 pads is a setting of the project's global cell (mix.h).
  *
  * GUI task and audio task (marked). Every firmware call goes through an absolute address; nothing in the cave is
@@ -401,9 +401,11 @@ uint8_t *mix2_tap(struct mix_state *m, const uint8_t *pad, uint8_t *bus, const s
 
 /* the registry entry of a list parameter (FUN_0808c0a8: 28 bytes an id at *0x2401f4fc; names + 8, count + 0xc) */
 #define REGISTRY   (*(uint8_t *volatile *)0x2401f4fcu)
-#define OUT4_NAME  "Out 4"
+#define OUT4_NAME  "Out4"                        /* the pad list and the Outs page: stock's Out1, Out2 ... */
+#define OUT4_FX    "Out 4"                       /* the FX returns' list: fxout.c's Out 1, Out 2, Out 3 */
 
-static void list_switch(const char **mine, const char *const **orig, uint32_t *count, unsigned id, unsigned n, int on)
+static void list_switch(const char **mine, const char *const **orig, uint32_t *count, unsigned id, unsigned n,
+                        const char *last, int on)
 {
     uint8_t *t = REGISTRY;
     if (!t)
@@ -418,7 +420,7 @@ static void list_switch(const char **mine, const char *const **orig, uint32_t *c
             return;                                  /* not the list we know: leave it */
         for (unsigned i = 0; i < n; i++)
             mine[i] = (*names)[i];
-        mine[n] = OUT4_NAME;
+        mine[n] = last;
         *orig = *names;
         *count = n;
         *names = mine;
@@ -450,8 +452,8 @@ static void block_end(struct mix_state *m)
     int ph = fw_setting(MIX_SETTINGS, MIX_PARAM_PHONES);
     if (ph != m->phones_seen) {
         int on = ph == PHONES_OUT4;
-        list_switch(m->pad_names, &m->pad_orig, &m->pad_count, P_OUTBUS, OUTBUS_OUT4, on);
-        list_switch(m->fx_names, &m->fx_orig, &m->fx_count, P_FX_DEST, FX_DEST_OUT4, on);
+        list_switch(m->pad_names, &m->pad_orig, &m->pad_count, P_OUTBUS, OUTBUS_OUT4, OUT4_NAME, on);
+        list_switch(m->fx_names, &m->fx_orig, &m->fx_count, P_FX_DEST, FX_DEST_OUT4, OUT4_FX, on);
         if (m->phones_seen != 0xff)
             out4_clear();
         m->phones_seen = (uint8_t)ph;
@@ -533,12 +535,16 @@ void mix2_pages(const void *ref, uint32_t *list)
 
 /* A Mixer cell (stock, 63 x 54, rows at y 1, 56, 111, 166; y goes up) and the four widgets in it, by the offset of
    their rects: its background, the name, the level, a third label. Shortened to 46 high, rows at y 33 + 47 k, so the
-   strip (y 0 .. 32) fits under them; what sits 8 px or more above a cell's bottom moves down with its top. */
+   strip (y 0 .. 32) fits under them. The widgets keep stock's offsets from the cell's bottom (pan bar 1 .. 10,
+   level 11 .. 27), but the name drops 2 (29 .. 45 -> 27 .. 43): at stock's its letters (rows 31 .. 44) touched the
+   cell's top edge and the outlines; now 29 .. 42, two rows clear of the level's letters (13 .. 26) and of the top
+   (Roi, 2026-12-09). Only the full-height ones (the background) are shortened. */
 #define CELL_H_STOCK 54
 #define CELL_H_STRIP 46
 #define ROW_PITCH    47
 #define ROW_BASE     (STRIP_H + 1)
 static const uint16_t cell_kids[4] = {0x40, 0x74, 0xcc, 0x124};
+static const int8_t cell_drop[4] = {0, 2, 0, 0};      /* the name label, down 2 */
 
 static void shorten(uint8_t *view)
 {
@@ -550,8 +556,7 @@ static void shorten(uint8_t *view)
         int32_t y = ROW_BASE + (int32_t)(i / 4) * ROW_PITCH;
         for (unsigned k = 0; k < 4; k++) {
             int32_t *kr = (int32_t *)(c + cell_kids[k]);
-            int32_t rel = kr[1] - r[1];
-            kr[1] = y + (rel >= 8 ? rel - 8 : rel);
+            kr[1] = y + (kr[1] - r[1]) - cell_drop[k];
             if (kr[3] == CELL_H_STOCK)
                 kr[3] = CELL_H_STRIP;
         }
@@ -719,6 +724,8 @@ void mix2_tick(volatile struct solo_state *s, struct mix_state *m, uint8_t *view
     if (m->ui_view != view) {
         strip_buttons(view, btn, 4, MIX_STRIP_ID, strip_names);
         strip_place(btn, 4, 0, 0);
+        for (int k = 0; k < 4; k++)
+            strip_front(view, btn[k]);               /* appended they draw first: stock's side panels covered their ends */
         shorten(view);
         m->ui_view = view;
         m->lit = 0xff;
