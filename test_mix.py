@@ -13,8 +13,11 @@ pads add; the phones hear only the cue bus while a pad is cued (silence when the
 when none is; a mono pad reaches both phones channels; the bus is emptied after the right channel; insert_on gives a
 cued pad its own buffer off the Mixer; nothing happens without the mix state or without bank 2; the two phones hooks
 and the meter hooks are in the image.
-NOT run: the engine's block on the unit (that 0x0804ceea / 0x0804cef8 really carry the phones L / R, read from the
-disassembly and JOEBOX 1's USB recordings), how it sounds (Roi's ear), the CPU on the unit.
+Also (0o.2): the phones hooks sit on the render's Headphone gain (0x08053afa / 0x08053b0a), read from stock's code:
+their s0 is engine + 0x28d64, which the engine's Headphone (0xba) case sets; 0o.1's sites (0x0804ceea / 0x0804cef8)
+carry the calibration gain instead, so Cue / Out 4 ignored the Headphone volume on the unit.
+NOT run: the engine's block on the unit (that the buffers really carry the phones L / R, read from the disassembly and
+JOEBOX 1's USB recordings), how it sounds (Roi's ear), the CPU on the unit.
 """
 import struct
 import sys
@@ -28,7 +31,7 @@ e = Emu(IMG, "out/cave.elf")
 fw = open(IMG, "rb").read()
 e.uc.mem_map(0x38800000, 0x1000)
 e.uc.mem_map(0x58024000, 0x1000)
-e.uc.mem_map(0xC0000000, 0xA0000)
+e.uc.mem_map(0xC0000000, 0xB0000)
 BLOCK = 0xC0000000
 MIX = BLOCK + 0x56800 + 0x48f10                        # mix.h MIX_OFFSET: dyn.h's permanent block, after the U Scale editor
 CB = MIX + 12                                          # mix_state.cue_bus (after magic, cue, flags, cue_live)
@@ -160,6 +163,18 @@ check("phones: only the cue bus, before the Headphone gain", l == ramp and r == 
 check("the cue bus is empty after the right channel", e.r8(CB + 16) == 1 and e.r32(CB + 4) == 0)
 l, r, g = phones(main_l, main_r)
 check("a pad cued but silent this block: the phones are silent, not the main mix", l == [0.0] * N and r == [0.0] * N)
+
+# ---- a cued pad that is also muted stays silent in the phones (Roi 2026-12-09) ----
+# Stock's mute zeroes the pad's voices before the bus add, so its buffer reaches the tap marked silent.
+# The tap must not add a silent buffer to the cue bus, so a muted+cued pad is silent in the phones.
+cue(0x0001)
+stock_bus()
+pad(0, 0, ramp, neg)
+e.uc.mem_write(PBUF + 16, bytes([1]))                    # silent flag set, as stock's mute delivers it
+tap()
+check("muted+cued: a silent (muted) buffer is not added to the cue bus", e.r8(CB + 16) == 1)
+l, r, g = phones(main_l, main_r)
+check("muted+cued: the phones are silent, not the main mix", l == [0.0] * N and r == [0.0] * N)
 
 # ---- two cued pads add; a mono pad reaches both sides ----
 cue(0x0021)                                              # pads 0 and 5 (row 1, col 1)
@@ -375,9 +390,27 @@ e.meter_up()
 sys.path.insert(0, "patches")
 sys.argv = ["x"]
 import solo  # noqa: E402
-want = {0x0804CEEA: "mix_phones_l", 0x0804CEF8: "mix_phones_r"}
+want = {0x08053AFA: "mix_phones_l", 0x08053B0A: "mix_phones_r"}
 ok = all(fw[a - 0x08040000: a - 0x08040000 + len(new)] == new for a, old, new in solo.PATCHES if a in want)
-check("the phones hooks @0x0804ceea / 0x0804cef8 are in the image", ok and sum(a in want for a, _, _ in solo.PATCHES) == 2)
+check("the phones hooks @0x08053afa / 0x08053b0a are in the image", ok and sum(a in want for a, _, _ in solo.PATCHES) == 2)
+
+# where the Headphone volume is (0o.2, Roi on the unit: the phones' volume did nothing on Cue / Out 4), from stock's code
+stock = open("firmware/BLACKBOX-3.1.9.bin", "rb").read()
+h16 = lambda a: struct.unpack_from("<H", stock, a - 0x08040000)[0]
+w32 = lambda a: struct.unpack_from("<I", stock, a - 0x08040000)[0]
+check("stock: the engine's global-setting switch sends Headphone (0xba = 0xb4 + 6) to the case @0x080523e2",
+      h16(0x080522E6) == 0x3BB4 and w32(0x080522F4 + 6 * 4) == 0x080523E3, hex(w32(0x080522F4 + 24)))
+check("...which keeps its gain at engine + 0x28d64 (the literal @0x080524c8; Out 1..3 Vol at + 0x28d68 ..)",
+      h16(0x080523F6) == 0x4B34 and w32(0x080524C8) == 0x28D64 and w32(0x080524C4) == 0x28D68)
+check("stock: the render loads that gain (addw r6, r5, #0xd64; vldr s0, [r6]) for both calls we hook",
+      stock[0x08053AEE - 0x08040000: 0x08053AF2 - 0x08040000] == bytes.fromhex("05f66456")
+      and h16(0x08053AF6) == 0xED96 and h16(0x08053AFE) == 0xED96
+      and stock[0x08053AFA - 0x08040000: 0x08053AFE - 0x08040000] == bytes.fromhex("0cf00bf9"))   # bl FUN_0805fd14
+check("stock: 0o.1's sites (0x0804ceea / 0x0804cef8) take s0 from engine + 0x9014, the calibration FUN_0804c1a4 copies",
+      h16(0x0804CEDE) == 0xED94 and h16(0x0804C1B4) == 0xF249)
+check("this image leaves 0o.1's sites stock (the calibration gain is stock's again)",
+      fw[0x0804CEEA - 0x08040000: 0x0804CEEE - 0x08040000] == stock[0x0804CEEA - 0x08040000: 0x0804CEEE - 0x08040000]
+      and fw[0x0804CEF8 - 0x08040000: 0x0804CEFC - 0x08040000] == stock[0x0804CEF8 - 0x08040000: 0x0804CEFC - 0x08040000])
 
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)

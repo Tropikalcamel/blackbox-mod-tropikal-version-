@@ -34,7 +34,7 @@ GUI = 0x24100000
 VIEW = GUI + 0x1000                                       # the Mixer view (stock's lives in the GUI object)
 TITLEBAR = GUI + 0x280 + 0x3C
 HEAP, HEAP_END = 0x24060000, 0x24078000
-MIXS = SDRAM + 0x56800 + 0x48110                          # mix.h MIX_OFFSET: struct mix_state
+MIXS = SDRAM + 0x56800 + 0x48f10                          # mix.h MIX_OFFSET: struct mix_state
 BTN = [MIXS + 0x888 + k * 0xB4 for k in range(4)]         # the strip's buttons: Solo, Mute, Outs, Cue (ids 0x804..)
 SOLO, MUTE, OUTS, CUE = 0x804, 0x805, 0x806, 0x807
 MIX_SETTINGS, MIX_CELL = 0x24020088 + 0x8C90, 0x24020088 + 0x3038
@@ -63,7 +63,7 @@ class Mixer:
         e.uc.mem_write(0x24000000, img[DATA_SRC - 0x08040000: DATA_SRC - 0x08040000 + DATA_LEN])
         for a in (0x38800000, 0x58024000):
             e.uc.mem_map(a, 0x1000)
-        e.uc.mem_map(SDRAM, 0xA0000)
+        e.uc.mem_map(SDRAM, 0xB0000)
         e.w32(0x38800F70, SDRAM)                           # master_block(): base + check word (master.c)
         e.w32(0x38800F74, SDRAM ^ 0x5052534D)
         e.uc.mem_write(0x08100000, open("out/bank2.bin", "rb").read())   # this build's bank 2
@@ -89,7 +89,9 @@ class Mixer:
         def param_get():
             if e.arg(2) == 0x95:
                 e.w32(e.arg(3), self.output.get(e.r32(e.arg(1) + 4) & 0xFFFF, 0))
-                e.ret(1)
+            else:                                          # the pad's level (4), pan (0x62): 0
+                e.w32(e.arg(3), 0)
+            e.ret(1)
 
         e.stubs[0x08093E9C] = setting_get
         e.stubs[0x08093ECC] = setting_set
@@ -98,18 +100,26 @@ class Mixer:
         e.stub(0x080B6600)                                 # stock's Mixer tick: reads the engine, not built here
         e.stub(0x0809EAEC, lambda: self.screens.append(e.arg(1)))   # stock's set-screen: recorded
         e.stub(0x080B5C70)                                 # the Mixer's notifications (the app's pad refresh)
+        e.stub(0x0809AD74)                                 # the pad's record (name, mute) for stock's pad refresh: none
         e.uc.mem_map(0x70000000, 0x20000)
         e.uc.mem_write(CANVAS, struct.pack("<IHHBB", BUF, W, H, 5, 1) + bytes(6))
         e.uc.mem_write(CTX, bytes([1, 1, 0, 0]) + struct.pack("<I", CANVAS))
         e.stub(0x08041C68, self.fill)
-        for i in range(16):                                # pads: names and level texts (the app's refresh)
-            c = cell(i)
-            e.uc.mem_write(c + 0x188, b"\x01\x01")         # content; not muted
-            e.uc.mem_write(c + 0x30, b"\x00")              # not hidden
-            for off, s in ((0x70, NAMES[i]), (0xC8, "0.0")):
-                e.uc.mem_write(STR, (s + "\0").encode())
-                e.call(0x080C3B98, c + off, STR)
+        for i in range(16):
+            e.uc.mem_write(cell(i) + 0x30, b"\x00")       # not hidden
+        self.pads()
         self.show(0)                                       # the first show and tick: the strip built, cells shortened
+
+    def pads(self):
+        """as the unit does on a 0x66 / 0x67: stock's own pad refresh (0x080b5b0c) for every cell - its level text, its
+        + 0x188 (1 only for a stereo Output: Out1, Out2, Out3; 0o.2 took it as "has content"), mute - then the names
+        (the record it reads them from is not built here)"""
+        e = self.e
+        for i in range(16):
+            e.uc.mem_write(MSGBUF, struct.pack("<IH", 0x080EAF38, (i // 4) << 4 | (i % 4)))
+            e.call(0x080B5B0C, VIEW, MSGBUF, count=50_000_000)
+            e.uc.mem_write(STR, (NAMES[i] + "\0").encode())
+            e.call(0x080C3B98, cell(i) + 0x70, STR)
 
     def fill(self):
         e = self.e
@@ -175,6 +185,10 @@ class Mixer:
 
     def text(self, rect_at):
         return self.e.cstr(rect_at + TEXT)
+
+    def sel(self):
+        """the Outs page's selected pad (mix_state outs_sel, + 0xb58)"""
+        return self.e.r8(MIXS + 0xB58)
 
 
 stock, m = Mixer(0), Mixer(1)
@@ -277,11 +291,29 @@ check("drawn: in every cell the name's letters are 2+ rows above the level's and
       all(len(v) == 4 and v[2] - v[1] >= 3 and ch - 1 - v[3] >= 3 for v in ink.values()), ink)
 
 # ---- the Outs page, Phones Out = Out 4: the pad on Out 4 says so ----
-pid = lambda i: 0x100 | (i // 4) << 4 | (i % 4)
-for i, v in enumerate([0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 0, 1, 2, 0]):
+pid = lambda i: (i // 4) << 4 | (i % 4)            # the pad (cell + 0x38), as the app's 0x6e takes it
+OUTS_SET = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 0, 1, 2, 0]
+for i, v in enumerate(OUTS_SET):
     m.output[pid(i)] = v
+m.pads()                                                   # the app's refresh: + 0x188 clear on pads 3 .. 8 (mono outs)
 m.settings[(MIX_SETTINGS, P_PHONES)] = 0
 m.strip(OUTS)
+check("stock's refresh: + 0x188 set only for the stereo Outputs (Out1, Out2, Out3), as on the unit",
+      [m.e.r8(cell(i) + 0x188) for i in range(16)] == [int(v < 3) for v in OUTS_SET],
+      [m.e.r8(cell(i) + 0x188) for i in range(16)])
+OUT_NAMES = ["Out1", "Out2", "Out3", "Out1L", "Out1R", "Out2L", "Out2R", "Out3L", "Out3R"]
+check("Outs page: every pad's level label names its Output, mono outs too (0o.2 left those on the level: Roi's photo)",
+      [m.text(cell(i) + LEVEL) for i in range(16)] == [OUT_NAMES[v] for v in OUTS_SET],
+      [m.text(cell(i) + LEVEL) for i in range(16)])
+m.pads()                                                   # a pad changed: stock writes its level back...
+m.tick()
+check("...after the app's refresh (stock writes the level again), one tick puts the Outputs back",
+      [m.text(cell(i) + LEVEL) for i in range(16)] == [OUT_NAMES[v] for v in OUTS_SET],
+      [m.text(cell(i) + LEVEL) for i in range(16)])
+m.e.uc.mem_write(VIEW + 0x1E08, struct.pack("<H", 0x13))   # the app's 0x63: pad 7 selected (as from the Mixer page)
+m.tick()
+check("the selection follows stock's (view + 0x1e08): pad 7 (Out3R, a mono out) is the one outlined",
+      m.sel() == 7, m.sel())
 on_master = m.text(cell(9) + LEVEL)
 check("Outs page: the level labels show the Output (pad 9 on Master; not the level text '0.0')",
       on_master not in ("", "0.0") and m.text(cell(1) + LEVEL) != on_master,
@@ -295,6 +327,30 @@ check("... the other pads keep their Output (pad 0 as before)", m.text(cell(0) +
       (m.text(cell(0) + LEVEL), on_master))
 check("... and the name labels are untouched", [m.text(cell(i) + NAME) for i in range(16)] == NAMES,
       [m.text(cell(i) + NAME) for i in range(16)])
+
+# ---- the Outs page routes, it sets no level: no pan bar (Roi on the unit, 2026-12-09) ----
+# Stock's view draw puts each pad's pan bar in the cell's bottom 11 rows (y + 0 .. 10: an outlined box and a centre
+# tick), after the cell's fill. On Outs each of those rows must be the cell's own fill colour only (grey, or blue for
+# an Out 4 pad), but for the selected pad's yellow outline (2 px round the cell). The Mixer page keeps its pan bars.
+def band(px, i):
+    cx, cy, cw, ch = m.rect(cell(i) + 4)
+    return [set(px[(H - 1 - (cy + o)) * W + cx + x0] for x0 in range(2, cw - 2)) for o in range(2, 11)]
+
+
+px = m.screen()
+fill = {i: px[(H - 1 - (m.rect(cell(i) + 4)[1] + 11)) * W + m.rect(cell(i) + 4)[0] + 3] for i in range(16)}   # row 11: no letters
+bad = {i: [sorted(r) for r in band(px, i)] for i in range(16) if any(r != {fill[i]} for r in band(px, i))}
+check("Outs page: no pan bar - every cell's bottom rows (2 .. 10, inside the outline) are its fill colour only",
+      not bad, bad)
+check("... the selected pad keeps its yellow outline down to the bottom edge",
+      all(px[(H - 1 - (m.rect(cell(m.sel()) + 4)[1] + o)) * W + m.rect(cell(m.sel()) + 4)[0]] == 0x14 for o in range(0, 12)),
+      m.sel())
+m.settings[(MIX_SETTINGS, P_PHONES)] = 0
+m.settings[(MIX_CELL, P_OUT4)] = 0
+m.strip(OUTS)                                              # the lit button: back to the Mixer
+px = m.screen()
+check("... and the Mixer page still has stock's pan bars on the stereo-out pads (stock draws none on a mono out)",
+      all(any(len(r) > 1 for r in band(px, i)) for i in range(16) if OUTS_SET[i] < 3))
 
 print()
 print(f"{fails} failure(s)")

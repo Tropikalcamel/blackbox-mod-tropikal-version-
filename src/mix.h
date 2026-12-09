@@ -18,7 +18,7 @@
  * (MIX_FRAMES 128, was 512): 2,908 bytes in all (was ~15 KB). Cleared at boot by master_alloc, as every permanent part.
  * Audio (SEQ 0o): while Phones Out is Cue, a cued pad's post-fader mix also goes into mix_state.cue_bus (meter_thunk.S
  * -> meter.c's mix_tap -> mix2_tap); while any pad is cued, the phones' two buffers are replaced by that bus just before stock applies the
- * Headphone volume (FUN_0805fd14 @0x0804ceea / 0x0804cef8, patches/mix.py), so the Headphone knob still sets the level.
+ * Headphone volume (FUN_0805fd14 @0x08053afa / 0x08053b0a, patches/solo.py), so the Headphone knob still sets the level.
  * The bus is dry: delay and reverb returns are not in it (Roi). A cued pad needs its own mix buffer for the tap to see
  * it: insert.c's insert_on answers yes for it, as it does for every pad while the Mixer shows (meter.c).
  * What is saved: not the cue mask (RAM only, empty after a boot; Roi, 2026-12-04). Phones Out is a global setting
@@ -102,7 +102,7 @@ struct mix_state {
     uint8_t want;                /* the page MIX or the strip asked for, + 1 (0: none); taken by the next show */
     uint8_t btn[4][0xb4] __attribute__((aligned(4)));   /* strip.h's strip_btn x 4 (not included here: meter.c) */
     /* GUI: the Outs page */
-    uint8_t outs_sel;            /* the cell knob 4 steps (the last tapped; stock's selection on the way in) */
+    uint8_t outs_sel;            /* the cell knobs 1 and 4 step: stock's selection (view + 0x1e08), 0xff = none */
     uint8_t outs_shown;          /* the level labels hold output names: stock's go back when Outs is left */
     int16_t outs_acc;            /* knob 4's counts not yet a step */
 };

@@ -52,7 +52,9 @@ _Static_assert(0x3760 + sizeof(struct meter_state) <= 0x3800, "inside the free p
 #define VIEW_MUTEMODE 0x1e40     /* Mixer view: Mute / Solo screen */
 #define CELL_HIDDEN  0x30
 #define CELL_ID      0x38        /* row << 4 | col, row 0 = the bottom row (the GUI's y runs up) */
-#define CELL_CONTENT 0x188       /* 0 = an empty pad */
+#define CELL_NAME_TXT 0xa1      /* the name label text (label + 0x70, text at + 0x31): "" = an empty pad.
+                                   0o.3: replaces the +0x188 check, which is stock's stereo-Output flag, so a
+                                   pad on a mono out (Out1L ..) had no meter (same cause as the Outs/cue-dot bug). */
 #define STRIP_X 57
 #define STRIP_Y 15
 #define STRIP_H 34
@@ -116,7 +118,8 @@ int mix_buffer(const uint8_t *pad)
     return ((x->own >> (((id >> 8) & 3u) * 4u + (id & 3u))) & 1u) != 0;
 }
 
-/* the phones' left / right buffer just before stock's Headphone gain (FUN_0805fd14 @0x0804ceea / 0x0804cef8) */
+/* the phones' left / right buffer just before stock's Headphone gain (FUN_0805fd14 @0x08053afa / 0x08053b0a, in the
+   render; s0 = engine + 0x28d64, the Headphone volume). 0o.1 was at 0x0804ceea / 0x0804cef8: the calibration gain. */
 typedef void (*gain_fn)(float *buf, int n, float gain);
 #define fw_gain ((gain_fn)FN(0x0805fd14))
 
@@ -284,7 +287,7 @@ void meter_view_draw(uint8_t *view, uint8_t *dc)
     for (unsigned row = 0; row < 4; row++)
         for (unsigned col = 0; col < 4; col++) {
             uint8_t *cell = cell_of(view, row, col);
-            if (cell[CELL_HIDDEN] || !cell[CELL_CONTENT])
+            if (cell[CELL_HIDDEN] || !cell[CELL_NAME_TXT])
                 continue;
             unsigned id = *(const uint16_t *)(cell + CELL_ID), q = ((id >> 4) & 3u) * 4u + (id & 3u);
             const int32_t *rect = (const int32_t *)(cell + 4);

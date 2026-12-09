@@ -118,14 +118,17 @@ check(f"peaks fall about 20 dB a second ({db:.1f} dB over 375 blocks) and alive 
 
 
 # GUI: heights, colours, hold, redraw requests
-def cells(empty=(), hidden=()):
+def cells(empty=(), hidden=(), stereo=()):
     e.uc.mem_write(VIEW, bytes(0x4000))
     for row in range(4):
         for col in range(4):
             c = VIEW + 0x3AC + row * 0x680 + col * 0x1A0
             e.uc.mem_write(c + 4, struct.pack("<4i", 0x20 + col * 0x40, 1 + row * 0x37, 0x3F, 0x36))
             e.uc.mem_write(c + 0x38, struct.pack("<H", row << 4 | col))
-            e.uc.mem_write(c + 0x188, bytes([0 if (row, col) in empty else 1]))
+            # +0xa1 = the name-label text byte: non-zero = a real pad (what the meter test now keys on).
+            e.uc.mem_write(c + 0xA1, bytes([0 if (row, col) in empty else ord("P")]))
+            # +0x188 = stock's stereo-Output flag; mono-out pads clear it but are NOT empty (0o.3 bug).
+            e.uc.mem_write(c + 0x188, bytes([1 if (row, col) in stereo else 0]))
             e.uc.mem_write(c + 0x30, bytes([1 if (row, col) in hidden else 0]))
 
 
@@ -175,6 +178,17 @@ check("stock's draw runs first", log[:1] == [("draw", VIEW, DC)], log)
 check("pad 1 at 0 dBFS: green 26 px, yellow 6, red 2, in its cell's strip (x + 57, from y + 15, 4 px wide)",
       sorted(p0) == sorted([((0x20 + 57, 16, 4, 26), 11), ((0x20 + 57, 16 + 26, 4, 6), 20), ((0x20 + 57, 16 + 32, 4, 2), 12)]), p0)
 check("an empty pad (row 1, col 1) gets no strip", not [x for x in f if x[0][0] == 0x20 + 0x40 + 57 and 56 <= x[0][1] < 111], f)
+saved = bytes(e.uc.mem_read(STATE, 0x100))      # the meter state, put back after this check
+cells(empty={(1, 1)}, stereo={(0, 0)})          # pad 0 stereo; the rest mono-out (+0x188 clear) but real pads
+set_peaks({q: 1.0 for q in range(16)})
+frame()
+f = draw()
+# 0o.3 regression: a mono-out pad (here pad 5, row 1 col 1 is empty, so use pad 2 = row 0 col 2) still meters.
+mono = [x for x in f if x[0][0] == 0x20 + 2 * 0x40 + 57 and 15 <= x[0][1] < 55]
+check("a mono-out pad (stereo flag +0x188 clear) still gets a meter strip (0o.3: keyed on the name, not +0x188)",
+      len(mono) >= 1, mono)
+cells(empty={(1, 1)})                             # restore the state the later checks expect
+e.uc.mem_write(STATE, saved)                     # and its peaks / holds: no full-scale hold leaks on
 check("nothing on the full pass", draw(full=1, overlay=0) == [])
 check("nothing on the Mute / Solo screen", draw(mute=1) == [])
 

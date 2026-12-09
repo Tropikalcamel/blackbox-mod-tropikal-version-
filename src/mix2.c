@@ -57,13 +57,18 @@ typedef void (*set_fn)(void *store, unsigned param, int value);
 #define CELL_HIDDEN  0x30
 #define CELL_PAD     0x38        /* u16 pad id: bits 0-3 col, 4-7 row */
 #define CELL_DIRTY   0x17c
-#define CELL_CONTENT 0x188       /* 0 = an empty pad */
+#define CELL_STEREO  0x188       /* stock: 1 = the pad's Output is a stereo pair (its pan bar shown). JOEBOX read it as
+                                    "has content": a pad on a mono out (Out1L ..) looked empty (0o.2 on the unit) */
+#define CELL_NAME_TXT 0xa1       /* the name label's text (label + 0x70, text at + 0x31): "" = an empty pad */
 #define CELL_UNMUTED 0x189
 #define COLOR_SOLO_FILL 0x1c     /* palette: rgb(119,113,0) */
 #define COLOR_SOLO_EDGE 0x14     /* palette: rgb(255,255,0) */
 #define COLOR_CUE_OFF   9        /* palette: rgb(102,102,102), grey */
 #define COLOR_CUE_ON    5        /* palette: rgb(9,215,245), blue */
 #define DOT             4        /* the Mixer page's cue dot: 4 x 4 px */
+#define COLOR_CUE_RING  1        /* palette: navy (Blue LCD rgb(29,47,158)), a 1 px ring round the dot */
+#define COLOR_CUE_DOT   3        /* palette: white (Blue LCD rgb(223,232,255)); white dot + navy ring reads on
+                                    the light-blue Mute cells and the blue Out 4 cell (Roi 2026-12-09, style C) */
 #define DOT_X           56       /* from the cell's left: right edge on the meter's (meter.c: x + 57 .. 60) */
 #define DOT_TOP         2        /* px below the cell's top edge (y goes up), clear of the meter (y + 15 .. 48) */
 #define MSG_PAD_MUTE 0x44
@@ -105,7 +110,9 @@ static int cue_on(const struct mix_state *m)
 /* the Outs page (below, after the Output lists) */
 static void outs_enter(struct mix_state *m, uint8_t *view);
 static void outs_fill(struct mix_state *m, uint8_t *view, uint8_t *rect, void *fb);
+static void outs_unpan(const struct mix_state *m, uint8_t *view, void *canvas);
 static void outs_tap(struct mix_state *m, uint8_t *view, uint8_t *cell);
+static int cell_live(uint8_t *c);
 
 /* ---- Solo (JOEBOX solo.c, unchanged behaviour) ---- */
 
@@ -361,15 +368,19 @@ int mix2_touch_move(volatile struct solo_state *s, struct mix_state *m, uint8_t 
    the Cue page, whose cells are blue already. Drawn after stock's draw on every pass, so it sits on the cells' fills. */
 void mix2_dots(const struct mix_state *m, uint8_t *view, void *canvas)
 {
+    if (cue_on(m) && m->outs_active && view[VIEW_MUTE])
+        outs_unpan(m, view, canvas);
     if (!cue_on(m) || !m->cue || m->cue_active)
         return;
     for (int i = 0; i < 16; i++) {
         uint8_t *c = cell_at(view, i);
-        if (!((m->cue >> i) & 1) || c[CELL_HIDDEN] || !c[CELL_CONTENT] || !pad_ok(c))
+        if (!((m->cue >> i) & 1) || !cell_live(c))
             continue;
         const int32_t *r = (const int32_t *)(c + 4);
         int32_t dot[4] = {r[0] + DOT_X, r[1] + r[3] - DOT_TOP - DOT, DOT, DOT};
-        fw_fill(dot, COLOR_CUE_ON, canvas);
+        int32_t ring[4] = {dot[0] - 1, dot[1] - 1, DOT + 2, DOT + 2};
+        fw_outline(ring, COLOR_CUE_RING, canvas);        /* navy ring first, the white dot over it */
+        fw_fill(dot, COLOR_CUE_DOT, canvas);
     }
 }
 
@@ -580,12 +591,14 @@ typedef int (*note_fn)(uint8_t *view, const void *msg);
 #define fw_mix_note   ((note_fn)FN(0x080b5c70))     /* the Mixer's notifications (vtable slot 13, stock's) */
 #define CELL_LEVEL    0xc8                          /* the cell's level label (its rect at + 0xcc) */
 #define VIEW_SEL      0x1e08                        /* stock's selected pad id (msg 0x63), disassembly only */
+#define MSG_SELECT    0x63                          /* select a pad: cell + 8 (stock's Mixer, 0x080b5a62) */
 #define MSG_EDIT      0x6e                          /* a setting to the app: cell + 8, param + 0xc, value + 0x10 */
 #define MSG_REFRESH   0x67                          /* the Mixer reads its pads again (names, levels) */
 #define MSG_PRESS     1
 #define MSG_RELEASE   2
 #define MSG_KNOB      0x32
-#define KNOB_4        2                             /* stock's index 2, top-right: the level on the Mixer */
+#define KNOB_1        0                             /* stock's index 0: the level on the Mixer (0x080b5e0e) */
+#define KNOB_4        2                             /* stock's index 2, top-right: the level too (0x080b5e26) */
 #define COUNTS        400                           /* a knob's counts a step: keystrip2.c's feel */
 
 /* the step order (Roi, 2026-12-04): Out1, Out2, Out3, Out 4 (while Phones Out is Out 4), then the mono halves */
@@ -596,9 +609,12 @@ static int out4_on(void)
     return fw_setting(MIX_SETTINGS, MIX_PARAM_PHONES) == PHONES_OUT4;
 }
 
-static unsigned cell_id(const uint8_t *cell)          /* the pad as the app's 0x6e takes it (keystrip2.c: 0x100 | row << 4 | col) */
+/* the pad as the app's 0x6e takes it (ref + 4, FUN_080a1718 copies msg + 8): row << 4 | col, as the Mixer's mute
+   posts it. 0x100 | row << 4 | col is the pad's sequence (keystrip2.c, seqpage2.c): 0o.1 set the sequence's Output,
+   so a tap on the Outs page changed nothing on the pad (Roi, 2026-12-09). */
+static unsigned cell_id(const uint8_t *cell)
 {
-    return 0x100u | (*(const uint16_t *)(cell + CELL_PAD) & 0xffu);
+    return *(const uint16_t *)(cell + CELL_PAD) & 0xffu;
 }
 
 /* a pad's Output as the list shows it: stock's 0 .. 8, or 9 = Out 4 (the mask, while Phones Out is Out 4) */
@@ -657,18 +673,25 @@ static const char *out_name(unsigned v)
     return names && names[v] ? names[v] : "";
 }
 
+/* a pad shown and loaded: any Output (0o.2 tested + 0x188, which stock sets only for a stereo Output) */
 static int cell_live(uint8_t *c)
 {
-    return !c[CELL_HIDDEN] && c[CELL_CONTENT] && pad_ok(c);
+    return !c[CELL_HIDDEN] && pad_ok(c) && c[CELL_NAME_TXT];
+}
+
+/* the selected pad, as the Mixer page has it: stock's own selection (view + 0x1e08, set by the app's 0x63) */
+static void outs_follow(struct mix_state *m, uint8_t *view)
+{
+    unsigned sel = *(const uint16_t *)(view + VIEW_SEL) & 0xffu;
+    m->outs_sel = 0xff;
+    for (int i = 0; i < 16; i++)
+        if ((*(const uint16_t *)(cell_at(view, i) + CELL_PAD) & 0xffu) == sel)
+            m->outs_sel = (uint8_t)i;
 }
 
 static void outs_enter(struct mix_state *m, uint8_t *view)
 {
-    unsigned sel = *(const uint16_t *)(view + VIEW_SEL) & 0xffu;
-    m->outs_sel = 0;
-    for (int i = 0; i < 16; i++)
-        if ((*(const uint16_t *)(cell_at(view, i) + CELL_PAD) & 0xffu) == sel)
-            m->outs_sel = (uint8_t)i;
+    outs_follow(m, view);
     m->outs_acc = 0;
 }
 
@@ -687,14 +710,40 @@ static void outs_fill(struct mix_state *m, uint8_t *view, uint8_t *rect, void *f
     }
 }
 
+/* The Outs page routes, it sets no level: stock's view draw puts each pad's pan bar in the cell's bottom 11 rows (y + 0
+   .. 10; disassembly and emulator, not in the cell's own widgets), after our fill. Painted over with the cell's Outs
+   colour on every pass, the selected pad's outline drawn again (Roi, 2026-12-09). */
+#define PAN_ROWS 11
+
+static void outs_unpan(const struct mix_state *m, uint8_t *view, void *canvas)
+{
+    for (int i = 0; i < 16; i++) {
+        uint8_t *c = cell_at(view, i);
+        if (c[CELL_HIDDEN])
+            continue;
+        int *r = (int *)(c + 4);
+        int band[4] = {r[0], r[1], r[2], PAN_ROWS};
+        int o4 = cell_live(c) && out_get(c) == OUTBUS_OUT4;
+        fw_fill(band, o4 ? COLOR_CUE_ON : COLOR_CUE_OFF, canvas);
+        if (i == m->outs_sel) {
+            int inner[4] = {r[0] + 1, r[1] + 1, r[2] - 2, r[3] - 2};
+            fw_outline(r, COLOR_SOLO_EDGE, canvas);
+            fw_outline(inner, COLOR_SOLO_EDGE, canvas);
+        }
+    }
+}
+
+/* a tap selects the pad as on the Mixer page (stock's cell press: 0x63 with the pad to the app, which sends it back to
+   every view; 0x080b5a60). The knobs then step its Output (Roi, 2026-12-09: 0o.2 stepped it on the tap). */
 static void outs_tap(struct mix_state *m, uint8_t *view, uint8_t *cell)
 {
     int i = cell_index(view, cell);
     if (i < 0 || !cell_live(cell))
         return;
-    m->outs_sel = (uint8_t)i;
+    uint32_t msg[6] = {MSG_SELECT, MSG_TAG, cell_id(cell), 0, 0, 0};
+    fw_post(view, msg);
+    m->outs_sel = (uint8_t)i;                        /* at once; the app's 0x63 confirms it */
     m->outs_acc = 0;
-    out_step(view, cell, 1, 1);
     mark_dirty(view);
 }
 
@@ -703,6 +752,12 @@ static void outs_tap(struct mix_state *m, uint8_t *view, uint8_t *cell)
 static void outs_labels(struct mix_state *m, uint8_t *view)
 {
     if (m->outs_active && view[VIEW_MUTE]) {
+        unsigned was = m->outs_sel;
+        outs_follow(m, view);
+        if (m->outs_sel != was) {
+            m->outs_acc = 0;
+            mark_dirty(view);
+        }
         for (int i = 0; i < 16; i++) {
             uint8_t *c = cell_at(view, i);
             if (cell_live(c) && fw_text(c + CELL_LEVEL, out_name(out_get(c))))
@@ -765,13 +820,17 @@ int mix2_msg(volatile struct solo_state *s, struct mix_state *m, uint8_t *view, 
     return 1;
 }
 
-/* knob 4 on the Outs page: the selected pad's Output, a step every COUNTS, stopping at the ends. Other knobs: stock. */
+/* knobs 1 and 4 on the Outs page (the Mixer's level knobs): the selected pad's Output, a step every COUNTS, stopping
+   at the ends. The pan knobs (index 1, 3): stock's. */
 int mix2_note(volatile struct solo_state *s, struct mix_state *m, uint8_t *view, const uint16_t *msg)
 {
     (void)s;
-    if (!cue_on(m) || !m->outs_active || !view[VIEW_MUTE] || msg[0] != MSG_KNOB || ((int16_t)msg[6] & 3) != KNOB_4)
+    int k = (int16_t)msg[6];
+    if (!cue_on(m) || !m->outs_active || !view[VIEW_MUTE] || msg[0] != MSG_KNOB || (k != KNOB_1 && k != KNOB_4))
         return 0;
-    uint8_t *c = cell_at(view, m->outs_sel & 15);
+    if (m->outs_sel > 15)
+        return 1;
+    uint8_t *c = cell_at(view, m->outs_sel);
     if (!cell_live(c))
         return 1;
     int acc = m->outs_acc + (int16_t)msg[8], steps = acc / COUNTS;

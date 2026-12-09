@@ -8,10 +8,10 @@ normal 0x08040040 word wdg_handler
 normal 0x080414e4 bl cpu_wait
 normal 0x08043e4c bl theme_compose
 normal 0x0804ce74 bl duck_block
-normal 0x0804ceea bl mix_phones_l
-normal 0x0804cef8 bl mix_phones_r
 normal 0x08053506 bl fxret_dly_thunk
 normal 0x08053516 bl fxret_rev_thunk
+normal 0x08053afa bl mix_phones_l
+normal 0x08053b0a bl mix_phones_r
 normal 0x08053ca0 bl comp_process
 normal 0x0805462a bl master_alloc
 normal 0x08054f3a bl munchi_process
@@ -226,11 +226,11 @@ seqmod 0x08040040 word wdg_handler
 seqmod 0x080414e4 bl cpu_wait
 seqmod 0x08043e4c bl theme_compose
 seqmod 0x0804ce74 bl duck_block
-seqmod 0x0804ceea bl mix_phones_l
-seqmod 0x0804cef8 bl mix_phones_r
 seqmod 0x0804d040 word seqmod_pgm_case
 seqmod 0x08053506 bl fxret_dly_thunk
 seqmod 0x08053516 bl fxret_rev_thunk
+seqmod 0x08053afa bl mix_phones_l
+seqmod 0x08053b0a bl mix_phones_r
 seqmod 0x08053ca0 bl comp_process
 seqmod 0x0805462a bl master_alloc
 seqmod 0x08054f3a bl munchi_process

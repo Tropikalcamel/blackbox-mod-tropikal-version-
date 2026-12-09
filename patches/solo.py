@@ -35,9 +35,12 @@ PATCHES = [
     (0x08068C0E, bl(0x08068C0E, 0x0804DA6C), bl(0x08068C0E, sym["meter_add"])),
     (0x080F0F10, word(0x080B6601), word(sym["meter_view_tick"] | 1)),
     (0x080F0F14, word(0x080AEAF9), word(sym["meter_view_draw"] | 1)),
-    # the Cue page's audio (SEQ 0o, src/mix.h): the phones' left / right buffers just before stock's Headphone gain
-    (0x0804CEEA, bl(0x0804CEEA, 0x0805FD14), bl(0x0804CEEA, sym["mix_phones_l"])),
-    (0x0804CEF8, bl(0x0804CEF8, 0x0805FD14), bl(0x0804CEF8, sym["mix_phones_r"])),
+    # the Cue page's audio (SEQ 0o, src/mix.h): the phones' left / right buffers just before stock's Headphone gain,
+    # in the render (FUN_08053164: s0 = engine + 0x28d64, set from Headphone 0xba at 0x080523e2). SEQ 0o.1 hooked the
+    # calls at 0x0804ceea / 0x0804cef8, whose gain is the board's calibration (FUN_0804c1a4 copies it to engine
+    # + 0x9014): the Headphone volume had already been applied, so Cue / Out 4 ignored it (Roi, 2026-12-09)
+    (0x08053AFA, bl(0x08053AFA, 0x0805FD14), bl(0x08053AFA, sym["mix_phones_l"])),
+    (0x08053B0A, bl(0x08053B0A, 0x0805FD14), bl(0x08053B0A, sym["mix_phones_r"])),
     # Out 4 (SEQ 0o): the project's global cell gets the Out 4 mask after its last stock default (0x8a)
     (0x08094500, bl(0x08094500, 0x08093EF6), bl(0x08094500, sym["mix_cell_defaults"])),
 ]

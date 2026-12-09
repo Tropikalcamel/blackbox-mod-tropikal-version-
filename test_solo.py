@@ -38,7 +38,7 @@ uc.reg_write(UC_ARM_REG_C1_C0_2, 0xF << 20)            # FPU on (bank 2's code m
 uc.reg_write(UC_ARM_REG_FPEXC, 0x40000000)
 # master.c's SDRAM block (mix_state at MIX_OFFSET), its address in backup SRAM; not zeroed, as after a boot
 SDRAM, MIX = 0xC0000000, 0xC0000000 + 0x56800 + 0x48f10    # mix.h MIX_OFFSET (SEQ 0o on SCL 2b)
-uc.mem_map(SDRAM, 0xA0000)
+uc.mem_map(SDRAM, 0xB0000)
 uc.mem_write(MIX, b"\xa5" * 16)
 uc.mem_write(0x38800F70, struct.pack("<II", SDRAM, SDRAM ^ 0x5052534D))
 
@@ -87,6 +87,7 @@ stub(0x080AED14, lambda: (calls.append(("post", *struct.unpack("<HHIHHIII", uc.m
 stub(0x080B5E78, lambda: (uc.mem_write(uc.reg_read(UC_ARM_REG_R2), struct.pack("<I", cell(rd32(uc.reg_read(UC_ARM_REG_R1))))), ret(1)))
 stub(0x0809EAEC, lambda: (calls.append(("screen", uc.reg_read(UC_ARM_REG_R1))), ret()))
 stub(0x0808EA22, lambda: (calls.append(("fill", uc.reg_read(UC_ARM_REG_R1))), ret()))
+stub(0x0808E994, lambda: (calls.append(("outline", uc.reg_read(UC_ARM_REG_R1))), ret()))
 stub(0x0808E994, lambda: (calls.append(("outline", uc.reg_read(UC_ARM_REG_R1))), ret()))
 stub(0x080B5F44, lambda: (calls.append(("orig_down",)), ret()))
 stub(0x080B5EBC, lambda: (calls.append(("orig_move",)), ret()))
@@ -392,26 +393,39 @@ check("Mixer: a tap reaches stock's handler", touch(5) == [("orig_down",)])
 
 # the dots: a 4 x 4 fill at the cell's top-right for each cued pad with content (y goes up: the top is y + h)
 rects = []
+rings = []
 stub(0x0808EA22, lambda: (rects.append((struct.unpack("<4i", uc.mem_read(uc.reg_read(UC_ARM_REG_R0), 16)),
                                         uc.reg_read(UC_ARM_REG_R1))), ret()))
+stub(0x0808E994, lambda: (rings.append((struct.unpack("<4i", uc.mem_read(uc.reg_read(UC_ARM_REG_R0), 16)),
+                                        uc.reg_read(UC_ARM_REG_R1))), ret()))   # the dot's ring (fw_outline)
 for i in range(16):
     uc.mem_write(cell(i) + 4, struct.pack("<4i", 32 + (i % 4) * 64, (i // 4) * 55, 64, 55))
     uc.mem_write(cell(i) + 0x188, b"\x01")
     uc.mem_write(cell(i) + 0x30, b"\0")
-uc.mem_write(cell(9) + 0x188, b"\0")                   # pad 9 is empty: no dot
+    uc.mem_write(cell(i) + 0xA1, b"P%d\0" % i)            # the name label's text: a loaded pad
+uc.mem_write(cell(9) + 0xA1, b"\0")                    # pad 9 is empty (no name): no dot
+uc.mem_write(cell(0) + 0x188, b"\0")                   # pad 0 on a mono out (Out1L): stock clears + 0x188; still dotted
 call("solo_dots", VIEW, 0x24051000)
-check("dots: one, on pad 0, at x + 56, 2 px under the top, 4 x 4, blue", rects == [((32 + 56, 55 - 2 - 4, 4, 4), 5)], rects)
+check("dots: one, on pad 0 (on a mono out: + 0x188 clear), at x + 56, 2 px under the top, 4 x 4, white (style C)",
+      rects == [((32 + 56, 55 - 2 - 4, 4, 4), 3)], rects)
+check("dots: a 1 px navy ring (6 x 6) around the dot so it reads on light-blue / Out4 cells (Roi, style C)",
+      rings == [((32 + 56 - 1, 55 - 2 - 4 - 1, 4 + 2, 4 + 2), 1)], rings)
 rects.clear()
+rings.clear()
 uc.mem_write(VIEW + 0x1E40, b"\x01")
 call("solo_dots", VIEW, 0x24051000)
-check("dots: on the Mute / Solo pages too (Roi, 12-04)", rects == [((32 + 56, 55 - 2 - 4, 4, 4), 5)], rects)
+check("dots: on the Mute / Solo pages too (Roi, 12-04), white dot + navy ring",
+      rects == [((32 + 56, 55 - 2 - 4, 4, 4), 3)] and rings == [((32 + 56 - 1, 55 - 2 - 4 - 1, 6, 6), 1)],
+      (rects, rings))
 uc.mem_write(VIEW + 0x1E40, b"\x00")
 rects.clear()
 go("Cue")
 call("solo_dots", VIEW, 0x24051000)
 check("back on the Cue page, cues as left; no dots there (its cells are blue)", cue_mask() == 0x0201 and rects == [], rects)
 stub(0x0808EA22, lambda: (calls.append(("fill", uc.reg_read(UC_ARM_REG_R1))), ret()))
-uc.mem_write(cell(9) + 0x188, b"\x01")
+stub(0x0808E994, lambda: (calls.append(("outline", uc.reg_read(UC_ARM_REG_R1))), ret()))   # outlines back to calls
+uc.mem_write(cell(9) + 0xA1, b"P9\0")
+uc.mem_write(cell(0) + 0x188, b"\x01")
 
 # a solo set alive: Mixer -> Solo -> Outs -> Cue -> Mixer, and the solo's mutes stand on the Cue page
 go("Solo")
@@ -425,17 +439,21 @@ touch(6)                                                 # un-solo: mutes back
 check("un-solo there: nothing muted", unmuted() == [1] * 16 and solo_mask() == 0)
 mixer()
 
-# ---- Outs: each cell's Output; a tap steps it (wrapping), knob 4 steps the selected pad (stopping at the ends)
+# ---- Outs (0o.3, Roi on the unit): a tap selects the pad as on the Mixer (0x63 to the app); knobs 1 and 4 (index 0,
+# 2: the Mixer's level knobs) step the selected pad's Output, stopping at the ends; a pad on a mono out (stock clears
+# its + 0x188) works as any other
 ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8]                     # Out1, Out2, Out3, Out1L .. Out3R
 ORDER4 = [0, 1, 2, 9, 3, 4, 5, 6, 7, 8]                 # ... with Out 4 after Out3 while Phones Out is Out 4
 for i in range(16):
     uc.mem_write(cell(i) + 0x188, b"\x01")
     uc.mem_write(cell(i) + 0x30, b"\0")
-    OUTPUT[0x100 | (i // 4) << 4 | (i % 4)] = 0
+    OUTPUT[(i // 4) << 4 | (i % 4)] = 0
 
 
 def pid(i):
-    return 0x100 | (i // 4) << 4 | (i % 4)
+    """the pad as the Mixer's cells name it (cell + 0x38: row << 4 | col) and its mute posts send it; 0x100 | .. would be
+    the pad's sequence (0o.1 posted that: the Outs page changed nothing on the unit, Roi 2026-12-09)"""
+    return (i // 4) << 4 | (i % 4)
 
 
 def app_takes(c):
@@ -448,8 +466,12 @@ def app_takes(c):
 
 
 def tap(i):
+    """a tap; the app sends a 0x63 back to the views, which sets stock's selection (view + 0x1e08, 0x080b5d16)"""
     c = touch(i)
     app_takes(c)
+    for x in c:
+        if x[0] == "post" and x[1] == 0x63:
+            uc.mem_write(VIEW + VIEW_SEL, struct.pack("<H", x[2]))
     return [x for x in c if x[0] in ("edit", "orig_down", "post")]
 
 
@@ -473,33 +495,26 @@ c = call("solo_mute_fill", cell(5) + 4, 0xB, 0)
 check("Outs fill: grey, the selected pad outlined twice in yellow", c == [("fill", 9), ("outline", 0x14), ("outline", 0x14)], c)
 c = call("solo_mute_fill", cell(4) + 4, 0xC, 0)
 check("Outs fill: another pad grey, no outline", c == [("fill", 9)], c)
-c = tap(2)
-check("tap on pad 2: one 0x6e post, param 0x95 (Output) = Out2 (1); nothing to stock's handler, no mute",
-      c == [("edit", pid(2), P_OUTBUS, 1)], c)
-check("...and pad 2 is now the selected one", rd8(MIX + M_OUTS_SEL) == 2)
-got = [OUTPUT[pid(2)]]
-for _ in range(9):
-    tap(2)
-    got.append(OUTPUT[pid(2)])
-check("taps with Phones Out = Master: Out1, Out2, Out3, Out1L .. Out3R, round to Out1 (no Out 4)",
-      got == ORDER[1:] + [0, 1], got)
-check("move on Outs is swallowed", call("solo_touch_move", VIEW, PT, 0) == [])
-
-SETTINGS[(MIX_SETTINGS, P_PHONES)] = 2                   # Phones Out = Out 4
 OUTPUT[pid(2)] = 0
-got = []
-for _ in range(11):
-    tap(2)
-    got.append(9 if out4_mask() & (1 << 2) else OUTPUT[pid(2)])
-check("taps with Phones Out = Out 4: Out2, Out3, Out 4, Out1L .. Out3R, round to Out1, Out2", got == ORDER4[1:] + [0, 1], got)
-OUTPUT[pid(2)] = 2
 c = tap(2)
-check("Out3 -> Out 4: posted as 9; the app stores Out1 and the out4pads mask gets pad 2's bit",
-      c == [("edit", pid(2), P_OUTBUS, 9)] and OUTPUT[pid(2)] == 0 and out4_mask() == 1 << 2, (c, OUTPUT[pid(2)], hex(out4_mask())))
-c = call("solo_mute_fill", cell(2) + 4, 0xB, 0)
-check("an Out 4 pad fills blue (the phones' colour) on Outs", c[0] == ("fill", 5), c)
+check("tap on pad 2: selects it as the Mixer does - one 0x63 post with the pad (0x02); no Output change, no mute",
+      c == [("post", 0x63, 0x02, 0)] and OUTPUT[pid(2)] == 0, c)
+check("...and pad 2 is now the selected one (outlined)", rd8(MIX + M_OUTS_SEL) == 2)
+c = tap(2)
+check("a second tap on it: selected again, still no Output change (0o.2 stepped it)", c == [("post", 0x63, 0x02, 0)] and OUTPUT[pid(2)] == 0, c)
+check("move on Outs is swallowed", call("solo_touch_move", VIEW, PT, 0) == [])
+uc.mem_write(cell(3) + 0x188, b"\0")                   # pad 3 on Out1L: stock clears + 0x188 (no pan bar)
+OUTPUT[pid(3)] = 3
+c = tap(3)
+check("a pad on a mono out (+ 0x188 clear: 0o.2 took it as empty) is selected too", c == [("post", 0x63, 0x03, 0)] and rd8(MIX + M_OUTS_SEL) == 3, c)
+c = knob(0, 400)
+check("...and knob 1 steps its Output: Out1L -> Out1R (4)", c == [("edit", pid(3), P_OUTBUS, 4)] and OUTPUT[pid(3)] == 4, c)
+uc.mem_write(cell(3) + 0x188, b"\x01")
+uc.mem_write(cell(9) + 0xA1, b"\0")
+c = tap(9)
+check("a tap on an empty pad (no name): nothing posted, selection kept", c == [] and rd8(MIX + M_OUTS_SEL) == 3, c)
+uc.mem_write(cell(9) + 0xA1, b"P9\0")
 tap(2)
-check("Out 4 -> Out1L: stored 3, the mask bit cleared", OUTPUT[pid(2)] == 3 and out4_mask() == 0, (OUTPUT[pid(2)], hex(out4_mask())))
 
 # knob 4 (index 2): the selected pad (2), a step a 400 counts, no wrap
 OUTPUT[pid(2)] = 0
@@ -507,6 +522,7 @@ c = knob(2, 200)
 check("knob 4, 200 counts: not a step yet, nothing posted, taken (not stock's)", c == [], c)
 c = knob(2, 200)
 check("...200 more: one step, Out1 -> Out2", c == [("edit", pid(2), P_OUTBUS, 1)], c)
+SETTINGS[(MIX_SETTINGS, P_PHONES)] = 2                   # Phones Out = Out 4
 OUTPUT[pid(2)] = 2
 c = knob(2, 400)
 check("knob 4 from Out3 with Phones Out = Out 4: Out 4 (9) and the mask bit", c == [("edit", pid(2), P_OUTBUS, 9)] and out4_mask() == 1 << 2, c)
@@ -518,8 +534,19 @@ c = knob(2, -4000)
 check("knob 4, ten steps back: stops at Out1 (0)", c == [("edit", pid(2), P_OUTBUS, 0)], c)
 c = knob(2, -400)
 check("knob 4 at Out1, back again: nothing posted", c == [], c)
+OUTPUT[pid(2)] = 0
 c = knob(0, 400)
-check("knob 1 (index 0) on Outs goes to stock", c == [("orig_note",)], c)
+check("knob 1 (index 0) on Outs steps the Output too: Out1 -> Out2", c == [("edit", pid(2), P_OUTBUS, 1)], c)
+c = knob(1, 400) + knob(3, 400)
+check("the pan knobs (index 1, 3) on Outs go to stock", c == [("orig_note",), ("orig_note",)], c)
+SETTINGS[(MIX_SETTINGS, P_PHONES)] = 2
+OUTPUT[pid(2)] = 2
+knob(0, 400)
+c = call("solo_mute_fill", cell(2) + 4, 0xB, 0)
+check("Phones Out = Out 4: knob 1 from Out3 puts pad 2 on Out 4 (the mask bit); it fills blue on Outs",
+      out4_mask() == 1 << 2 and c[0] == ("fill", 5), (hex(out4_mask()), c))
+knob(0, 400)
+check("...one more: Out 4 -> Out1L, stored 3, the mask bit cleared", OUTPUT[pid(2)] == 3 and out4_mask() == 0, (OUTPUT[pid(2)], hex(out4_mask())))
 SETTINGS[(MIX_SETTINGS, P_PHONES)] = 0
 OUTPUT[pid(2)] = 2
 c = knob(2, 400)
