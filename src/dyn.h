@@ -8,8 +8,9 @@
  * unit: lowest 10 / 46 KB, and a watchdog reset at 0x0808a37c), where stock keeps ~1 MB to spare.
  *
  * Now (dynmem.c):
- *  - Permanent, at boot (master_alloc): only what is always in use, DYN_FIRST .. DYN_END below (~67 KB): the LFOs, the
- *    S950 bank, note repeat, the clipper, the filter crossfade, the table below, the sequencer, the strips.
+ *  - Permanent, at boot (master_alloc): only what is always in use, DYN_FIRST .. DYN_END below (~70 KB): the LFOs, the
+ *    S950 bank, note repeat, the clipper, the filter crossfade, the table below, the sequencer, the strips, the arp, the
+ *    Mixer's Cue / Out 4 state.
  *  - From the sample heap, only while needed, and never while a preset loads:
  *      Prism / Tape (Master FX is Prism or Tape), the pad inserts (a pad's Insert or Input is on), the stretch area
  *      (a pad's Stretch is not Stock, or the Waveform / ChopShop screens ask), the EQ analyser (the EQ screen asks).
@@ -27,7 +28,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x48f10u)      /* one past the last (keystrip2.c's U Scale editor, 0xa00 at 0x48510, 2b) */
+#define DYN_END       (DYN_ORIGIN + 0x49b10u)      /* one past the last (mix.h's 0xc00 at 0x48f10, SEQ 0o, after SCL 2b's editor) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -40,7 +41,8 @@
 #define DYN_TABLE_OFFSET (DYN_ORIGIN + 0x3e100u)   /* 4 words: the heap blocks' addresses (0 = not held) */
 /* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x3000, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000,
    0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET), 0x48110 scales2.c 0x400 (scales.h SCALES_OFFSET),
-   0x48510 keystrip2.c's U Scale editor 0xa00 (keystrip.h KS_EDIT_OFFSET: its 12 note squares and the bar) */
+   0x48510 keystrip2.c's U Scale editor 0xa00 (keystrip.h KS_EDIT_OFFSET: its 12 note squares and the bar),
+   0x48f10 mix2.c 0xc00 (mix.h MIX_OFFSET, SEQ 0o; at 0x48110 before it sat on SCL 2b) */
 
 /* the table's slots, and what each one holds */
 enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_SLOTS };

@@ -59,12 +59,12 @@ PATCHES = [
     # Tools Main holds 12 rows at most: the tab-bar fill (FUN_080996b0) writes row i's value at +0x14 + 4i of a 0x80-byte
     # struct with no limit, and row 13 lands on the tab count (+0x44). Beta 1 had 13 (Groove then Theme): the number of
     # tabs drawn = the Theme value (testers 10-24, test_toolstabs.py). Groove lives on the Clock tab since beta 2.
-    # SEQ 0o: Headphone Out (0x13d, comp.c / mix.h) second, under Headphone (Roi, 12-04). Main was full at 12, so the
+    # SEQ 0o: Headphone Out (0x13f, comp.c / mix.h) second, under Headphone (Roi, 12-04). Main was full at 12, so the
     # three metronome rows (Metronome, Metro Out, Metro Gain) moved to the Clock tab, after Groove. Settings are kept by
     # id in the global store: moving a row changes nothing that is saved.
     # Main: Headphone, Headphone Out, Master FX, Compressor, Out 1-3 Vol, Brightness, SD Mode, Theme (10 rows)
     (0x080EED18, struct.pack("<13H", 0xBA, 0xB4, 0x1D0, 0xBB, 0xBC, 0xBD, 0x7F, 0xCD, 0xF6, 0xF7, 0x19B, 0, 0),
-     struct.pack("<13H", 0xBA, 0x13D, 0x1DB, 0xB4, 0xBB, 0xBC, 0xBD, 0x7F, 0x19B, 0x144, 0, 0, 0)),
+     struct.pack("<13H", 0xBA, 0x13F, 0x1DB, 0xB4, 0xBB, 0xBC, 0xBD, 0x7F, 0x19B, 0x144, 0, 0, 0)),
     # Clock tab: Groove (groove.c, 3.3.q), then the metronome rows from Main (SEQ 0o)
     (0x080EEDF8, struct.pack("<5H", 0, 0, 0, 0, 0), struct.pack("<5H", 0x145, 0xCD, 0xF6, 0xF7, 0)),
     (0x08043E4C, bl(0x08043E4C, 0x0808B2D0), bl(0x08043E4C, sym["theme_compose"])),

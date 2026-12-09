@@ -417,11 +417,15 @@ check("b2_rescan then finds it paired and switches the effects on", state() & 3 
 stale = bytearray(payload)
 stale[100:200] = bytes(100)
 struct.pack_into("<I", stale, 12, 0)
-fresh(bank=bytes(stale) + b"\x55" * 4096, claim=True)
+# The debris stays inside the sectors the payload itself spans (up to 4 KB): debris past them sits in a sector the
+# loader rightly leaves alone. SEQ 0o: bank 2 grew to 129,184 bytes, so 4 KB of it ran into sector 1 and failed here.
+end = -(-len(payload) // SECTOR) * SECTOR
+debris = min(4096, end - len(payload))
+fresh(bank=bytes(stale) + b"\x55" * debris, claim=True)
 e.call("b2_program", count=400_000_000)
-check("a claimed bank with an older payload and debris after it is erased first, then replaced",
-      uc.reg_read(UC_ARM_REG_R0) == 1 and bank2() == payload and flash.erased == [0] and not flash.bad
-      and bytes(uc.mem_read(B2 + len(payload), 4096)) == b"\xff" * 4096, flash.bad[:3])
+check(f"a claimed bank with an older payload and debris after it ({debris} bytes) is erased first, then replaced",
+      uc.reg_read(UC_ARM_REG_R0) == 1 and bank2() == payload and flash.erased == list(range(end // SECTOR)) and not flash.bad
+      and bytes(uc.mem_read(B2 + len(payload), debris)) == b"\xff" * debris, (debris, flash.erased, flash.bad[:3]))
 
 two = crafted(SECTOR + 64)
 fresh(bank=b"", file=two)

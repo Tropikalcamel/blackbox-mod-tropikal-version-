@@ -8,6 +8,8 @@ normal 0x08040040 word wdg_handler
 normal 0x080414e4 bl cpu_wait
 normal 0x08043e4c bl theme_compose
 normal 0x0804ce74 bl duck_block
+normal 0x0804ceea bl mix_phones_l
+normal 0x0804cef8 bl mix_phones_r
 normal 0x08053506 bl fxret_dly_thunk
 normal 0x08053516 bl fxret_rev_thunk
 normal 0x08053ca0 bl comp_process
@@ -95,6 +97,7 @@ normal 0x0809444a bl munchi_defaults_first
 normal 0x08094494 bl munchi_defaults_last
 normal 0x080944a2 bl fx2_defaults
 normal 0x080944b8 bl fx2_defaults_last
+normal 0x08094500 bl mix_cell_defaults
 normal 0x08094886 bl comp_defaults
 normal 0x08098e72 bl munchi_list
 normal 0x0809a69c word duck_source_codes
@@ -206,6 +209,8 @@ normal 0x080f0f10 word meter_view_tick
 normal 0x080f0f14 word meter_view_draw
 normal 0x080f0f20 word solo_touch_down
 normal 0x080f0f24 word solo_touch_move
+normal 0x080f0f40 word solo_msg
+normal 0x080f0f44 word solo_note
 normal 0x080f1284 word chop_view_tick
 normal 0x080f13dc word pf_tick
 normal 0x080f13ec word ps_roll_down
@@ -221,6 +226,8 @@ seqmod 0x08040040 word wdg_handler
 seqmod 0x080414e4 bl cpu_wait
 seqmod 0x08043e4c bl theme_compose
 seqmod 0x0804ce74 bl duck_block
+seqmod 0x0804ceea bl mix_phones_l
+seqmod 0x0804cef8 bl mix_phones_r
 seqmod 0x0804d040 word seqmod_pgm_case
 seqmod 0x08053506 bl fxret_dly_thunk
 seqmod 0x08053516 bl fxret_rev_thunk
@@ -328,6 +335,7 @@ seqmod 0x0809444a bl munchi_defaults_first
 seqmod 0x08094494 bl munchi_defaults_last
 seqmod 0x080944a2 bl fx2_defaults
 seqmod 0x080944b8 bl fx2_defaults_last
+seqmod 0x08094500 bl mix_cell_defaults
 seqmod 0x08094886 bl comp_defaults
 seqmod 0x08095cb6 bl seqmod_ratchet_load_thunk
 seqmod 0x08098456 bl ks_clr_gate
@@ -465,6 +473,8 @@ seqmod 0x080f0f10 word meter_view_tick
 seqmod 0x080f0f14 word meter_view_draw
 seqmod 0x080f0f20 word solo_touch_down
 seqmod 0x080f0f24 word solo_touch_move
+seqmod 0x080f0f40 word solo_msg
+seqmod 0x080f0f44 word solo_note
 seqmod 0x080f1284 word chop_view_tick
 seqmod 0x080f13dc word pf_tick
 seqmod 0x080f13ec word ps_roll_down

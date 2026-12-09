@@ -12,9 +12,10 @@
  * solo.c (bank 1) keeps only the stand-ins the patched call sites reach; mix2.c (bank 2) holds the Mixer's Solo and
  * Cue logic. Bank 2 calls nothing in the cave: the solo state (patch RAM) and the mix state (SDRAM) come in by pointer.
  *
- * Memory: master.c's SDRAM block at MIX_OFFSET (0x56800 + 0x1000 = 0x57800, up to 0x5d800). That 24 KB was usbdev.c's
- * audio ring, which left with USB in SEQ 0b; nothing else uses it (lfo.c's state ends at 0x57800, filter.c's S950
- * bank starts at 0x5d800). No new allocation.
+ * Memory: the last part of dyn.h's permanent block, MIX_OFFSET (0x56800 + 0x48f10) .. + MIX_BYTES (0xc00, 3 KB), right
+ * after the arp's (Roi, 2026-12-04: kept reserved, not from the sample heap). Up to the rebase on SEQ 0n.3 it sat in the
+ * old USB ring (0x56800 + 0x1000), which SEQ 0m.4's smaller block no longer holds. The buses are one engine block
+ * (MIX_FRAMES 128, was 512): 2,908 bytes in all (was ~15 KB). Cleared at boot by master_alloc, as every permanent part.
  * Audio (SEQ 0o): while Phones Out is Cue, a cued pad's post-fader mix also goes into mix_state.cue_bus (meter_thunk.S
  * -> meter.c's mix_tap -> mix2_tap); while any pad is cued, the phones' two buffers are replaced by that bus just before stock applies the
  * Headphone volume (FUN_0805fd14 @0x0804ceea / 0x0804cef8, patches/mix.py), so the Headphone knob still sets the level.
@@ -27,13 +28,13 @@
 #define MIX_H
 #include <stdint.h>
 
-#define MIX_OFFSET   (0x56800u + 0x1000u)        /* master.c's block: the old USB ring */
-#define MIX_BYTES    0x6000u
+#define MIX_OFFSET   (0x56800u + 0x48f10u)       /* dyn.h's permanent block, after SCL 2b's U Scale editor (DYN_END) */
+#define MIX_BYTES    0xc00u                     /* sizeof(struct mix_state) 0xb5c, rounded up to 0x100 */
 #define MIX_MAGIC    0x4d495831u                 /* "MIX1" */
 
 /* Tools > Main "Phones Out:" (comp.c registers it): what the phones jack plays. Global, settings.tml "hpout".
-   0x13d is free in stock (no table entry) and in ours (test_param_ids.py). */
-#define MIX_PARAM_PHONES 0x13du
+   0x13f is free in stock (no table entry) and in ours; not 0x13d, the arp's Octave (seqmod.h P_ARP_OCT, SEQ 0n) (test_param_ids.py). */
+#define MIX_PARAM_PHONES 0x13fu
 #define PHONES_MASTER 0          /* stock: the main mix */
 #define PHONES_CUE    1          /* the cued pads; the main mix while none is cued */
 #define PHONES_OUT4   2          /* a 4th output: only the Out 4 pads and FX returns; silent with none */
@@ -70,7 +71,7 @@ struct mix_bus {
     uint8_t stereo;              /* 0: r is not used */
     uint8_t _r[2];
 };
-#define MIX_FRAMES   512          /* a bus's room; the engine's block is 128 frames (insert.c) */
+#define MIX_FRAMES   128          /* a bus's room = the engine's block (insert.c); mix2_tap and fxout.c refuse more */
 
 struct mix_state {
     uint32_t magic;
@@ -106,7 +107,7 @@ struct mix_state {
     int16_t outs_acc;            /* knob 4's counts not yet a step */
 };
 #define MIX_STRIP_ID 0x804       /* 0x804 .. 0x807 the strip's buttons: free in stock and ours (keystrip.h ends 0x803) */
-_Static_assert(sizeof(struct mix_state) <= MIX_BYTES, "inside the old USB ring");
+_Static_assert(sizeof(struct mix_state) <= MIX_BYTES, "inside its part of the permanent block (dyn.h DYN_END)");
 
 /* bank 2 (mix2.c), called by solo.c's stand-ins only while b2_live() */
 int mix2_next_screen(volatile struct solo_state *s, struct mix_state *m, int cur);    /* MIX pressed: the screen */

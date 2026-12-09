@@ -305,6 +305,37 @@ fx_dest(1, 9)
 m, b = mix("fxret_rev_thunk")
 check("an out-of-range setting = Out 1", m == [(OUT1, RET)] and b == [], (m, b))
 
+# --- Out 4 (SEQ 0o): dest 3 = the Out 4 bus while Phones Out is Out 4 (meter.c's mix_out4: stubbed, the bus or 0).
+# The bus holds one engine block (mix.h MIX_FRAMES 128): a return with more frames stays on Out 1 (fxout.c's guard).
+O4BUS = 0x31000400
+out4 = [O4BUS]
+e.stub(e.sym["mix_out4"] & ~1, lambda: e.uc.reg_write(UC_ARM_REG_R0, out4[0]), value=None)
+e.uc.mem_map(0x31000000, 0x1000)                       # the return's bus header: n0 at +0, n at +4 (0: n0)
+
+
+def ret_frames(n0, n):
+    e.uc.mem_write(RET, struct.pack("<ii", n0, n))
+
+
+fx_dest(0, 3)
+for n0, n, want, what in ((128, 0, O4BUS, "128 frames (n0, n 0)"), (512, 128, O4BUS, "n 128"), (128, 64, O4BUS, "n 64"),
+                          (129, 0, OUT1, "129 frames"), (512, 0, OUT1, "512 frames"), (128, 200, OUT1, "n 200"),
+                          (0, 0, OUT1, "0 frames")):
+    ret_frames(n0, n)
+    m, b = mix("fxret_dly_thunk")
+    check(f"delay on Out 4, Phones Out = Out 4, {what}: {'the Out 4 bus' if want == O4BUS else 'Out 1'}",
+          m == [(want, RET)] and b == [], (m, b))
+out4[0] = 0
+ret_frames(128, 0)
+m, b = mix("fxret_dly_thunk")
+check("delay on Out 4 while Phones Out is not Out 4 (mix_out4 0): Out 1", m == [(OUT1, RET)] and b == [], (m, b))
+fx_dest(1, 3)
+out4[0] = O4BUS
+m, b = mix("fxret_rev_thunk")
+check("reverb on Out 4 (its own row): the Out 4 bus", m == [(O4BUS, RET)] and b == [], (m, b))
+fx_dest(0, 0)
+fx_dest(1, 0)
+
 
 def bl_target(a):
     h1, h2 = struct.unpack_from("<HH", img, a - 0x08040000)

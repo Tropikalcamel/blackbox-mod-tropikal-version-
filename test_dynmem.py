@@ -16,7 +16,7 @@ e.uc.mem_map(0xC0000000, 0x4000000)            # the SDRAM pool
 e.uc.mem_map(0x38800000, 0x1000)               # backup SRAM
 e.uc.mem_map(0x58024000, 0x1000)               # RCC / PWR
 
-ORIGIN, FIRST, END = 0x56800, 0x56800 + 0x37700, 0x56800 + 0x48110
+ORIGIN, FIRST, END = 0x56800, 0x56800 + 0x37700, 0x56800 + 0x48d10
 STATE, TABLE = 0x56800 + 0x37700, 0x56800 + 0x3E100
 STRETCH, PRISM, INSERT, RTA = range(4)
 SIZES = [0x58000, 0x56800, 0x21800, 0x10000]
@@ -132,7 +132,7 @@ def free_bytes():
 boot()
 ticks(600)
 check("nothing set: nothing taken from the heap", table() == [0, 0, 0, 0] and u32(POOL_HIGH) == 0xC4000000, [hex(x) for x in table()])
-check("the permanent block is ~67 KB with the arp (was ~986 KB with stretch's area)", END - FIRST == 0x10A10, hex(END - FIRST))
+check("the permanent block is ~70 KB with the arp and the Mixer's Cue / Out 4 state (was ~986 KB with stretch's area)", END - FIRST == 0x11610, hex(END - FIRST))
 
 # ---- Master FX = Prism: taken once the heap has been still ~1 s ----
 boot()

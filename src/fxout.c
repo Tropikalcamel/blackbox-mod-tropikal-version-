@@ -38,6 +38,7 @@
 #include <stdint.h>
 
 #include "fxout_coef.inc"
+#include "mix.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -137,7 +138,9 @@ void fxret_mix(void *out1, void *ret, void *bufs, int which)
             to = b;
     } else if (dest == 3) {                          /* Out 4 (SEQ 0o, mix.h): the phones, while Phones Out is Out 4 */
         void *b = mix_out4();
-        if (b)
+        const struct mix_bus *r = ret;               /* the Out 4 bus holds one engine block: a longer return stays on Out 1 */
+        int n = r->n ? r->n : r->n0;
+        if (b && n > 0 && n <= MIX_FRAMES)
             to = b;
     }
     fw_mix(to, ret);

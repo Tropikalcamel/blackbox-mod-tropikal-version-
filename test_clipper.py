@@ -91,16 +91,16 @@ e.stub(0x0808C12C, lambda: nums.append((e.arg(1), e.cstr(e.arg(3)), e.r32(e.uc.r
 e.uc.mem_write(0x2407F000, struct.pack("<III", 0, 1, 0x080CC794))    # comp_register's own stack arguments: min, max, xml
 e.call("comp_register", 0x24001000, 0xB4, 0, 0x080CC794)
 check("registered: Clipper (Off, Clean, Diode), Clip and Shape as 0..100 %, then Phones Out (SEQ 0o) last",
-      lists[-2][:3] == (0x1B4, "Clipper:", ["Off", "Clean", "Diode"]) and lists[-1] == (0x13D, "Phones Out:", ["Master", "Cue", "Out 4"], "hpout") and [n[:4] for n in nums[-3:-1]] == [(0x1B2, "Clip:", 0, 1000), (0x1B3, "Shape:", 0, 1000)]
+      lists[-2][:3] == (0x1B4, "Clipper:", ["Off", "Clean", "Diode"]) and lists[-1] == (0x13F, "Phones Out:", ["Master", "Cue", "Out 4"], "hpout") and [n[:4] for n in nums[-3:-1]] == [(0x1B2, "Clip:", 0, 1000), (0x1B3, "Shape:", 0, 1000)]
       and nums[-1] == (0x13E, "Out 4 Pads:", 0, 0xFFFF, "out4pads"), (lists[-1], nums[-3:]))
 e.stub(0x08093EF6, lambda: added.append((e.arg(1), e.arg(2))))
 e.call("comp_defaults", 0x24072000, 0xB4, 1)
 check("defaults, after everything that was there: Clipper Off, Clip 30 %, Shape 80 %", added[-4:-1] == [(0x1B4, 0), (0x1B2, 300), (0x1B3, 800)], added[-4:])
-check("then Phones Out (0x13d, SEQ 0o) last, Master", added[-1] == (0x13D, 0), added[-1:])
+check("then Phones Out (0x13f, SEQ 0o) last, Master", added[-1] == (0x13F, 0), added[-1:])
 check("our global settings, with the three new ones: %d; stock has 41 of its own; the store holds 96" % (len(added) - 1), len(added) - 1 + 41 <= 96)
 img = open("out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+fx2+munchi+master+fault+cave/BLACKBOX.bin", "rb").read()
 page = struct.unpack_from("<5H", img, 0x080EED18 - 0x08040000)
-check("Tools: Headphone, Phones Out, Master FX, Compressor, Out 1: the two rows in signal order", page == (0xBA, 0x13D, 0x1DB, 0xB4, 0xBB), [hex(v) for v in page])
+check("Tools: Headphone, Phones Out, Master FX, Compressor, Out 1: the two rows in signal order", page == (0xBA, 0x13F, 0x1DB, 0xB4, 0xBB), [hex(v) for v in page])
 
 # ---------------------------------------------------------------- where it sits
 memory()

@@ -2,11 +2,16 @@
 
 Real firmware runs for: our wrappers, stock's settings get / set on a test store (FUN_08093e9c / FUN_08093ecc).
 Stubbed: stock's set handler FUN_0809fa50 (recorded), the cell lookup, the popup value setter, the page builder and its
-row add (recorded), chop_request (recorded).
+row add (recorded), chop_request_b2 (recorded), chop_retempo_b2 (0: nothing to reuse), stretch_bank (a dummy area).
+Bank 2 (SEQ 0o): chop_set / chop_pages are bank-1 stand-ins that run chop_set_b2 / chop_pages_b2 (src/chopmode2.c) only
+while b2_live(). This build's out/bank2.bin is loaded and b2_live faked yes (as test_solo.py); the last section runs the
+no-bank-2 path (b2_live no): the Mode position mapped, the value stored, no chop.
 NOT checked: the popup's look with 7 buttons, the pad view on a unit (research/slicer/MODE_LIST_RE.md is static).
 """
 import struct
 import sys
+
+from unicorn.arm_const import UC_ARM_REG_SP
 
 from emu import STACK, Emu
 
@@ -48,7 +53,13 @@ e.stub(0x08098D0C, value=STORE)
 e.stub(0x080BD74E, lambda: POPUP.append(e.arg(1)))
 e.stub(0x08098D40, value=1)
 e.stub(0x080A5038, lambda: ROWS.append((e.arg(1), e.arg(2))))
-e.stub(e.sym["chop_request"] & ~1, lambda: REQS.append((e.arg(0), e.arg(1), e.arg(2), e.arg(3))))
+e.uc.mem_write(0x08100000, open("out/bank2.bin", "rb").read())      # this build's payload (Emu may load the unit's)
+B2_LIVE = [1]
+e.stub(e.sym["b2_live"] & ~1, lambda: e.ret(B2_LIVE[0]))
+e.stub(e.sym["stretch_bank"] & ~1, value=0x24062000)                  # stretch's area: chop_set_b2 only passes it on
+# chop_request_b2(b, q, op, unit, want): the fifth argument is on the stack
+e.stub(e.sym["chop_request_b2"] & ~1, lambda: REQS.append((e.arg(1), e.arg(2), e.arg(3), e.r32(e.uc.reg_read(UC_ARM_REG_SP)))))
+e.stub(e.sym["chop_retempo_b2"] & ~1, value=0)
 e.uc.mem_write(REF, struct.pack("<IHH", 0x080EAF38, 2 << 4 | 1, 0))      # pad row 2 col 1 = 9
 
 # --- the list
@@ -205,14 +216,39 @@ def find_row():
 
 
 e.stubs[0x080B9D8A] = find_row
-for page, want_text in ((1, True), (0, False)):
+ROLLTXT = 0x24059000                                    # bank 2's Roll text (chop_roll_text_b2, stubbed: the die's face)
+e.uc.mem_write(ROLLTXT, b"[R:2]\0")
+e.stub(e.sym["chop_roll_text_b2"] & ~1, value=ROLLTXT)
+
+
+def view_tick(page, want_text, label):
     TEXTS.clear(); TICKS.clear(); FINDS.clear()
     e.uc.mem_write(VIEWT + 0xF6CC, struct.pack("<i", page))
     e.uc.mem_write(VIEWT + 0xD810, struct.pack("<IHH", 0x080EAF38, 2 << 4 | 1, 0))
     e.call("chop_view_tick", VIEWT, 0x1234)
-    ok = TICKS == [(VIEWT, 0x1234)] and (TEXTS == [(ROWT + 0x38 + 0x9C, "[:.:]")] if want_text else TEXTS == [])
-    check(f"view tick on page {page}: {'Roll text set at row + 0x38 + 0x9c, ' if want_text else 'no text, '}stock's tick chained",
-          ok and (FINDS == [(VIEWT + 0xD50, 0x161)] if want_text else True), (TEXTS, TICKS, FINDS))
+    ok = TICKS == [(VIEWT, 0x1234)] and (TEXTS == [(ROWT + 0x38 + 0x9C, want_text)] if want_text else TEXTS == [])
+    check(label, ok and (FINDS == [(VIEWT + 0xD50, 0x161)] if want_text else True), (TEXTS, TICKS, FINDS))
+
+
+for page, want_text in ((1, True), (0, False)):
+    view_tick(page, "[R:2]" if want_text else None,
+              f"view tick on page {page}: {'bank 2 Roll text set at row + 0x38 + 0x9c, ' if want_text else 'no text, '}stock's tick chained")
+
+
+# --- no bank 2 (b2_live no): the stand-in only maps the Mode position and stores; nothing is chopped
+B2_LIVE[0] = 0
+for pos, want in ((3, 2), (4, 3), (1, 1)):
+    store([(0x8B, 0), (0x14D, 0)])
+    SETS.clear(); REQS.clear()
+    e.call("chop_set", 0x24020088, REF, 0x8B, pos)
+    check(f"no bank 2: Mode position {pos} stores mode {want}, no chop flag set, no chop", SETS == [(0x8B, want)] and REQS == []
+          and get(0x14D) == 0, (SETS, REQS, get(0x14D)))
+store([(0x8B, 2), (0x14D, 5)])
+SETS.clear(); REQS.clear()
+e.call("chop_set", 0x24020088, REF, 0x14D, 5)
+check("no bank 2: the Chop row is stored as is, no chop requested", SETS == [(0x14D, 5)] and REQS == [], (SETS, REQS))
+view_tick(1, "[:.:]", "no bank 2: view tick on page 1: the Roll row's resting die, stock's tick chained")
+B2_LIVE[0] = 1
 
 print(f"\n{fails} failure(s)" if fails else "\nall passed")
 sys.exit(1 if fails else 0)

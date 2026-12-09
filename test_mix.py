@@ -7,7 +7,7 @@ Checked: Out 4: both Output lists get "Out 4" while Phones Out is Out 4 and lose
 the Out 4 mask and any FX return on Out 4; mix2_out_set stores Out1 + the mask bit; the pad page shows Out 4; an Out 4
 pad skips its bus and reaches the phones with an FX return set to Out 4; with Phones Out not Out 4, a project's Out 4
 pad and return play on Out 1.
-Also: Phones Out (Tools > Main, 0x13d) decides: Master and Out 4 leave everything stock, Cue puts the cues in force
+Also: Phones Out (Tools > Main, 0x13f) decides: Master and Out 4 leave everything stock, Cue puts the cues in force
 at the next block's end; a cued pad's buffer lands in the cue bus and still goes to its own bus; an un-cued one does not; two cued
 pads add; the phones hear only the cue bus while a pad is cued (silence when the cued pads are silent), stock's mix
 when none is; a mono pad reaches both phones channels; the bus is emptied after the right channel; insert_on gives a
@@ -28,9 +28,9 @@ e = Emu(IMG, "out/cave.elf")
 fw = open(IMG, "rb").read()
 e.uc.mem_map(0x38800000, 0x1000)
 e.uc.mem_map(0x58024000, 0x1000)
-e.uc.mem_map(0xC0000000, 0x90000)
+e.uc.mem_map(0xC0000000, 0xA0000)
 BLOCK = 0xC0000000
-MIX = BLOCK + 0x57800
+MIX = BLOCK + 0x56800 + 0x48f10                        # mix.h MIX_OFFSET: dyn.h's permanent block, after the U Scale editor
 CB = MIX + 12                                          # mix_state.cue_bus (after magic, cue, flags, cue_live)
 STORE, ARR = 0x24020088 + 0x8C90, 0x24066000          # the global settings store, our entries
 MASTER, CUE, OUT4 = 0, 1, 2
@@ -68,8 +68,8 @@ def put(a, vals):
 
 
 def phones_out(v):
-    """Tools > Main "Phones Out:" (0x13d), in a settings store of one entry, read by stock's lookup FUN_08093e9c"""
-    e.uc.mem_write(ARR, struct.pack("<HHi", 0x13D, 0, v))
+    """Tools > Main "Phones Out:" (0x13f), in a settings store of one entry, read by stock's lookup FUN_08093e9c"""
+    e.uc.mem_write(ARR, struct.pack("<HHi", 0x13F, 0, v))
     e.w32(STORE + 4, ARR)
     e.uc.mem_write(STORE + 10, struct.pack("<H", 1))
 
@@ -319,7 +319,7 @@ e.call("fxret_mix", BUS, RET, 0, 0, count=1_000_000)           # the delay's ret
 l, r, g = phones(main_l, main_r)
 check("phones: the Out 4 pad plus the delay return set to Out 4, nothing of the main mix",
       all(abs(l[i] - (ramp[i] + 0.125)) < 1e-6 and abs(r[i] - (neg[i] + 0.25)) < 1e-6 for i in range(N)), (l[:3], r[:3]))
-check("the Out 4 bus is empty after the right channel", e.r8(MIX + 12 + 20 + 4096 + 4 + 16) == 1)
+check("the Out 4 bus is empty after the right channel", e.r8(MIX + 12 + 20 + 1024 + 4 + 16) == 1)   # cue bus, 2 x MIX_FRAMES (128) floats, cue_live / out4_live
 
 phones_out(MASTER)
 phones(main_l, main_r)
