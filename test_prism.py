@@ -182,8 +182,8 @@ check("the meter is up before the boot hook runs here (the emulator starts that 
 e.call("master_alloc", 0x24076000, 192000)
 check("master_alloc is the once-a-boot hook: it wipes the meter's state, and the bank 2 verdict with it (cpu_boot)", e.r32(0x2405FFD0) == 0)
 e.meter_up()                                      # ...and the audio task's first wake sets it up again, before any block
-check("master_alloc: the delay's line is allocated as before, then only the permanent 0x10e10 bytes (stage 2a: + the scale table's 0x400; SEQ 0m.4: dyn.h's DYN_FIRST .. DYN_END; Prism, the inserts, the RTA and stretch's area come from the heap when needed), base + check word stored",
-      allocs[:2] == [("line", 0x24076000, 192000), ("perm", 0x10E10)] and e.r32(PMEM) & 0xFFFFFFFF == MEM and e.r32(PCHECK) & 0xFFFFFFFF == MEM ^ 0x5052534D, (allocs, hex(e.r32(PMEM)), hex(e.r32(PCHECK))))
+check("master_alloc: the delay's line is allocated as before, then only the permanent 0x11810 bytes (stage 2a: + the scale table's 0x400; SCL 2b: + the U Scale editor's 0xa00; SEQ 0m.4: dyn.h's DYN_FIRST .. DYN_END; Prism, the inserts, the RTA and stretch's area come from the heap when needed), base + check word stored",
+      allocs[:2] == [("line", 0x24076000, 192000), ("perm", 0x11810)] and e.r32(PMEM) & 0xFFFFFFFF == MEM and e.r32(PCHECK) & 0xFFFFFFFF == MEM ^ 0x5052534D, (allocs, hex(e.r32(PMEM)), hex(e.r32(PCHECK))))
 check("...and nothing else permanent (0m.3 also took stretch's ~360 KB here)", len(allocs) == 2, allocs)
 check("...the heap-block table starts empty", all(e.r32(TABLE + 4 * k) == 0 for k in range(4)))
 l, r = block(x)

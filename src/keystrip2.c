@@ -8,9 +8,13 @@
  *           at its rate (the arp engine, type Chord), as a sample does not hold like a synth: long notes build a
  *           drone. Long press: the rates' list (1/4, 1/2, 1 bar, 2 bars; 1/4 at boot; not saved). With ARP on the
  *           arp steps the latched keys at its own SPD.
- *   Clear   tap: Clear Seq, as the main sequence page's EDIT menu does it (SEQ 0n.3): the Keys sequence's current
- *           pattern cleared, stock snapshotting it first. Long press: that snapshot back (UNDO). On a pad's Keys:
- *           nothing (no sequence). 0l .. 0n.2 sent the SEQS page's CLR (0x26), which did nothing from Keys on the unit.
+ *   U Scale tap (or long press): the User scale's editor (SCL 2b, Roi 2026-12-08; the button was Clear, which never
+ *           cleared from Keys on the unit, 0l .. 0n.3). The keys are hidden; 12 squares in two rows of 6, named from
+ *           the root (root .. root + 5 on top), are the User scale's notes, lit = in; a tap toggles one (the root
+ *           stays in). A bar above them: "Edit User: tap a note". The strip: Clear (the root alone) | Major | Minor |
+ *           Done; BACK is Done too. Each change is the global setting userscale (0x111, scales.h), posted as 0x6e on
+ *           the global cell 0x40, so the app saves settings.tml (FUN_0809fa50 -> FUN_08090cbc, from disassembly);
+ *           scales2.c copies it into the User slot (32) on the next frame. The scale itself is not changed.
  *   Chords  tap = chord mode (the grid's squares named as chords, see "chord mode" below; knob 1 the inversion, knob
  *           2 row 4's voicing, each shown a moment in the middle box); long press = the box of chord.c's shapes.
  * INFO (key 0x0c; 0l had it as 7, which is BACK on the unit): the INFO strip; again: back. BACK (key 7) closes what is
@@ -60,8 +64,10 @@ typedef void (*layout_fn)(uint8_t *grid, int base);
 #define MSG_PRESS   1
 #define MSG_RELEASE 2
 #define MSG_KNOB    0x32
-#define MSG_CLEAR   0x25                          /* EDIT's Clear Seq, as the sequence view posts it (SEQ 0n.3) */
-#define MSG_UNDO    0x11e                         /* the main page's UNDO (pianostrip.c's too) */
+#define CELL_GLOBAL 0x40                          /* the global settings' cell (Tools; master.c's) */
+#define SETTINGS    ((const void *)(0x24020088u + 0x8c90u))   /* app: global settings store */
+#define P_KEYROOT   0x8a                          /* the Keys root: index 0 = A */
+#define USERSCALE_MINOR 0x5ad                     /* 0 2 3 5 7 8 10 */
 #define P_PATTERN   0xc0                          /* pattern A's store: the sequence's current pattern */
 #define SEQ_STORES  ((const uint8_t *)0x24021c88u)   /* app + 0x1c00: a sequence's pattern A store, + row x 0x370 + col x 0xb0 */
 typedef int (*setting_fn)(const void *store, int param);
@@ -124,7 +130,8 @@ typedef unsigned (*param_count_fn)(unsigned param);
 #define fw_param_count ((param_count_fn)FN(0x0808e2a4))
 #define APP            ((uint8_t *)0x24020088u)
 
-static const char *const names[KS_BUTTONS] = {"ARP", "Latch", "Clear", "Chords"};
+static const char *const names[KS_BUTTONS] = {"ARP", "Latch", "UScale", "Chords"};
+static const char *const user_names[KS_BUTTONS] = {"Clear", "Major", "Minor", "Done"};
 static const char *const arp_names[KS_BUTTONS] = {"ARP", "GTE", "OCT", "SPD"};
 static const uint8_t param_row[KS_BUTTONS] = {[KS_P_ARP] = ARP_TYPE, [KS_P_GTE] = ARP_GATE, [KS_P_OCT] = ARP_OCT,
                                               [KS_P_SPD] = ARP_RATE};
@@ -326,7 +333,10 @@ static void set_mode(struct keystrip *k, int mode)
     close_box(k);
     k->mode = (uint8_t)mode;
     for (int i = 0; i < KS_BUTTONS; i++)
-        strip_label(k->btn[i], (mode == KS_ARP_STRIP ? arp_names : mode == KS_INFO_STRIP ? info_names : names)[i]);
+        strip_label(k->btn[i], (mode == KS_ARP_STRIP    ? arp_names
+                                : mode == KS_INFO_STRIP ? info_names
+                                : mode == KS_USER_STRIP ? user_names
+                                                        : names)[i]);
     lights(k);
 }
 
@@ -586,36 +596,140 @@ static void readout(struct keystrip *k, const char *s)
     k->ro_until = k->seen + RO_MS;
 }
 
-/* ---- the page ---- */
+/* ---- SCL 2b: the U Scale editor (the header of this file) ---- */
+#define SQ_W        48                            /* the squares: two rows of 6 over the keys' 320 x 150 */
+#define SQ_H        54
+#define SQ_STEP     52
+#define BAR_Y       150
 
-static void post(uint8_t *view, unsigned type)
+static struct ks_edit *edit_of(struct keystrip *k)
 {
-    uint32_t m[6];                                /* word by word: a zeroed array would be a memset call, in the cave */
-    m[0] = type & 0xffffu;
-    m[1] = TAG;
-    m[2] = *(const uint16_t *)(view + (piano(view) ? PV_CELL : VIEW_CELL));
-    m[3] = m[4] = m[5] = 0;
-    fw_post(view, (const uint16_t *)m);
+    return (struct ks_edit *)((uint8_t *)k + KS_EDIT_GAP);
 }
 
-/* Clear Seq for the Keys sequence: what the main page's EDIT menu sends (0x080c0f5a). A pad's cell: nothing (the
-   app's handler would take its row and column for a sequence's). */
-static void clear_seq(uint8_t *view)
+/* the root as the squares name it: semitones above C (stock's root index 0 = A) */
+static unsigned root_now(void)
+{
+    uint32_t ctx[2];
+    unsigned v = 0;
+    ctx[0] = 0;
+    ctx[1] = KEYS_CELL;
+    fw_param_get(APP, ctx, P_KEYROOT, &v);
+    return (v + 9) % 12;
+}
+
+/* the User scale's notes as scales2.c reads them: 12 bits, the root always in, 0 (never set) = Major */
+static unsigned user_now(void)
+{
+    unsigned m = (unsigned)fw_setting(SETTINGS, P_USERSCALE) & 0xfffu;
+    return m ? m | 1u : USERSCALE_MAJOR;
+}
+
+static void edit_show(struct keystrip *k)
+{
+    struct ks_edit *e = edit_of(k);
+    for (int i = 0; i < KS_NOTES; i++) {
+        strip_label(e->sq[i], note_names[(k->edit_root + i) % 12]);
+        strip_pressed(e->sq[i], k->umask >> i & 1);
+    }
+}
+
+/* a new mask: shown at once, and up to the app as the global setting (saved in settings.tml) */
+static void edit_set(struct keystrip *k, unsigned mask)
 {
     uint32_t m[6];
-    unsigned cell = *(const uint16_t *)(view + (piano(view) ? PV_CELL : VIEW_CELL));
-    unsigned r = (cell >> 4) & 0xfu, c = cell & 0xfu;
-    if ((cell & 0x1f00u) != 0x100u || r > 3 || c > 4)
-        return;
-    unsigned pat = (unsigned)fw_setting(SEQ_STORES + r * 0x370u + c * 0xb0u, P_PATTERN) & 0xffu;
-    m[0] = MSG_CLEAR;
+    k->umask = (uint16_t)((mask & 0xfffu) | 1u);
+    m[0] = MSG_EDIT;
     m[1] = TAG;
-    m[2] = cell;
-    m[3] = pat | 0x100u;
-    m[4] = pat;
+    m[2] = CELL_GLOBAL;
+    m[3] = P_USERSCALE;
+    m[4] = k->umask;
     m[5] = 0;
-    fw_post(view, (const uint16_t *)m);
+    fw_post(k->view, (const uint16_t *)m);
+    edit_show(k);
 }
+
+/* the keys hidden (their flags kept) or put back */
+static void edit_keys(struct keystrip *k, int hide)
+{
+    uint8_t *w[2] = {k->view + GRID_KEYS, k->view + GRID_SLICES};
+    if (piano(k->view)) {
+        w[0] = k->view + PV_KEYBOARD;
+        w[1] = 0;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (!w[i])
+            continue;
+        if (hide) {
+            k->hid[i] = w[i][W_HIDDEN];
+            strip_hide(w[i], 1);
+        } else {
+            strip_hide(w[i], k->hid[i]);
+        }
+    }
+}
+
+static void edit_open(struct keystrip *k)
+{
+    struct ks_edit *e = edit_of(k);
+    set_mode(k, KS_USER_STRIP);
+    k->edit_root = (uint8_t)root_now();
+    k->umask = (uint16_t)user_now();
+    edit_keys(k, 1);
+    edit_show(k);
+    strip_hide_all(e->sq, KS_NOTES, 0);
+    strip_hide(e->bar, 0);
+    k->editing = 1;
+}
+
+static void edit_close(struct keystrip *k)
+{
+    struct ks_edit *e = edit_of(k);
+    if (!k->editing)
+        return;
+    k->editing = 0;
+    strip_hide_all(e->sq, KS_NOTES, 1);
+    strip_hide(e->bar, 1);
+    edit_keys(k, 0);
+    if (!piano(k->view)) {                        /* the User scale may have other notes now: laid out again */
+        uint8_t *g = k->view + GRID_KEYS;
+        fw_layout(g, *(int32_t *)(g + GRID_BASE));
+        redraw_grid(k->view);
+    }
+    set_mode(k, KS_MAIN);
+}
+
+static void edit_build(struct keystrip *k, uint8_t *view)
+{
+    struct ks_edit *e = edit_of(k);
+    for (int i = 0; i < KS_NOTES; i += KS_SHOWN)
+        strip_buttons(view, &e->sq[i], KS_SHOWN, KS_EDIT_ID + i, blank);
+    for (int i = 0; i < KS_NOTES; i++) {
+        int row = i / 6, col = i % 6;             /* the root's six on top */
+        strip_rect(e->sq[i], (struct rect){(PAGE_W - 5 * SQ_STEP - SQ_W) / 2 + col * SQ_STEP,
+                                            row ? STRIP_H + 2 : STRIP_H + 4 + SQ_H + 4, SQ_W, SQ_H});
+    }
+    strip_buttons(view, &e->bar, 1, KS_BAR_ID, blank);
+    strip_rect(e->bar, (struct rect){4, BAR_Y, PAGE_W - 8, PAGE_H - BAR_Y - 2});
+    strip_label(e->bar, "Edit User: tap a note");
+    strip_hide_all(e->sq, KS_NOTES, 1);
+    strip_hide(e->bar, 1);
+    k->editing = 0;
+}
+
+/* the editor's buttons follow the strip when KEYS swaps the piano and the grid view */
+static void edit_move(struct keystrip *k, uint8_t *view)
+{
+    struct ks_edit *e = edit_of(k);
+    for (int i = 0; i < KS_NOTES; i++) {
+        fw_remove(k->view, e->sq[i]);
+        fw_add_child(view, e->sq[i]);
+    }
+    fw_remove(k->view, e->bar);
+    fw_add_child(view, e->bar);
+}
+
+/* ---- the page ---- */
 
 /* The piano lays its keys out 182 tall from its own y (white the whole height, black the top 91), on every scroll
    (FUN_080af610): fit each key it laid out into the 150 above the strip, white 150, black the top 75. */
@@ -695,6 +809,7 @@ static void build(struct keystrip *k, uint8_t *view)
     k->chord_on = k->inv = k->voicing = 0;
     k->scale_now = 0;
     k->ro_until = 0;
+    edit_build(k, view);                          /* 2b: before the strip, which stays last in the list */
     strip_buttons(view, k->btn, KS_BUTTONS, KS_ID, names);   /* at the end of the list: stock's pop-ups cover them */
     strip_place(k->btn, KS_BUTTONS, 0, 0);
     strip_box_at(view, k->box, blank, KS_SHOWN, KS_ROW_ID,
@@ -722,7 +837,9 @@ static int stock_popup(const uint8_t *view)
 /* KEYS swaps the piano (first) and the grid view: the one strip moves to the view on screen, settings kept */
 static void move(struct keystrip *k, uint8_t *view)
 {
+    edit_close(k);                                /* the old view's keys put back first */
     close_box(k);
+    edit_move(k, view);
     for (int i = 0; i < KS_BUTTONS; i++) {
         fw_remove(k->view, k->btn[i]);
         fw_add_child(view, k->btn[i]);            /* at the end of the list, as built */
@@ -757,7 +874,9 @@ void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
     shrink(view);
     if (k->close) {                               /* BACK: the box, else the arp strip */
         k->close = 0;
-        if (k->kind != KS_CLOSED)
+        if (k->editing)
+            edit_close(k);                        /* 2b: BACK is the editor's Done */
+        else if (k->kind != KS_CLOSED)
             close_box(k);
         else
             set_mode(k, KS_MAIN);
@@ -778,15 +897,23 @@ void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
         close_box(k);
     if (k->info) {                                /* INFO: its strip, Ratch's (or the last) number up; again: back */
         k->info = 0;
-        if (k->mode == KS_INFO_STRIP) {
+        if (k->editing) {
+            /* 2b: not while the U Scale editor is open (Done or BACK first) */
+        } else if (k->mode == KS_INFO_STRIP) {
             set_mode(k, KS_MAIN);
         } else {
             set_mode(k, KS_INFO_STRIP);
             open_number(k, k->info_number);
         }
     }
-    if (stock_popup(view))                        /* stock's pad overlay / root / scale list came up */
+    if (stock_popup(view)) {                      /* stock's pad overlay / root / scale list came up */
+        edit_close(k);
         close_box(k);
+    }
+    if (k->editing && root_now() != k->edit_root) {   /* the root turned: the squares named again */
+        k->edit_root = (uint8_t)root_now();
+        edit_show(k);
+    }
     if (!k->val[W_HIDDEN]) {                      /* drawn again over the keys' own redraws: on the unit the piano */
         k->val[W_DIRTY] = 1;                      /* repaints its keys each frame, the black ones over the box (0l) */
         k->val[W_DIRTY_BG] = 1;
@@ -820,6 +947,17 @@ static void row_tapped(struct keystrip *k, int r)
 
 static void released(struct keystrip *k, uint8_t *view, int b, int held)
 {
+    if (k->mode == KS_USER_STRIP) {               /* 2b: the U Scale editor's strip */
+        if (b == KS_U_CLEAR)
+            edit_set(k, 1);
+        else if (b == KS_U_MAJOR)
+            edit_set(k, USERSCALE_MAJOR);
+        else if (b == KS_U_MINOR)
+            edit_set(k, USERSCALE_MINOR);
+        else
+            edit_close(k);
+        return;
+    }
     if (k->mode == KS_INFO_STRIP) {
         if (b >= INFO_SHOWN)
             return;                               /* the blank two */
@@ -858,12 +996,10 @@ static void released(struct keystrip *k, uint8_t *view, int b, int held)
         else
             k->latch ^= 1;
         break;
-    case KS_CLEAR:
-        if (held)
-            post(view, MSG_UNDO);
-        else
-            clear_seq(view);
-        break;
+    case KS_USCALE:                               /* 2b: tap or long press, the User scale's editor */
+        close_box(k);
+        edit_open(k);
+        return;
     case KS_CHORDS:                               /* tap: chord mode on / off; long press: the shapes' box */
         if (k->kind == KS_BOX_CHORDS) {
             close_box(k);
@@ -894,6 +1030,12 @@ int ks_msg_b2(struct keystrip *k, uint8_t *view, const uint16_t *msg, uint32_t n
     if (id == KS_VAL_ID) {
         if (msg[0] == MSG_RELEASE)
             close_box(k);                         /* the number tapped: done */
+        return 1;
+    }
+    if (id >= KS_EDIT_ID && id <= KS_BAR_ID) {    /* 2b: a note square toggles (the root stays in); the bar: nothing */
+        int n = (int)(id - KS_EDIT_ID);
+        if (msg[0] == MSG_RELEASE && k->editing && n > 0 && n < KS_NOTES)
+            edit_set(k, k->umask ^ (1u << n));
         return 1;
     }
     if (id >= KS_ROW_ID && id < KS_ROW_ID + KS_SHOWN) {

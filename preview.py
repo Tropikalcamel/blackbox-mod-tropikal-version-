@@ -384,6 +384,24 @@ if __name__ == "__main__":
         g["knob"](3, -400 * 25)                             # Suznak (31) back to Hijaz Kar (6)
         e.call(0x080AD978, VIEW, count=200_000_000)
         g["tick"](t)
+        # SCL 2b: the U Scale editor (the strip's third button, was Clear)
+        shot(f"preview/keys-uscale-strip-{tag}.png", theme)
+        g["tap"](2, t + 100)                                # U Scale: the editor, Major (userscale never set)
+        g["tick"](t + 120)
+        shot(f"preview/keys-uscale-open-{tag}.png", theme)
+        g["msg"](1, 0x805, t + 200)                         # the square one semitone above the root: in
+        g["msg"](2, 0x805, t + 220)
+        g["msg"](1, 0x808, t + 240)                         # four up (the major third): out
+        g["msg"](2, 0x808, t + 260)
+        g["tick"](t + 280)
+        shot(f"preview/keys-uscale-edited-{tag}.png", theme)
+        g["tap"](2, t + 300)                                # Minor
+        g["tick"](t + 320)
+        shot(f"preview/keys-uscale-minor-{tag}.png", theme)
+        g["tap"](3, t + 400)                                # Done: the keys back
+        g["tick"](t + 420)
+        shot(f"preview/keys-uscale-done-{tag}.png", theme)
+        t += 500
         g["knob"](3, -400 * 3)                              # MIN again (from Hijaz Kar), as the shots after this were made
         e.call(0x080AD978, VIEW, count=200_000_000)
         e.uc.mem_write(VIEW + 0x1FB0 + 0x96, bytes([0]))     # the grid icon top left (a toggle): the pad overlay

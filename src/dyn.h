@@ -27,7 +27,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x48510u)      /* one past the last (scales2.c's 0x400 at 0x48110, stage 2a) */
+#define DYN_END       (DYN_ORIGIN + 0x48f10u)      /* one past the last (keystrip2.c's U Scale editor, 0xa00 at 0x48510, 2b) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -39,7 +39,8 @@
 #define XF_OFFSET        (DYN_ORIGIN + 0x3d100u)   /* the filter's switch crossfade, 0x1000 */
 #define DYN_TABLE_OFFSET (DYN_ORIGIN + 0x3e100u)   /* 4 words: the heap blocks' addresses (0 = not held) */
 /* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x3000, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000,
-   0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET), 0x48110 scales2.c 0x400 (scales.h SCALES_OFFSET) */
+   0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET), 0x48110 scales2.c 0x400 (scales.h SCALES_OFFSET),
+   0x48510 keystrip2.c's U Scale editor 0xa00 (keystrip.h KS_EDIT_OFFSET: its 12 note squares and the bar) */
 
 /* the table's slots, and what each one holds */
 enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_SLOTS };

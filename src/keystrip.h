@@ -10,21 +10,35 @@
 #include "strip.h"
 
 #define KS_MAGIC      0x4b535431u                 /* "KST1" */
-#define KS_BUTTONS    4                           /* ARP | Latch | Clear | Chords */
+#define KS_BUTTONS    4                           /* ARP | Latch | U Scale | Chords (2b: U Scale was Clear) */
 #define KS_SHOWN      4                           /* a box shows four rows; the knobs scroll it */
 #define KS_ID         0x7fa                       /* 0x7fa .. 0x7fd the buttons, 0x7fe .. 0x801 the box's rows */
 #define KS_ROW_ID     (KS_ID + KS_BUTTONS)
 #define KS_BOX_ID     (KS_ROW_ID + KS_SHOWN)      /* 0x802 the box itself */
 #define KS_VAL_ID     (KS_BOX_ID + 1)             /* 0x803 the number box (GTE / OCT / SPD) */
+/* SCL 2b: the U Scale editor (Roi 2026-12-08: Clear's button, which never worked on the unit, opens it). 12 note
+   squares (0x804 .. 0x80f, semitones 0 .. 11 above the root) and a text bar (0x810), stock buttons in their own 0xa00
+   of the permanent block (dyn.h): keystrip's own 0x2000 has 2,056 bytes left, the 13 need 2,340. */
+#define KS_NOTES      12
+#define KS_EDIT_ID    (KS_VAL_ID + 1)
+#define KS_BAR_ID     (KS_EDIT_ID + KS_NOTES)
+#define KS_EDIT_OFFSET (0x56800u + 0x48510u)
+#define KS_EDIT_GAP   (0x48510u - 0x44110u)       /* from the struct keystrip (keystrip.c KEYS_OFFSET) to the editor */
+struct ks_edit {
+    strip_btn sq[KS_NOTES];
+    strip_btn bar;
+};
+_Static_assert(sizeof(struct ks_edit) <= 0xa00, "dyn.h gives the U Scale editor 0xa00");
 #define KS_NO_PICK    0xff
 #define KS_LATCH_MAX  8                           /* key-ups Latch holds back */
 #define KS_KEY_INFO   0x0c                        /* the app's key codes (FUN_080a2e60): INFO, BACK (unit, 0l: 7 is */
 #define KS_KEY_BACK   0x07                        /* BACK - master.c's master_back sits in its code at 0x080a3220) */
 
-enum { KS_ARP, KS_LATCH, KS_CLEAR, KS_CHORDS };      /* the main strip */
+enum { KS_ARP, KS_LATCH, KS_USCALE, KS_CHORDS };     /* the main strip */
+enum { KS_U_CLEAR, KS_U_MAJOR, KS_U_MINOR, KS_U_DONE };   /* the U Scale editor's strip */
 enum { KS_P_ARP, KS_P_GTE, KS_P_OCT, KS_P_SPD };     /* the arp strip (ARP held): its parameters */
 enum { KS_P_RATCH, KS_P_CHANCE };                  /* the INFO strip: its parameters */
-enum { KS_MAIN, KS_ARP_STRIP, KS_INFO_STRIP };
+enum { KS_MAIN, KS_ARP_STRIP, KS_INFO_STRIP, KS_USER_STRIP };
 enum { KS_CLOSED, KS_BOX_ARP, KS_BOX_CHORDS, KS_NUMBER, KS_READOUT, KS_BOX_LATCH };   /* KS_BOX_LATCH (0n.2): Latch's
                                                               repeat rates */   /* KS_READOUT: the number box showing a
                                                               chord-mode knob's value for a moment */   /* KS_BOX_ARP: the arp types' list; KS_NUMBER: the number
@@ -79,6 +93,12 @@ struct keystrip {
     /* SEQ 0n.2: Latch repeats its held keys (the arp engine, all of them together) at this rate, an index into
        keystrip2.c's latch_rates (1/4, 1/2, 1 bar, 2 bars): a sample does not hold like a synth. Not saved. */
     uint8_t latch_rate;
+    /* SCL 2b: the U Scale editor. While it is open the keys are hidden (their hidden flags kept here to put back)
+       and the 12 squares show the User scale (umask, bit n = n semitones above the root, the root always in). */
+    uint8_t editing;
+    uint8_t edit_root;                            /* the root (semitones above C) the squares are named from */
+    uint8_t hid[2];                               /* the two grids' (the piano: its keyboard's) hidden flags */
+    uint16_t umask;
 };
 
 /* bank 2 (keystrip2.c), called by the bank-1 stand-ins only while b2_live() */

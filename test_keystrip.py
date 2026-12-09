@@ -4,7 +4,7 @@ Real firmware runs for: the parameter registry (FUN_0808c158), stock's Keys view
 (FUN_080ae1a0) and refreshed (FUN_080ad978), its key grids' layout (FUN_080ad03e), its tick, message and notification
 handlers through the patched vtable words, stock's button, menu, label, rect and hide functions; bank 2 (the strip's
 code is there) as built; chord.c's shape and its root-label refresh; pianostrip.c's BACK hook (ps_key).
-Stubbed (recorded): messages up (FUN_080aed14: Clear / Undo), the app's key handler behind BACK, the root stepper.
+Stubbed (recorded): messages up (FUN_080aed14: the arp's settings, userscale), the app's key handler behind BACK, the root stepper.
 The scale table is filled in by hand as test_chord.py does (the unit builds it at boot).
 NOT run: the glass (preview.py --page keys draws it with stock's code), touches (which widget a tap reaches), the
 arp's engine (not built yet: the settings are only kept and shown).
@@ -160,7 +160,7 @@ check("the buttons and the box are 4-aligned (stock writes rects with strd)", BT
 check("four buttons along the bottom, 80 x 32, ids 0x7fa .. 0x7fd",
       [rect(btn(b)) for b in range(4)] == [(0, 0, 80, 32), (80, 0, 80, 32), (160, 0, 80, 32), (240, 0, 80, 32)]
       and [e.r32(btn(b) + 0x14) for b in range(4)] == [ID + b for b in range(4)], [rect(btn(b)) for b in range(4)])
-check("labelled ARP / Latch / Clear / Chords", [e.cstr(btn(b) + 0x65) for b in range(4)] == ["ARP", "Latch", "Clear", "Chords"])
+check("labelled ARP / Latch / U Scale / Chords (2b: U Scale was Clear)", [e.cstr(btn(b) + 0x65) for b in range(4)] == ["ARP", "Latch", "UScale", "Chords"])
 lab = lambda b: struct.unpack("<2i", e.uc.mem_read(btn(b) + 0x38, 8))
 check("each label laid out inside its button", all(0 <= lab(b)[1] < 32 and 80 * b <= lab(b)[0] < 80 * b + 80 for b in range(4)),
       [lab(b) for b in range(4)])
@@ -259,7 +259,7 @@ check("knobs 1 and 2 stay stock's on the arp strip (the root)", len(steps) == 1,
 tap(2, 5200)
 arp_menu(6000)
 check("ARP held again: the main strip back, the number shut, ARP off (unlit)",
-      mode() == 0 and labels() == ["ARP", "Latch", "Clear", "Chords"] and hidden(VAL) and lit_btns() == [], labels())
+      mode() == 0 and labels() == ["ARP", "Latch", "UScale", "Chords"] and hidden(VAL) and lit_btns() == [], labels())
 arp_menu(6500)
 check("the arp strip again: the type kept (3 Down lit)", rows()[lit()[0]] == "3 Down" if lit() else False, (rows(), lit()))
 
@@ -449,30 +449,110 @@ for a in DRAWN + (0x08099504,):
 e.call(0x080AD978, VIEW, count=200_000_000)              # back to the emulator's own scale
 tick(13600)
 
-# ---- Clear (SEQ 0n.3: the main page's Clear Seq, 0x25; 0n.2's 0x26 = the SEQS page's CLR did nothing on the unit) ----
-# The sequence view posts EDIT's Clear Seq (0x080c0f5a) as {0x25, tag, cell, pattern | 0x100, pattern}; the app's
-# dispatcher hands 0x25 to FUN_0809f820 (current pattern from pattern A's store param 0xc0, snapshot, clear).
-check("stock: the app dispatcher calls FUN_0809f820 (Clear Seq) with the message (0x080a1c88: add r1, sp, #0xc; bl)",
-      bytes(e.uc.mem_read(0x080A1C88, 6)) == bytes.fromhex("03a9fdf7c9fd"))
-check("stock: the sequence view's Clear Seq is click id 0x25 (0x080c0a40's case at 0x080c0f5a stores the pattern | 0x100)",
-      bytes(e.uc.mem_read(0x080C0F66, 8)) == bytes.fromhex("97f89434" "43f48073"))
-PAT_STORE = 0x24021C88 + 1 * 0x370 + 2 * 0xB0         # cell 0x112: row 1, column 2
-e.stubs[0x08093E9C] = lambda: e.ret(2) if e.arg(0) == PAT_STORE and e.arg(1) == 0xC0 else None
+# ---- U Scale (SCL 2b, Roi 2026-12-08: the button that was Clear opens the User scale's editor) ----
+# A global setting goes up as 0x6e on the global cell 0x40; the app's set (FUN_0809fa50) puts it in the settings
+# store and, when the param is one of the store's, queues settings.tml's write (FUN_08090cbc). Read from disassembly.
+def bl_to(at):
+    """where the Thumb-2 BL at `at` goes"""
+    h1, h2 = struct.unpack("<HH", bytes(e.uc.mem_read(at, 4)))
+    s, j1, j2 = (h1 >> 10) & 1, (h2 >> 13) & 1, (h2 >> 11) & 1
+    off = (s << 24) | ((1 - (j1 ^ s)) << 23) | ((1 - (j2 ^ s)) << 22) | ((h1 & 0x3FF) << 12) | ((h2 & 0x7FF) << 1)
+    return at + 4 + (off - (1 << 25) if s else off)
+
+
+check("stock: FUN_0809fa50 takes cell 0x40 as the global settings (0x0809fa98: bic r2, r3, #0x100; cmp r2, #0x40)",
+      bytes(e.uc.mem_read(0x0809FA98, 6)) == bytes.fromhex("23f48072402a"))
+check("the app's 0x6e call (0x080a1be6) is ChopShop's chop_set (slice.py)", bl_to(0x080A1BE6) == e.sym["chop_set"])
+passed = []
+e.stub(0x0809FA50, lambda: passed.append((e.arg(2), e.arg(3))), value=0)
+e.call(e.sym["chop_set"], 0x24020088, MSG, 0x111, 0x5B3, 0, count=1_000_000)
+del e.stubs[0x0809FA50]
+check("... which hands userscale (0x111) to stock's set as it is", passed == [(0x111, 0x5B3)], passed)
+check("stock: ... then writes settings.tml (its name the literal at 0x0809fdb0, FUN_08090cbc called at 0x0809fae6)",
+      e.cstr(e.r32(0x0809FDB0) & 0xFFFFFFFF) == "settings.tml" and bytes(e.uc.mem_read(0x0809FAE6, 4)) == bytes.fromhex("f1f7e9f8"))
+EDIT = KS + 0x4400                                       # keystrip.h KS_EDIT_GAP: 0x48510 - 0x44110
+sq = lambda i: EDIT + i * 0xB4
+BAR = sq(12)
+NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+sq_names = lambda: [e.cstr(sq(i) + 0x65) for i in range(12)]
+sq_lit = lambda: sum(1 << i for i in range(12) if pressed(sq(i)))
+userscale = {"v": 0}
+e.stubs[0x08093E9C] = lambda: e.ret(userscale["v"]) if e.arg(1) == 0x111 else None
+check("built hidden: 12 squares (ids 0x804 .. 0x80f) and the bar (0x810), none in the way of the keys",
+      all(hidden(sq(i)) for i in range(13)) and [e.r32(sq(i) + 0x14) for i in range(13)] == list(range(0x804, 0x811)))
+check("the strip says U Scale where Clear was", labels() == ["ARP", "Latch", "UScale", "Chords"], labels())
+grids_before = [hidden(g) for g in GRIDS]
 raw.clear()
-e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x112))
 tap(2, 12000)
-check("Clear tapped: Clear Seq goes up as the main page sends it (0x25, tag, 0x112, pattern C | 0x100, 2)",
-      raw == [(0x25, TAG, 0x112, 0x102, 2)], raw)
+check("U Scale tapped: the editor's strip Clear | Major | Minor | Done, nothing posted",
+      labels() == ["Clear", "Major", "Minor", "Done"] and raw == [], (labels(), raw))
+check("... the keys hidden, the 12 squares and the bar shown",
+      all(hidden(g) for g in GRIDS) and not any(hidden(sq(i)) for i in range(13)), [hidden(g) for g in GRIDS])
+check("... two rows of 6 inside the keys' space, the root's six on top, the bar above them",
+      [rect(sq(i)) for i in (0, 5, 6, 11)] == [(6, 94, 48, 54), (266, 94, 48, 54), (6, 34, 48, 54), (266, 34, 48, 54)]
+      and rect(BAR) == (4, 150, 312, 30), [rect(sq(i)) for i in (0, 5, 6, 11)] + [rect(BAR)])
+r0 = NOTE_NAMES.index(sq_names()[0]) if sq_names()[0] in NOTE_NAMES else -1
+check("... named from the root up, in semitones", r0 >= 0 and sq_names() == [NOTE_NAMES[(r0 + i) % 12] for i in range(12)],
+      sq_names())
+check("... the bar reads \"Edit User: tap a note\"", e.cstr(BAR + 0x65) == "Edit User: tap a note", e.cstr(BAR + 0x65))
+check("... userscale never set (0): Major lit (0 2 4 5 7 9 11)", sq_lit() == 0xAB5, hex(sq_lit()))
+msg(1, 0x805, 12100)
+msg(2, 0x805, 12150)
+check("a square tapped (one semitone up): in, posted as the global setting (0x6e, cell 0x40, userscale 0x111, 0xab7)",
+      raw == [(0x6E, TAG, 0x40, 0x111, 0xAB7)] and sq_lit() == 0xAB7, (raw, hex(sq_lit())))
 raw.clear()
-tap(2, 13000, held=600)
-check("Clear held: its UNDO (0x11e, the cell)", [r[:3] for r in raw] == [(0x11E, TAG, 0x112)], raw)
+msg(1, 0x805, 12200)
+msg(2, 0x805, 12250)
+check("... tapped again: out again (0xab5)", raw == [(0x6E, TAG, 0x40, 0x111, 0xAB5)] and sq_lit() == 0xAB5, (raw, hex(sq_lit())))
 raw.clear()
-e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x012))
+msg(1, 0x804, 12300)
+msg(2, 0x804, 12350)
+check("the root's square: stays in, nothing posted", raw == [] and sq_lit() & 1, raw)
+msg(1, 0x810, 12400)
+msg(2, 0x810, 12450)
+check("the bar tapped: nothing", raw == [] and sq_lit() == 0xAB5, raw)
+tap(2, 12500)
+check("Minor: 0 2 3 5 7 8 10 (0x5ad)", raw == [(0x6E, TAG, 0x40, 0x111, 0x5AD)] and sq_lit() == 0x5AD, (raw, hex(sq_lit())))
+raw.clear()
+tap(0, 12600)
+check("Clear: the root alone (1)", raw == [(0x6E, TAG, 0x40, 0x111, 1)] and sq_lit() == 1, (raw, hex(sq_lit())))
+raw.clear()
+tap(1, 12700)
+check("Major: 0xab5", raw == [(0x6E, TAG, 0x40, 0x111, 0xAB5)] and sq_lit() == 0xAB5, (raw, hex(sq_lit())))
+raw.clear()
+tick(12750)
+key(INFO)
+tick(12760)
+check("INFO while editing: nothing (the editor stays)", labels() == ["Clear", "Major", "Minor", "Done"] and not hidden(sq(0)))
+tap(3, 12800)
+check("Done: the main strip back, the squares and bar hidden, the keys as they were, nothing posted",
+      labels() == ["ARP", "Latch", "UScale", "Chords"] and all(hidden(sq(i)) for i in range(13))
+      and [hidden(g) for g in GRIDS] == grids_before and raw == [], ([hidden(g) for g in GRIDS], grids_before, raw))
+check("... the keyboard laid out again inside its space (the User scale may have other notes)",
+      [rect(g) for g in GRIDS] == [(0, 32, 320, 150)] * 2 and kids(GRIDS[0])
+      and all(rect(k)[1] >= 32 and rect(k)[1] + rect(k)[3] <= 182 for k in kids(GRIDS[0])))
+userscale["v"] = 0x5B3                                   # set elsewhere (settings.tml): Hijaz's notes
+tap(2, 12900, held=600)
+check("U Scale held: the editor too, lit from the setting (0x5b3)", labels()[3] == "Done" and sq_lit() == 0x5B3, hex(sq_lit()))
+tick(12950)
+key(BACK)
+tick(13000)
+check("BACK: as Done", labels() == ["ARP", "Latch", "UScale", "Chords"] and all(hidden(sq(i)) for i in range(13))
+      and [hidden(g) for g in GRIDS] == grids_before, labels())
+userscale["v"] = 0x800                                   # the root's bit missing: put in, as scales2.c does
 tap(2, 13100)
-check("Clear on a pad's Keys (cell 0x012, no sequence): nothing posted (the app would clear sequence 1, 2's)",
-      raw == [], raw)
-e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x112))
+check("a setting without the root's bit: shown with the root in (0x801)", sq_lit() == 0x801, hex(sq_lit()))
+tap(3, 13200)
+e.uc.mem_write(VIEW + 0x4118 + 0x30, bytes([1]))
+tap(2, 13300)
+e.uc.mem_write(VIEW + 0x4118 + 0x30, bytes([0]))       # stock's scale list comes up
+tick(13350)
+check("stock's scale list opening closes the editor (keys back)", labels()[2] == "UScale" and hidden(sq(0))
+      and [hidden(g) for g in GRIDS] == grids_before, labels())
+e.uc.mem_write(VIEW + 0x4118 + 0x30, bytes([1]))
+tick(13400)
 del e.stubs[0x08093E9C]
+e.uc.mem_write(VIEW + 0x1C30, struct.pack("<H", 0x112))   # the Keys sequence the next checks expect (was set by the Clear checks)
 
 # ---- the pad overlay and SEQ mode (Blackbox 3's Keys page) ----
 # The grid icon top left (+ 0x1fb0, a toggle, id 0x119) opens the pad overlay (+ 0x2080): pads 1 .. 16 and a SEQ
@@ -577,13 +657,17 @@ ptick(16300)
 check("... and closes under the piano's pad overlay", hidden(KS + BOX))
 e.uc.mem_write(PIANO + 0xCE0 + 0x30, bytes([1]))
 parp_menu(16350)
-raw.clear()
-e.uc.mem_write(PIANO + 0x38, struct.pack("<H", 0x123))
-e.stubs[0x08093E9C] = lambda: e.ret(1) if e.arg(1) == 0xC0 else None
+check("the editor's squares moved with the strip (the piano's children now)", sq(0) in kids(PIANO) and BAR in kids(PIANO)
+      and sq(0) not in kids(VIEW))
+kb_before = hidden(KB)
+e.stubs[0x08093E9C] = lambda: e.ret(0xAB5) if e.arg(1) == 0x111 else None
 ptap(2, 16400)
+check("U Scale on the piano: the editor, the keyboard hidden", labels()[3] == "Done" and hidden(KB) and not hidden(sq(0))
+      and sq_lit() == 0xAB5, (labels(), hidden(KB)))
+ptap(3, 16450)
 del e.stubs[0x08093E9C]
-check("Clear on the piano: Clear Seq with the piano's cell (+ 0x38), its pattern (B)",
-      raw == [(0x25, TAG, 0x123, 0x101, 1)], raw)
+check("... Done: the keyboard back as it was, the squares hidden", hidden(KB) == kb_before and hidden(sq(0))
+      and labels()[2] == "UScale")
 ptap(3, 16500, held=600)
 pmsg(2, ROW_ID + 1, 16600)
 check("a chord picked on the piano: chord.c has it (no root button there to label)", shape() == 1, shape())
