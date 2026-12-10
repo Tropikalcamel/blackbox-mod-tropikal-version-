@@ -42,7 +42,7 @@ word = lambda a: struct.unpack_from("<I", img, a - 0x08040000)[0]
 e.uc.mem_write(0x24000000, img[DATA_SRC - 0x08040000: DATA_SRC - 0x08040000 + DATA_LEN])   # the boot's data copy
 for a in (0x38800000, 0x58024000):
     e.uc.mem_map(a, 0x1000)
-e.uc.mem_map(SDRAM, 0xA0000)
+e.uc.mem_map(SDRAM, 0xB0000)
 e.uc.mem_map(GUI, 0x80000)
 e.w32(0x2400008C, HEAP)
 e.w32(0x24000088, HEAP_END)

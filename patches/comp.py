@@ -2,7 +2,7 @@
 import os
 import struct
 
-from thumb import ROOT, bl, symbols, word
+from thumb import ROOT, bl, bw, symbols, word
 
 sym = symbols(os.path.join(ROOT, "out", "cave.elf"))
 
@@ -15,6 +15,13 @@ PATCHES = [
     hook(0x0808D350, 0x0808C12C, "comp_register"),   # parameter 0xb4: On/Off -> 7-entry list
     hook(0x08053CA0, 0x0804EDDC, "comp_process"),    # engine: the compressor stage on Out 1
     hook(0x08094886, 0x08093EF6, "comp_defaults"),   # global settings defaults: + Comp Thresh = 0
+    # Macro 7 / 8 as sources macrox / macroy (macro.h, Roi 2026-12-09): the engine's global mod slot handler drops codes
+    # above 0x18 at `lsls r3, r2, #16; bpl` (FUN_080519e0); the thunk gives 0x1e / 0x1f their objects (macro_thunk.S)
+    (0x08051A86, bytes.fromhex("130418d5"), bw(0x08051A86, sym["macro_src_thunk"])),
+    # the Macros page (macropage.c), inside the EQ view: the FX key on the EQ screen, the view's tick and notifications
+    hook(0x080A32B2, 0x0809EAEC, "mp_fx"),
+    (0x080F06BC, word(0x080AA88D), word(sym["mp_tick"] | 1)),
+    (0x080F06F0, word(0x080AA9B1), word(sym["mp_note"] | 1)),
     # the global settings store holds 64 entries and stock + ours had reached 50: make it 96 (movs r1, #0x40 -> #0x60)
     (0x08094820, bytes.fromhex("4021"), bytes.fromhex("6021")),
     # Tools Main page (address 0x40, page 0, 0x080eed18): Headphone, Compressor, Comp Thresh, then the rest as before

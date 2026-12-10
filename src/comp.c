@@ -77,6 +77,8 @@ void groove_defaults(void *store);
 void seqmod_register(void *table);
 void scales_register(void *table);
 void scales_defaults(void *store);
+void macro_register(void *table);
+void macro_defaults(void *store);
 void master_fx(float bpm, float *l, float *r, int n);
 int master_on(void);
 void lfo_tempo(float bpm);
@@ -110,6 +112,7 @@ void comp_register(void *table, int param, int type, const char *label, int min,
     theme_register(table);
     seqmod_register(table);                                  /* seqmod.c: Ratio N / D on the sequence settings page */
     scales_register(table);                                  /* scales.c: the User scale (stage 2a) */
+    macro_register(table);                                   /* macro.c: Macro 1 .. 8 */
     static const char *const clip_names[CLIP_TYPES] = {"Off", "Clean", "Diode"};
     static const char *const clip_names_none[CLIP_TYPES] = {"Off", "---", "---"};   /* clip.c is in bank 2 (3.3.y) */
     fw_register_list(table, PARAM_CLIPPER, "Clipper:", b2_present() ? clip_names : clip_names_none, CLIP_TYPES, "clipper");
@@ -269,9 +272,10 @@ int comp_process(int *obj, void *bufs)
 }
 
 /* The project's global cell defaults (kind 0x1f: tempo, swing, ...), its last entry (bl @0x08094500): then the Out 4
-   mask (SEQ 0o, mix.h), 8 of the cell's 64 */
+   mask (SEQ 0o, mix.h), 8 of the cell's 64, then Macro 1 .. 8 (macro.c), 16 */
 void mix_cell_defaults(void *store, int param, int value)
 {
     fw_store_add(store, param, value);
     fw_store_add(store, MIX_PARAM_OUT4, 0);
+    macro_defaults(store);
 }

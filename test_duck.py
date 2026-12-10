@@ -51,11 +51,12 @@ sn, sc = words(stock, 0x080ECD0C, 8, "I"), words(stock, 0x080ECCFC, 8, "H")
 check("the stock name pointers are kept (KEY after VEL, LFO2 / LFO3 after LFO)", words(img, names, 2, "I") + [words(img, names, 4, "I")[3]] + words(img, names, 11, "I")[6:] == sn)
 check("the stock codes are kept, key = 0xe after velocity, lfo2 = 5 and lfo3 = 6 after the LFO's 4", words(img, codes, 11, "H") == sc[:2] + [0xE] + sc[2:3] + [5, 6] + sc[3:])
 e.uc.mem_write(0x08000000, b"")
-labels = [e.cstr(p) for p in words(img, names, 16, "I")]
-check("list reads none VEL KEY LFO LFO2 LFO3 PTCH MODW MVOL MPAN CC ENV EXP1 EXP2 PUMP LINR",
-      labels == ["none", "VEL", "KEY", "LFO", "LFO2", "LFO3", "PTCH", "MODW", "MVOL", "MPAN", "CC", "ENV", "EXP1", "EXP2", "PUMP", "LINR"], labels)
-check("duck codes are mod4, mod3, mod2, mod1", words(img, codes, 16, "H")[12:] == [0x12, 0x11, 0x10, 0xF])
-check("the three list-length patches say 16", img[0x0808CB3E - BASE] == 0x10 and img[0x080B67CC - BASE] == 0x10 and img[0x080B7994 - BASE] == 0x10)
+labels = [e.cstr(p) for p in words(img, names, 24, "I")]
+check("list reads none VEL KEY LFO LFO2 LFO3 PTCH MODW MVOL MPAN CC ENV EXP1 EXP2 PUMP LINR, then MAC1 .. MAC8",
+      labels == ["none", "VEL", "KEY", "LFO", "LFO2", "LFO3", "PTCH", "MODW", "MVOL", "MPAN", "CC", "ENV", "EXP1", "EXP2", "PUMP", "LINR"]
+      + [f"MAC{i}" for i in range(1, 9)], labels)
+check("duck codes are mod4, mod3, mod2, mod1", words(img, codes, 24, "H")[12:16] == [0x12, 0x11, 0x10, 0xF])
+check("the three list-length patches say 24 (16 + the macros)", img[0x0808CB3E - BASE] == 0x18 and img[0x080B67CC - BASE] == 0x18 and img[0x080B7994 - BASE] == 0x18)
 
 # ---------------------------------------------------------------- block hook + envelope
 e.uc.mem_map(0x38800000, 0x1000)                         # backup SRAM + its clock: lfo.c looks for its memory there
@@ -206,10 +207,10 @@ run(260)
 check("and returns to the base value", abs(read_param() - 0.75) < 1e-6, read_param())
 
 # ---------------------------------------------------------------- ENV: the pad's ADSR as a source (src/envmod.c)
-labels = [e.cstr(p) for p in words(img, names, 16, "I")]
-check("ENV sits right after CC, ahead of the duck shapes, code 1 (the preset format's 'env1')", labels[11] == "ENV" and words(img, codes, 16, "H")[11] == 1, (labels, words(img, codes, 16, "H")))
-check("the three list counts are 16", img[0x0808CB3E - BASE:0x0808CB40 - BASE] == bytes.fromhex("1021") and img[0x080B67CC - BASE:0x080B67CE - BASE] == bytes.fromhex("102b")
-      and img[0x080B7994 - BASE:0x080B7996 - BASE] == bytes.fromhex("1020"))
+labels = [e.cstr(p) for p in words(img, names, 24, "I")]
+check("ENV sits right after CC, ahead of the duck shapes, code 1 (the preset format's 'env1')", labels[11] == "ENV" and words(img, codes, 24, "H")[11] == 1, (labels, words(img, codes, 24, "H")))
+check("the three list counts are 24", img[0x0808CB3E - BASE:0x0808CB40 - BASE] == bytes.fromhex("1821") and img[0x080B67CC - BASE:0x080B67CE - BASE] == bytes.fromhex("182b")
+      and img[0x080B7994 - BASE:0x080B7996 - BASE] == bytes.fromhex("1820"))
 
 PAD2, VOICE, BASEV, CMD2 = 0x24068000, 0x2406A000, 0x2406C000, 0x2406D000
 e.uc.mem_write(PAD2, bytes(0x800))
@@ -269,7 +270,7 @@ for lvl in (0.0, 0.4, 1.0):
 check("the velocity entry was attached by stock, to its own target (voice + 0x150, source voice + 0x84), and ENV was not added there", has_source(VOICE + 0x150, VOICE + 0x84) and not has_source(VOICE + 0x150, VOICE + 0x4C))
 
 # ---------------------------------------------------------------- KEY: stock's own per-note source, now in the menu
-check("KEY is the list's third entry with code 0xe, the preset format's 'key'", labels[2] == "KEY" and words(img, codes, 16, "H")[2] == 0xE)
+check("KEY is the list's third entry with code 0xe, the preset format's 'key'", labels[2] == "KEY" and words(img, codes, 24, "H")[2] == 0xE)
 e.uc.mem_write(PAD2, bytes(0x800))
 e.uc.mem_write(VOICE, bytes(0x800))
 slot_cmd(0x5C, 2, 0xE, 500)

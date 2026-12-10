@@ -11,6 +11,10 @@
  */
 #include <stdint.h>
 
+#include "macro.h"
+int b2_live(void);                               /* cpu.c */
+uint8_t *master_block(void);                     /* master.c: the boot-time SDRAM block, or 0 */
+
 #define FN(addr) ((addr) | 1u)
 typedef int (*process_fn)(uint8_t *engine, void *a, void *b);
 #define fw_process ((process_fn)FN(0x08053164))
@@ -141,6 +145,8 @@ int duck_block(uint8_t *engine, void *a, void *b)
         D->timer[i] = timer;
         *(float *)(engine + value_off[i]) = v;
     }
+    if (b2_live())
+        macro_feed(engine, master_block(), step); /* macro2.c: Macro 1 .. 8 into their source objects, the morph (macro.h) */
     lfo_tick(now);
     insert_tick();
     stretch_tick();
@@ -157,12 +163,13 @@ int duck_block(uint8_t *engine, void *a, void *b)
 }
 
 /*
- * Source list for pad modulation (param 0x53): the eight stock entries plus ours.
+ * Source list for pad modulation (param 0x53): the eight stock entries plus ours (24 since the macros, 2026-12-09:
+ * MAC1 .. MAC8 last, macro.h MACRO_SRC_CODES: mod5 .. mod10, macrox, macroy).
  * KEY (3.1.W) is stock's own per-note source, code 0xe, "key" in the preset format: the engine attaches it on both
  * pad classes (FUN_0805623c: voice + 0x8c; FUN_08067018 case 0xe) but the menu never offered it. Its value is
  * (note - 60) / 60, set when the voice starts (FUN_08058548): 0 at middle C, 0.2 per octave, either side.
  */
-const char *const duck_source_names[16] = {
+const char *const duck_source_names[24] = {
     (const char *)0x080cea68, /* none */ (const char *)0x080cea94, /* VEL  */
     "KEY",
     (const char *)0x080ce644, /* LFO  */ "LFO2", "LFO3",       /* lfo.c */
@@ -171,9 +178,11 @@ const char *const duck_source_names[16] = {
     (const char *)0x080cea88, /* MPAN */ (const char *)0x080cea90, /* CC   */
     "ENV",                                       /* envmod.c: the pad's ADSR; ahead of the duck shapes (by request) */
     "EXP1", "EXP2", "PUMP", "LINR",
+    "MAC1", "MAC2", "MAC3", "MAC4", "MAC5", "MAC6", "MAC7", "MAC8",     /* macro.h: Macro 1 .. 8 */
 };
-const uint16_t duck_source_codes[16] = {
+const uint16_t duck_source_codes[24] = {
     0, 0xd, 0xe, 4, 5, 6, 0x19, 0x1a, 0x1c, 0x1d, 0x8000,   /* stock, with key after velocity, lfo2 / lfo3 after the LFO */
     1,                                           /* env1 */
     0x12, 0x11, 0x10, 0xf,                       /* mod4, mod3, mod2, mod1 */
+    0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1e, 0x1f,   /* Macro 1 .. 8: mod5 .. mod10, macrox, macroy (macro.h) */
 };

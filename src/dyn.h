@@ -28,7 +28,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x49b10u)      /* one past the last (mix.h's 0xc00 at 0x48f10, SEQ 0o, after SCL 2b's editor) */
+#define DYN_END       (DYN_ORIGIN + 0x49c10u)      /* one past the last (macro.h's 0x100 at 0x49b10, after mix.h's part) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -42,7 +42,8 @@
 /* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x3000, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000,
    0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET), 0x48110 scales2.c 0x400 (scales.h SCALES_OFFSET),
    0x48510 keystrip2.c's U Scale editor 0xa00 (keystrip.h KS_EDIT_OFFSET: its 12 note squares and the bar),
-   0x48f10 mix2.c 0xc00 (mix.h MIX_OFFSET, SEQ 0o; at 0x48110 before it sat on SCL 2b) */
+   0x48f10 mix2.c 0xc00 (mix.h MIX_OFFSET, SEQ 0o; at 0x48110 before it sat on SCL 2b),
+   0x49b10 macro2.c 0x100 (macro.h MACRO_OFFSET: snapshots A / B and the morph) */
 
 /* the table's slots, and what each one holds */
 enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_SLOTS };

@@ -74,5 +74,11 @@ for want, who, sym in ((0x144, "Theme", "theme_register"), (0x145, "Groove", "gr
     if sym in e.sym:                                       # only builds that have the feature
         check(f"{who} is on {want:#x}, once", sum(1 for i, _ in ours if i == want) == 1, [n for i, n in ours if i == want])
 
+if "macro_register" in e.sym:                             # Macro 1 .. 8 (macro.c, 2026-12-09), through comp_register
+    for k, want in enumerate((0x113, 0x114, 0x115, 0x116, 0x117, 0x140, 0x141, 0x142)):
+        check(f"Macro {k + 1} is on {want:#x}, once, from comp_register",
+              per["comp_register"].count(want) == 1 and sum(1 for i, _ in ours if i == want) == 1,
+              [n for i, n in ours if i == want])
+
 print(f"{fails} failed")
 sys.exit(1 if fails else 0)

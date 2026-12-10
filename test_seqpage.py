@@ -51,7 +51,7 @@ ROWS = [0x14E, 0x14F, 0x150, 0x151, 0x152, 0x153, 0x154, 0x155, 0x156, 0x157, 0x
 e = Emu(IMG, "out/cave.elf")
 for a in (0x38800000, 0x58024000):
     e.uc.mem_map(a, 0x1000)
-e.uc.mem_map(SDRAM, 0xA0000)
+e.uc.mem_map(SDRAM, 0xB0000)
 e.uc.mem_map(GUI, 0x40000)
 img = open(IMG, "rb").read()
 word = lambda a: struct.unpack_from("<I", img, a - 0x08040000)[0]
@@ -281,7 +281,7 @@ check("SEQS on stock's list (not the matrix): stock's SEQS", seqs(0x1E) == [0x2C
 e = Emu(IMG, "out/cave.elf")
 for a in (0x38800000, 0x58024000):
     e.uc.mem_map(a, 0x1000)
-e.uc.mem_map(SDRAM, 0xA0000)
+e.uc.mem_map(SDRAM, 0xB0000)
 e.uc.mem_map(GUI, 0x40000)
 e.w32(0x2400008C, HEAP)
 e.w32(0x24000088, HEAP_END)

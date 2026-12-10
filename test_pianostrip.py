@@ -36,7 +36,7 @@ ID = 0x7E2                                            # Fold, Copy, Clear, Doubl
 e = Emu(IMG, "out/cave.elf")
 for a in (0x38800000, 0x58024000):
     e.uc.mem_map(a, 0x1000)
-e.uc.mem_map(SDRAM, 0xA0000)
+e.uc.mem_map(SDRAM, 0xB0000)
 posted, cleared, folds = [], [], []
 full = []
 e.stub(0x080AED14, lambda: (posted.append(e.r16(e.arg(1))), full.append(bytes(e.uc.mem_read(e.arg(1), 0x18)))))
