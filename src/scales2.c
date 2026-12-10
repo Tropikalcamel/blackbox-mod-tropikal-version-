@@ -1,6 +1,6 @@
 /*
- * Stage 2a, bank 2 half (scales.h): builds the 33-slot copy of stock's scale table in master.c's permanent block
- * and keeps its User slot equal to the global setting P_USERSCALE. GUI task only (theme.c calls scales_poll every
+ * Stage 2a, bank 2 half (scales.h): builds the 106-slot copy of stock's scale table in master.c's permanent block
+ * and keeps its User slot equal to the global setting P_USERSCALE; gives the Scale setting its 106 names. GUI task only (theme.c calls scales_poll every
  * frame while bank 2 is live). Reaches nothing in the cave: the block comes in by pointer, stock's code by address.
  */
 #include "scales.h"
@@ -22,7 +22,46 @@ static const struct { uint16_t mask; char tag[4]; } maqam[SCALE_USER - SCALE_MAQ
     {0x59b, {'H', 'U', 'Z', 'M'}},        /* 30 Huzam         0 1 3 4 7 8 10 */
     {0x9b5, {'S', 'U', 'Z', 'N'}},        /* 31 Suznak        0 2 4 5 7 8 11 */
 };
-_Static_assert(SCALE_USER == SCALE_SLOTS - 1, "User is the last slot (Roi 2026-12-08)");
+_Static_assert(SCALE_USER == SCALE_LIST - 1, "User closes the first 33 (Roi 2026-12-08)");
+
+/* SCL 2c: Allami's other maqamat, 33 .. 105 (keys_scales.inc) */
+#define SCALE_MORE SCALE_LIST
+static const struct { uint16_t mask; char tag[4] __attribute__((nonstring)); } more[] = {
+#define KN(name)
+#define K(mask, tag, name) {mask, tag},
+#include "keys_scales.inc"
+#undef KN
+#undef K
+};
+_Static_assert(sizeof more / sizeof more[0] == SCALE_SLOTS - SCALE_MORE, "a slot for each");
+
+/* the Scale setting's names, all 106: bank 2's own, so the list needs no RAM */
+static const char *const names[] = {
+#define KN(name) name,
+#define K(mask, tag, name) name,
+#include "keys_scales.inc"
+#undef KN
+#undef K
+};
+_Static_assert(sizeof names / sizeof names[0] == SCALE_SLOTS, "a name for each");
+
+/* stock's setting registry: 28 bytes a setting, the list's names at + 8 and their count at + 0xc */
+#define REGISTRY (*(uint8_t *volatile *)0x2401f4fcu)
+
+/* Bank 1's list of 33 becomes ours. Only that list: an image without the sequencer keeps stock's 23. */
+static void list_take(void)
+{
+    uint8_t *t = REGISTRY;
+    if (!t)
+        return;
+    uint8_t *e = t + P_KEYS_SCALE * 28u;
+    volatile uint32_t *count = (volatile uint32_t *)(e + 0xc);
+    if (*count != SCALE_LIST)
+        return;
+    *(const char *const *volatile *)(e + 8) = names;
+    __asm__ volatile("dmb" ::: "memory");           /* a reader that sees 106 also sees our names */
+    *count = SCALE_SLOTS;
+}
 
 /* one slot's notes from a mask. The audio task may read the slot meanwhile: the count first drops to what both the
    old and the new set hold, the notes go in, then the count becomes the new one, so no reader sees a count past the
@@ -43,6 +82,18 @@ static void fill(volatile uint8_t *e, unsigned mask)
     e[SCALE_COUNT] = (uint8_t)n;
 }
 
+/* a new slot: id = slot + 1, its notes, its 4-letter tag (0 after it) */
+static void slot(struct scales *s, int i, unsigned mask, const char *tag)
+{
+    volatile uint8_t *e = s->e[i];                    /* volatile: no call to the cave's memset (test_bank2.py) */
+    for (int b = 0; b < SCALE_BYTES; b++)
+        e[b] = 0;
+    e[0] = (uint8_t)(i + 1);
+    fill(e, mask);
+    for (int b = 0; b < 4 && tag[b]; b++)
+        e[SCALE_TAG + b] = (uint8_t)tag[b];
+}
+
 /* a mask the User slot can take: the tonic always in, 12 bits; 0 (never set) = Major */
 static unsigned user_mask(void)
 {
@@ -61,29 +112,16 @@ void scales_poll(uint8_t *mem)
         uint8_t *dst = &s->e[0][0];
         for (int i = 0; i < SCALE_MAQAM * SCALE_BYTES; i++)
             dst[i] = src[i];
-        for (int k = 0; k < SCALE_USER - SCALE_MAQAM; k++) {
-            uint8_t *e = s->e[SCALE_MAQAM + k];
-            for (int i = 0; i < SCALE_BYTES; i++)
-                e[i] = 0;
-            e[0] = (uint8_t)(SCALE_MAQAM + 1 + k);  /* id = slot + 1 */
-            fill(e, maqam[k].mask);
-            for (int i = 0; i < 4; i++)
-                e[SCALE_TAG + i] = (uint8_t)maqam[k].tag[i];
-        }
-        uint8_t *u = s->e[SCALE_USER];                /* only in the copy: stock's table has no 33rd slot */
-        for (int i = 0; i < SCALE_BYTES; i++)
-            u[i] = 0;
-        u[0] = SCALE_USER + 1;
-        u[SCALE_TAG] = 'U';
-        u[SCALE_TAG + 1] = 'S';
-        u[SCALE_TAG + 2] = 'E';
-        u[SCALE_TAG + 3] = 'R';
-        u[SCALE_TAG + 4] = 0;
-        fill(u, user);
+        for (int k = 0; k < SCALE_USER - SCALE_MAQAM; k++)
+            slot(s, SCALE_MAQAM + k, maqam[k].mask, maqam[k].tag);
+        slot(s, SCALE_USER, user, "USER");            /* only in the copy: stock's table has no 33rd slot */
+        for (int k = 0; k < SCALE_SLOTS - SCALE_MORE; k++)
+            slot(s, SCALE_MORE + k, more[k].mask, more[k].tag);
         s->user = (uint16_t)user;
         *(volatile uint32_t *)&s->magic = SCALES_MAGIC;   /* last: the lookups use the copy from here on */
     } else if (s->user != user) {
         fill(s->e[SCALE_USER], user);
         s->user = (uint16_t)user;
     }
+    list_take();                                      /* after the table: no number without its notes */
 }

@@ -1,0 +1,107 @@
+number,name,header,notes
+0,Chromatic,CHRM,
+1,Major / Ajam,MAJ,
+2,Major Pent,MAJP,
+3,Minor,MIN,
+4,Minor Pent,MINP,
+5,Minor Blues,MINB,
+6,Hijaz Kar,HJKR,
+7,Raga Todi,RAGT,
+8,Gypsy/NawaAthar,GYPS,
+9,Arabian,ARAB,
+10,Egyptian,EGYP,
+11,Miyakobushi,JAPM,
+12,Ryukyu,RYUK,
+13,Wholetone,WHOL,
+14,Diminish,DIM,
+15,Harmonic Minor,HMIN,
+16,Mel Minor,MMIN,
+17,Dorian,DOR,
+18,Phrygian / Kurd,PHRY,
+19,Lydian,LYD,
+20,Mixolydian,MIXL,
+21,Aeolian,AEOL,
+22,Locrian / Iraq,LOCR,
+23,Rast,RAST,
+24,Nahawand,NAHW,
+25,Bayati,BAYT,
+26,Bayati Shuri,BSHR,
+27,Saba,SABA,
+28,Hijaz/PhrDom,HJAZ,
+29,Nikriz,NKRZ,
+30,Huzam,HUZM,
+31,Suznak,SUZN,
+32,User,USER,
+33,Ajam K,AJMK,0 1 2 3 5 7 8 10
+34,Ajam Ush,AJMU,0 2 4 5 7 9 11
+35,Ajam Ush S,AJUS,0 2 4 5 7 9 11
+36,Athar Kurd,ATHK,0 1 3 6 7 8 10 11
+37,Awj,AWJ,0 1 3 5 6 8 10
+38,Awj Ara,AWJA,0 1 2 3 4 5 7 8 11
+39,Awshar,AWSH,0 1 3 5 6 8 10
+40,Baba Tahir,BABA,0 2 3 5 7 8 10
+41,Banjegah,BANJ,0 2 4 5 7 9 10
+42,Bayati S,BAYS,0 2 3 5 7 8 10
+43,Besendidah,BSND,0 2 3 4 5 6 7 9 10 11
+44,Bestenegar,BSTN,0 1 2 3 5 6 7 10 11
+45,Bestenegar-A,BSTA,0 1 3 5 6 7 8 10
+46,Buselik-A,BUSA,0 2 3 5 7 8 10 11
+47,Chahargah,CHAH,0 2 4 5 7 9 10 11
+48,Chahargah S,CHAS,0 2 4 5 7 9 11
+49,Dilk Huran,DHUR,0 1 2 3 5 6 8 10
+50,Dilkeshidah,DKSH,0 2 3 5 7 8 9 10 11
+51,Dilnishin,DLNS,0 2 4 5 7 9 10 11
+52,Farahfazza,FRFZ,0 2 3 5 7 8 10 11
+53,Farahnak-A,FRNA,0 1 3 5 7 8 10
+54,Farahnak H,FRNH,0 1 3 4 5 6 7 8 9 10
+55,Hijaz Kar SA,HJKS,0 1 4 5 7 8 11
+56,Hijaz Ush,HJZU,0 1 3 5 6 9 10
+57,Hisar-A,HISA,0 2 3 6 7 8 11
+58,HjzKarKurd,HKKD,0 1 3 5 7 8 10
+59,HjzKarKurd S,HKKS,0 1 3 5 7 8 10
+60,Husayni,HUSY,0 2 3 5 7 8 9 10
+61,Husayni Ush,HUSU,0 2 3 5 6 7 8 9 10
+62,Iraq,IRAQ,0 1 3 5 6 8 10
+63,Iraq S,IRQS,0 1 3 5 6 8 10
+64,Janfaza,JANF,0 2 3 5 7 8 9
+65,Kuchek,KUCH,0 2 3 4 5 7 8 9 10
+66,Kurd,KURD,0 1 3 5 7 8 10
+67,Kurdan,KRDN,0 2 3 5 7 8 9 10
+68,Lami,LAMI,0 1 3 5 6 8 10
+69,Mahur-A,MAHR,0 2 4 5 7 9 10 11
+70,Majlis Afruz,MJLS,0 2 4 5 7 9 10
+71,Mayeh,MAYH,0 1 3 5 6 7 8 10
+72,Muhayyar,MUHR,0 2 3 5 7 9 10
+73,Muhayyar K,MUHK,0 1 2 3 5 7 8 9 10
+74,Nahaw Kabir,NAHK,0 2 3 5 7 8 9 11
+75,Nahaw Mur-A,NAHA,0 2 3 5 6 7 8 9 10 11
+76,Nahaw S,NAHS,0 2 3 5 7 8 11
+77,NawaAthar SA,NWAS,0 2 3 6 7 8 11
+78,Nayruz,NAYR,0 2 4 5 7 8 10
+79,Naz,NAZ,0 2 4 5 6 7 9 10
+80,Nikriz S,NKRS,0 2 3 6 7 9 10
+81,Nishabur,NSHB,0 1 2 3 5 6 7 8 10 11
+82,Nishaburek-A,NSKA,0 2 4 5 7 9 10
+83,Nuhuft-A,NUHA,0 2 3 5 6 7 8 9 10
+84,Qarjaghar,QARJ,0 2 3 5 6 9 10
+85,Rahat Arwah,RHAT,0 1 3 4 7 8 10
+86,Rast S,RSTS,0 2 4 5 7 9 10 11
+87,Rawnaq Nama,RAWN,0 1 4 5 6 7 8 10 11
+88,Saba K,SABK,0 1 2 3 4 5 7 8 10
+89,Saba S,SABS,0 2 3 4 7 8 10
+90,Saba Zamzam,SABZ,0 1 3 4 7 8 10
+91,Safa,SAFA,0 2 3 4 7 8 10
+92,Segah,SEGH,0 1 3 5 6 7 8 10
+93,Segah S,SEGS,0 1 3 5 7 8 10
+94,Shahnaz-A,SHNA,0 1 4 5 7 8 11
+95,Shahnaz K,SHNK,0 1 3 4 5 7 8 10 11
+96,Shahr Naz,SHRN,0 2 3 5 7 8 10
+97,ShatAraban-A,SHTR,0 1 4 5 7 8 11
+98,Shawq Afza-A,SHWQ,0 2 4 5 7 8 11
+99,Sult Yegah,SULT,0 2 3 5 7 8 11
+100,Suzdalara-A,SUZA,0 2 3 4 5 7 9 10 11
+101,Tarz Jadid,TARZ,0 2 4 5 7 9 11
+102,Tarznwin-A,TRZA,0 1 3 5 6 9 10
+103,Ushshaq,USHQ,0 2 3 5 7 8 10
+104,Yegah-A,YEGA,0 2 4 5 7 8 9 10 11
+105,Zang Zanj S,ZANG,0 1 4 5 7 9 10

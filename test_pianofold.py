@@ -535,7 +535,7 @@ for km, kr, name in [(3, 0, "A minor (keyroot 0 = A)"), (17, 5, "D Dorian"), (2,
           (wp.lst()[:12], want[:12]))
 # stage 2a: with scales2.c's 33-slot copy built, User and the maqamat fold too (scale_entry reads the copy)
 SD = 0xC0000000
-wp.e.uc.mem_map(SD, 0xA0000)
+wp.e.uc.mem_map(SD, 0xB0000)
 wp.e.w32(0x38800F70, SD)                                 # master.c's PRISM_MEM / PRISM_CHECK: master_block() = SD
 wp.e.w32(0x38800F74, SD ^ 0x5052534D)
 check("this image (no seqmod set) has nothing in stock's 24th slot: scales2.c builds Rast there and User at 32 itself",

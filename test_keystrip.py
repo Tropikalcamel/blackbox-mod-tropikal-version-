@@ -42,7 +42,7 @@ word = lambda a: struct.unpack_from("<I", img, a - 0x08040000)[0]
 e.uc.mem_write(0x24000000, img[DATA_SRC - 0x08040000: DATA_SRC - 0x08040000 + DATA_LEN])   # the boot's data copy
 for a in (0x38800000, 0x58024000):
     e.uc.mem_map(a, 0x1000)
-e.uc.mem_map(SDRAM, 0xA0000)
+e.uc.mem_map(SDRAM, 0xB0000)
 e.uc.mem_map(GUI, 0x80000)
 e.w32(0x2400008C, HEAP)
 e.w32(0x24000088, HEAP_END)
@@ -63,7 +63,7 @@ PARAM89 = (e.r32(0x2401F4FC) & 0xFFFFFFFF) + 0x89 * 0x1C
 scale_list = [e.cstr(e.r32(e.r32(PARAM89 + 8) + 4 * i) & 0xFFFFFFFF) for i in range(33)]
 check("the Scale setting lists 33 (stage 2a): ... Hijaz Kar ..., the maqamat at 23 .. 31, User last (Roi 2026-12-08)",
       e.uc.reg_read(UC_ARM_REG_R0) == 33 and scale_list[6] == "Hijaz Kar" and scale_list[32] == "User"
-      and scale_list[23:32] == ["Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz / Phr Dom", "Nikriz",
+      and scale_list[23:32] == ["Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz/PhrDom", "Nikriz",
                               "Huzam", "Suznak"]
       and scale_list[1] == "Major / Ajam" and scale_list[8] == "Gypsy/NawaAthar"
       and scale_list[18] == "Phrygian / Kurd" and scale_list[22] == "Locrian / Iraq"
@@ -976,6 +976,73 @@ for screen in (0x2C, 0x2B, 0x31, 0x2E):
     gate[screen] = bool(e.uc.reg_read(UC_ARM_REG_CPSR) & (1 << 30))
 check("... clears on SEQS (0x2c), the Keys grid (0x2b) and the piano (0x31), nowhere else (the Mixer 0x2e)",
       gate == {0x2C: True, 0x2B: True, 0x31: True, 0x2E: False}, gate)
+
+# ---- SCL 2c: the 106 scales on the real page: scales2.c's table and list, knob 3 through all of them ----
+import csv  # noqa: E402
+
+LIST = list(csv.DictReader(open("testdata/keys_scales.csv")))
+e.stubs[0x08099504] = param_get
+e.call("scales_poll", SDRAM, count=5_000_000)            # theme.c's call on the GUI task's first frame
+tags106 = []
+e.stub(0x080A3DEC, fn=lambda: tags106.append(e.cstr(e.arg(1) & 0xFFFFFFFF)))   # text set: the header's tag among them
+app[0x89] = 0
+e.call(0x080AD978, VIEW, count=200_000_000)
+tick(30000)
+shown = lambda: [c for c in kids(G) if cells[0] <= c <= cells[-1]]     # the squares in the grid now (the rest are stock's spares)
+bad, t = [], 30100
+for v in range(1, 106):
+    raw.clear()
+    tags106.clear()
+    knob(3, 400)
+    if raw != [(0x6E, TAG, 0x233, 0x89, v)]:
+        bad.append((v, "posted", raw[:2]))
+        break
+    app[0x89] = v
+    e.call(0x080AD978, VIEW, count=200_000_000)          # stock's refresh: the grid laid out in the scale
+    tick(t)
+    t += 100
+    pcs = {e.r32(c + 0x38) % 12 for c in shown()}
+    root = e.r32(cells[0] + 0x38) % 12
+    if LIST[v]["notes"] and pcs != {(root + int(x)) % 12 for x in LIST[v]["notes"].split()}:
+        bad.append((v, "grid", sorted(pcs), root, LIST[v]["notes"]))
+    if LIST[v]["header"] not in tags106:
+        bad.append((v, "header tag", tags106))
+check("knob 3 walks all 106 scales one by one; the page lays each out, its header tag on top", not bad, bad[:3])
+raw.clear()
+knob(3, 400)
+check("... and stops at the last, Zang Zanj S (105)", raw == [], raw)
+app[0x89] = 40
+knob(3, -400 * 60)                                       # past the start (the counts are 16 bits: 81 steps at most)
+check("... turned far back: one post, Chromatic (0)", [r[4] for r in raw] == [0], raw)
+del e.stubs[0x080A3DEC]
+
+
+def chords_in(v):
+    """chord mode's names on the bottom row in scale v"""
+    app[0x89] = v
+    e.call(0x080AD978, VIEW, count=200_000_000)
+    tick(t + 100)
+    e.stub(0x0808EE54, lambda: texts.append(("big", e.cstr(e.arg(0)))))
+    e.stub(0x0808F23C, lambda: texts.append(("small", e.cstr(e.arg(0)))))
+    e.stub(0x0808EA22)
+    e.stub(0x0808E994)
+    e.stub(0x080BA3FC, value=0)
+    ys = min(rect(c)[1] for c in shown())
+    low = sorted([c for c in shown() if rect(c)[1] == ys], key=lambda c: rect(c)[0])
+    out = [(NOTE_NAMES[e.r32(c + 0x38) % 12], name(c)) for c in low]
+    for a in DRAWN:
+        del e.stubs[a]
+    return out
+
+
+tap(3, t)                                                # Chords tapped: chord mode on
+got = chords_in(93)
+check("chord mode in a new maqam (Segah S, 0 1 3 5 7 8 10): its own triads, i II III iv v-dim VI vii",
+      [[c[0][len(n):]] if c else c for n, c in got][:7] == [["m"], [""], [""], ["m"], ["o"], [""], ["m"]], got)
+got = chords_in(65)
+check("chord mode in a 9-note maqam (Kuchek): the squares stay stock's (chord mode takes 3 .. 8 notes)",
+      len(got) == 10 and all(c == [] or c[0] in [n + str(o) for o in range(-2, 10)] for n, c in got), got)
+tap(3, t + 300)
 
 print()
 print(f"{fails} failure(s)")

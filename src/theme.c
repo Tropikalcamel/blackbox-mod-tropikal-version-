@@ -118,7 +118,7 @@ void theme_compose(uint8_t *gui)
     if (b2_live())
     {
         dyn_poll(master_block());                       /* dynmem.c: take a block the audio task asked for (SEQ 0m.4) */
-        scales_poll(master_block());                    /* scales2.c: the 33-slot scale table, the User slot (stage 2a) */
+        scales_poll(master_block());                    /* scales2.c: the 106-slot scale table and its names, the User slot */
     }
     chop_poll();                                        /* chop.c: a ChopShop operation's next step (GUI task) */
     fw_compose(gui);

@@ -372,7 +372,7 @@ static const char *const voicing_tags[5] = {"Cls", "Dr2", "Opn", "Spr", "Shl"};
 enum { Q_MAJ, Q_MIN, Q_DIM, Q_AUG, Q_OTHER };
 #define NAME_FITS 6                               /* small letters a square holds */
 
-/* stage 2a: the 33-slot copy in the same block as k (scales.h) once scales2.c has built it, else stock's 24 */
+/* stage 2a: the 106-slot copy in the same block as k (scales.h) once scales2.c has built it, else stock's 24 */
 static const uint8_t *scale_of(const struct keystrip *k, int *n)
 {
     const struct scales *s = (const struct scales *)((const uint8_t *)k - (0x56800u + 0x44110u) + SCALES_OFFSET);

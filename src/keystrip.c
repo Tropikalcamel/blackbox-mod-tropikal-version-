@@ -84,7 +84,8 @@ typedef void (*init_fn)(void);
 
 /* Stage 2a (2026-12-04): 33 names. Stock scales that are the same notes as a maqam carry its name too (Roi), cut to the 15
    characters the Scale pop-up shows after "Scale: " (Roi: Sikah dropped from Phrygian); 23 .. 31 are the maqamat
-   folded to 12 notes, built by scales2.c (scales.h); User is last, 32 (Roi 2026-12-08). */
+   folded to 12 notes, built by scales2.c (scales.h); User is last, 32 (Roi 2026-12-08). SCL 2c: once bank 2 is up,
+   scales2.c swaps in its own list of 106 (keys_scales.inc), these 33 first: a name changed here changes there too. */
 const char *const scale_names[33] = {
     (const char *)0x080ce7e4, "Major / Ajam",         (const char *)0x080ce7f8, (const char *)0x080ce894,
     (const char *)0x080ce804, (const char *)0x080ce810, "Hijaz Kar",              (const char *)0x080ce82c,
@@ -92,7 +93,7 @@ const char *const scale_names[33] = {
     (const char *)0x080ce860, (const char *)0x080ce868, (const char *)0x080ce874, (const char *)0x080ce880,
     (const char *)0x080ce890, (const char *)0x080ce89c, "Phrygian / Kurd",        (const char *)0x080ce8b0,
     (const char *)0x080ce8b8, (const char *)0x080ce8c4, "Locrian / Iraq",
-    "Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz / Phr Dom", "Nikriz", "Huzam", "Suznak", "User"};
+    "Rast", "Nahawand", "Bayati", "Bayati Shuri", "Saba", "Hijaz/PhrDom", "Nikriz", "Huzam", "Suznak", "User"};
 
 void scales_init(void)
 {

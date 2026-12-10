@@ -204,6 +204,9 @@ def bank2(n=None):
 UPTIME = 0x2401F1A4                                  # stock's tick count (xTaskGetTickCount, 1 ms): the loader's grace
 
 
+SPAN = list(range(-(-len(payload) // SECTOR)))          # the sectors this build's payload spans (two since the macros: > 128 KB)
+
+
 def fresh(bank=payload, file=payload, chk=0, magic=MAGIC, found=1, mark=0xA5A5A5A5, tries=(0xA5A5A5A5, 0xA5A5A5A5), claim=False,
           uptime=30000):
     """A boot: this much in bank 2, this file on the card, the meter's state as given. Backup SRAM comes up as
@@ -401,7 +404,7 @@ fresh(bank=b"")
 r = e.call("b2_program", count=400_000_000)
 ok = uc.reg_read(UC_ARM_REG_R0)
 check("blank bank 2 + the payload on the card: programmed, and it reports clean", ok == 1 and bank2() == payload)
-check("...sector 0 erased and no other", flash.erased == [0], flash.erased)
+check(f"...the sectors the payload spans erased ({SPAN}) and no other", flash.erased == SPAN, flash.erased)
 check("...and on this never-written unit THE CLAIM GOES ON FIRST, before anything is erased",
       flash.order[:2] == [("claim", CLAIM_AT), ("erase", 0)] and struct.unpack("<I", uc.mem_read(B2 + CLAIM_AT, 4))[0] == CLAIM, flash.order[:3])
 check("...every flash word once, in order, THE HEADER LAST",
@@ -433,6 +436,42 @@ e.call("b2_program", count=400_000_000)
 check("a payload that runs into sector 1 erases sectors 0 and 1 and no further",
       uc.reg_read(UC_ARM_REG_R0) == 1 and flash.erased == [0, 1] and bank2(len(two)) == two and not flash.bad,
       (flash.erased, flash.bad[:3]))
+
+# The second sector (macros, 2026-12-10: the payload passed 128 KB, so every install from here on erases and writes two):
+# what goes wrong in sector 1 must leave no valid payload behind, and the next boot must repair it.
+fresh(bank=b"", file=two)
+stamps = []
+spy = uc.hook_add(UC_HOOK_MEM_WRITE, lambda _uc, _a, _addr, _s, _v, _u: stamps.append(len(flash.erased)), begin=WDG_DISK, end=WDG_DISK + 3)
+e.call("b2_program", count=400_000_000)
+uc.hook_del(spy)
+check("two sectors: the watchdog is stamped after EACH erase (0.87 s each on the unit), not only after both",
+      1 in stamps and 2 in stamps, stamps[:4])
+fresh(bank=b"", file=two)
+flash.erase_error = 1
+e.call("b2_program", count=400_000_000)
+check("sector 1's erase reporting an error: nothing is programmed, no header, locked",
+      uc.reg_read(UC_ARM_REG_R0) == 0 and flash.erased == [0, 1] and not flash.words and flash.locked and bank2(32) == b"\xff" * 32,
+      (flash.erased, flash.words[:3]))
+fresh(bank=b"", file=two)
+flash.word_error = SECTOR + 32
+e.call("b2_program", count=400_000_000)
+check("a word failing in sector 1: stops there, THE HEADER IS NEVER WRITTEN",
+      uc.reg_read(UC_ARM_REG_R0) == 0 and flash.words[-1] == SECTOR + 32 and 0 not in flash.words and bank2(32) == b"\xff" * 32
+      and flash.locked, flash.words[-3:])
+if WRITES and len(SPAN) == 2:
+    old = bytes(i * 13 + 5 & 0xFF for i in range(SECTOR - 448))      # a one-sector payload of another id, as SEQ 0o.4's
+    old = struct.pack("<4I", 0x21324242, 0x497A43AE, SECTOR - 448, 0) + old[16:]
+    tail = payload[SECTOR:]
+    for what, bank in (("SEQ 0o.4's one-sector payload, sector 1 blank (the unit's upgrade)", old),
+                       ("...the same with this build's sector 1 left behind (0o.4 flashed back, then this again)",
+                        old.ljust(SECTOR, b"\xff") + bytes(x ^ 0x5A for x in tail)),
+                       ("the power cut after sector 0's erase: sector 0 blank, sector 1 old", b"\xff" * SECTOR + bytes(x ^ 0x5A for x in tail)),
+                       ("the power cut before the header: all written but the first word", b"\xff" * 32 + payload[32:])):
+        fresh(bank=bank, claim=True)
+        again = poll()
+        check(f"{what}: both sectors erased and written, restart, paired",
+              again and flash.erased == [0, 1] and bank2() == payload and state() & 3 == PAIRED and not flash.bad and not flash.claims,
+              (again, flash.erased, state(), flash.bad[:2]))
 
 full = crafted(PAY_LIMIT)
 fresh(bank=b"", file=full)
@@ -484,7 +523,7 @@ if WRITES:
     fresh(bank=b"")
     again = poll()
     check("WRITE BUILD - blank bank 2, payload on the card: one pass programs it and it reads back paired",
-          state() & 3 == PAIRED and verdict() == FILE_OK and bank2() == payload and flash.erased == [0] and not flash.bad
+          state() & 3 == PAIRED and verdict() == FILE_OK and bank2() == payload and flash.erased == SPAN and not flash.bad
           and card.opens == 2, (state(), flash.erased, flash.bad[:3]))
     check("...and THE UNIT RESTARTS, so the next boot builds its lists with the payload in place", again, restarts)
     check("...with the controller locked, the mark down and the try count at ONE before it goes (a paired boot clears it, 0m.1)",
@@ -504,8 +543,8 @@ if WRITES:
     if on_unit != payload:
         fresh(bank=on_unit)
         poll()
-        check("WRITE BUILD - THE TEST UNIT'S FIRST BOOT: the payload in the test unit's bank 2 today is replaced by this build's, sector 0 only",
-              state() & 3 == PAIRED and bank2() == payload and flash.erased == [0] and not flash.bad
+        check("WRITE BUILD - THE TEST UNIT'S FIRST BOOT: the payload in the test unit's bank 2 today is replaced by this build's, in the sectors it spans",
+              state() & 3 == PAIRED and bank2() == payload and flash.erased == SPAN and not flash.bad
               and flash.words == list(range(32, len(payload), 32)) + [0], (state(), flash.erased, flash.bad[:3]))
         if payload[16:] == on_unit[16:]:
             check("...and what changed in bank 2 is the id word alone", payload[:4] == on_unit[:4] and payload[8:] == on_unit[8:])
@@ -527,7 +566,7 @@ if WRITES:
     again = poll()
     poll()
     check("WRITE BUILD - a failed write is not tried again this boot, and does not restart the unit",
-          not again and flash.erased == [0] and state() & 3 == UNPAIRED and card.opens == 2, (flash.erased, card.opens))
+          not again and flash.erased == SPAN and state() & 3 == UNPAIRED and card.opens == 2, (flash.erased, card.opens))
 else:
     fresh(bank=b"")
     poll()
@@ -578,7 +617,7 @@ if WRITES:
     fresh(bank=payload, mark=SCAN_MARK, claim=True)
     again = poll()
     check("WRITE BUILD - mark up + the file on the card: the loader rewrites bank 2, takes the mark down, and restarts into a paired boot",
-          again and flash.erased == [0] and bank2() == payload and word(MARK) == 0 and state() & 3 == PAIRED and not flash.bad
+          again and flash.erased == SPAN and bank2() == payload and word(MARK) == 0 and state() & 3 == PAIRED and not flash.bad
           and word(TRIES_N) == 1, (again, flash.erased, hex(word(MARK)), state(), word(TRIES_N)))
     # a flash that will not hold the payload: every write is followed by a bad scan
     key = None
@@ -591,11 +630,11 @@ if WRITES:
         key = word(TRIES_ID)
         boots.append((len(flash.erased), word(TRIES_N)))
     check("WRITE BUILD - a flash that will not take the payload is written TWICE and then left alone",
-          boots == [(1, 1), (1, 2), (0, 2), (0, 2)], boots)
+          boots == [(len(SPAN), 1), (len(SPAN), 2), (0, 2), (0, 2)], boots)
     check("...and Tools says so: the file is right ('+'), two writes spent ('2')", readout().startswith("!+2"), readout())
     fresh(bank=b"", tries=(key ^ 1, 2))
     poll()
-    check("WRITE BUILD - ...but a count kept for a DIFFERENT payload does not stop this one", flash.erased == [0] and state() & 3 == PAIRED
+    check("WRITE BUILD - ...but a count kept for a DIFFERENT payload does not stop this one", flash.erased == SPAN and state() & 3 == PAIRED
           and word(TRIES_N) == 1)
     fresh(bank=b"")
     poll()
@@ -639,17 +678,17 @@ if WRITES:
     fresh(bank=bytes(stale))
     again = poll()
     check("one of the mod's payloads from BEFORE the claim existed, blank after it: claimed, then replaced",
-          again and flash.order[0] == ("claim", CLAIM_AT) and flash.erased == [0] and bank2() == payload and not flash.bad
+          again and flash.order[0] == ("claim", CLAIM_AT) and flash.erased == SPAN and bank2() == payload and not flash.bad
           and not state() & FOREIGN, (flash.order[:2], flash.bad[:2]))
     fresh(bank=junk * 8, claim=True)
     reads.clear()
     count = {"n": 0}
     spy = uc.hook_add(UC_HOOK_MEM_READ, lambda _uc, _a, addr, _s, _v, _u: count.__setitem__("n", count["n"] + 1),
-                      begin=B2 + SECTOR, end=B2 + CLAIM_AT - 1)
+                      begin=B2 + len(SPAN) * SECTOR, end=B2 + CLAIM_AT - 1)   # past the sectors it wrote
     again = poll()
     uc.hook_del(spy)
     check("A CLAIMED bank holding debris (an erase the power cut short): erased and written, no questions asked",
-          again and flash.erased == [0] and bank2() == payload and not flash.claims and not flash.bad, (flash.erased, flash.bad[:2]))
+          again and flash.erased == SPAN and bank2() == payload and not flash.claims and not flash.bad, (flash.erased, flash.bad[:2]))
     check("...and with a claim to go on, the rest of the bank is not read through first", count["n"] == 0, count["n"])
     fresh(bank=payload)                               # the test unit today: paired, written before the claim existed
     again = poll()
@@ -749,7 +788,7 @@ if WRITES:
     fresh(mark=NAME_MARK, claim=True)
     again = poll()
     check("WRITE BUILD - a NAMING mark stuck from an earlier boot + the file on the card: the loader rewrites bank 2, clears it, restarts",
-          again and flash.erased == [0] and word(MARK) == 0 and state() & 3 == PAIRED and bank2() == payload, (again, flash.erased, state()))
+          again and flash.erased == SPAN and word(MARK) == 0 and state() & 3 == PAIRED and bank2() == payload, (again, flash.erased, state()))
     # THE RESTART LOOP (0m on the test unit, 2026-12-03): bank 2 right, and the splash in the middle of its per-frame
     # b2_present - its NAMING mark up - when the loader first looks. Before 0m.1 that read as "not paired" and as a
     # dead read, so the loader rewrote the bank and restarted, and the next boot's splash did the same.
@@ -767,7 +806,7 @@ if WRITES:
     uc.mem_write(UPTIME, struct.pack("<I", 10000))
     again = poll()
     check("...but a mark still up 10 s into the boot is a read that died in an earlier one: rewritten, as before 0m.1",
-          again and flash.erased == [0] and state() & 3 == PAIRED, (again, flash.erased, hex(state())))
+          again and flash.erased == SPAN and state() & 3 == PAIRED, (again, flash.erased, hex(state())))
     # SEQ 0m.2: the restart itself must not leave a mark. The splash reads bank 2 on every boot frame, so when the
     # loader's reset comes it is likely mid-read, its NAMING mark up - which the next boot took for a dead read
     # ("!.N" on the unit, 0m.1 still looping). Here the screen task "gets in" just before the restart.

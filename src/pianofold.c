@@ -95,7 +95,7 @@ typedef void (*memset_fn)(void *dst, int c, uint32_t n);
 #define ID_SCALE   0x7e1
 
 /* Pitch classes of a keymode above its root, bit n = n semitones. Stage 2a: read from the scale table in use
-   (scales.c: the 33-slot copy, or stock's 24), so User and the maqamat fold too; was a copy of stock's 23. */
+   (scales.c: the 106-slot copy, or stock's 24), so User and the maqamat fold too; was a copy of stock's 23. */
 static unsigned scale_mask(unsigned mode)
 {
     const uint8_t *e = scale_entry(mode + 1);         /* id = the setting's value + 1 */
