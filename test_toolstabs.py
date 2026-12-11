@@ -69,7 +69,9 @@ def rows(addr):
 
 
 main, clock = rows(0x080EED18), rows(0x080EEDF0)
-check(f"Tools Main has at most 12 rows ({len(main)}); Theme is its last", len(main) <= 12 and main[-1] == 0x144, [hex(r) for r in main])
+check(f"Tools Main has at most 12 rows ({len(main)}); Theme, then Tuning (SCL 2c step 2) last", len(main) <= 12 and main[-2:] == [0x144, 0x112], [hex(r) for r in main])
+check("Tuning (0x112) is on Tools Main: registered with no row was 2TUN.3's missing row", 0x112 in main, [hex(r) for r in main])
+check("Main has 11 rows", len(main) == 11, len(main))
 check("Groove sits on the Clock tab", 0x145 in clock and 0x145 not in main, [hex(r) for r in clock])
 
 # --- insert page header: the sample name without ".wav", 8 characters at most. The label setter is stubbed (it needs a

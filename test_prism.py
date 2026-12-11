@@ -137,9 +137,9 @@ check("every xml name is unique", len({l[3] for l in lists} | {n[4] for n in num
 e.stub(0x08093EF6, lambda: added.append((e.arg(1), e.arg(2))))
 e.call("comp_defaults", 0x24072000, 0xB4, 1)
 d = dict(added)
-check("defaults: Sweet 30 %, Doubler 0, Tape 0, Cassette 25 %, Tilt flat, Time 1/8, Mix 100 %; 42 global entries added in all (TAPESCAM's eleven, Pre-roll, Groove, Theme, the User scale (stage 2a), the clipper's three, then Phones Out (SEQ 0o))",
-      [d[i] for i in range(0x19D, 0x1A9)] == [1, 0, 1, 2, 300, 0, 0, 250, 500, 300, 3, 1000] and len(added) == 43 and len(d) == 43 and d.get(0x144) == 0 and d.get(0x145) == 0 and d.get(0x111) == 0xAB5 and d.get(0x13F) == 0, added)
-check("stock has 41 global settings, ours add 42: 83 of the store's 96 (stage 2a: + userscale; SEQ 0o: + Phones Out)", 41 + len(added) - 1 == 83 and e.uc.mem_read(0x08094820, 2) == bytes.fromhex("6021"))
+check("defaults: Sweet 30 %, Doubler 0, Tape 0, Cassette 25 %, Tilt flat, Time 1/8, Mix 100 %; 44 global entries added in all (TAPESCAM's eleven, Pre-roll, Groove, Theme, the User scale (stage 2a), the clipper's three, then Phones Out (SEQ 0o), Tuning (SCL 2c step 2))",
+      [d[i] for i in range(0x19D, 0x1A9)] == [1, 0, 1, 2, 300, 0, 0, 250, 500, 300, 3, 1000] and len(added) == 44 and len(d) == 44 and d.get(0x144) == 0 and d.get(0x145) == 0 and d.get(0x111) == 0xAB5 and d.get(0x112) == 0 and d.get(0x13F) == 0, added)
+check("stock has 41 global settings, ours add 43: 84 of the store's 96 (stage 2a: + userscale; SEQ 0o: + Phones Out; SCL 2c step 2: + Tuning)", 41 + len(added) - 1 == 84 and e.uc.mem_read(0x08094820, 2) == bytes.fromhex("6021"))
 
 # --- the page
 LIST, CELL = 0x24074000, 0x24075000
@@ -182,8 +182,8 @@ check("the meter is up before the boot hook runs here (the emulator starts that 
 e.call("master_alloc", 0x24076000, 192000)
 check("master_alloc is the once-a-boot hook: it wipes the meter's state, and the bank 2 verdict with it (cpu_boot)", e.r32(0x2405FFD0) == 0)
 e.meter_up()                                      # ...and the audio task's first wake sets it up again, before any block
-check("master_alloc: the delay's line is allocated as before, then only the permanent 0x13110 bytes (stage 2a: + the scale table's 0x400; SCL 2b: + the U Scale editor's 0xa00; SEQ 0o: + the mix state's 0xc00; SCL 2c: + the macros' 0x100 and the 106-slot table's 0xc00; SEQ 0m.4: dyn.h's DYN_FIRST .. DYN_END; Prism, the inserts, the RTA and stretch's area come from the heap when needed), base + check word stored",
-      allocs[:2] == [("line", 0x24076000, 192000), ("perm", 0x13110)] and e.r32(PMEM) & 0xFFFFFFFF == MEM and e.r32(PCHECK) & 0xFFFFFFFF == MEM ^ 0x5052534D, (allocs, hex(e.r32(PMEM)), hex(e.r32(PCHECK))))
+check("master_alloc: the delay's line is allocated as before, then only the permanent 0x13210 bytes (stage 2a: + the scale table's 0x400; SCL 2b: + the U Scale editor's 0xa00; SEQ 0o: + the mix state's 0xc00; SCL 2c: + the macros' 0x100 and the 106-slot table's 0xc00; step 2: + tune.h's 0x100; SEQ 0m.4: dyn.h's DYN_FIRST .. DYN_END; Prism, the inserts, the RTA and stretch's area come from the heap when needed), base + check word stored",
+      allocs[:2] == [("line", 0x24076000, 192000), ("perm", 0x13210)] and e.r32(PMEM) & 0xFFFFFFFF == MEM and e.r32(PCHECK) & 0xFFFFFFFF == MEM ^ 0x5052534D, (allocs, hex(e.r32(PMEM)), hex(e.r32(PCHECK))))
 check("...and nothing else permanent (0m.3 also took stretch's ~360 KB here)", len(allocs) == 2, allocs)
 check("...the heap-block table starts empty", all(e.r32(TABLE + 4 * k) == 0 for k in range(4)))
 l, r = block(x)

@@ -159,3 +159,11 @@ PATCHES += [
     (0x080A7344, bl(0x080A7344, 0x080996B0), bl(0x080A7344, sym["sp_tabs"])),          # the tabs' labels
     (0x080F00B8, word(0x080A789D), word(sym["sp_list_note"] | 1)),                    # its notifications: shown, knob
 ]
+
+# SCL 2c step 2: Allami quarter-tone tuning (tune.h, scales.c tune_ratio, tune2.c).
+# The two ratio call sites call FUN_0805f6b8(r0) where r0 = note - root (signed semitones).
+# Redirect to tune_ratio, which calls stock when tuning is off and applies the Allami correction otherwise.
+PATCHES += [
+    (0x0805864C, bl(0x0805864C, 0x0805F6B8), bl(0x0805864C, sym["tune_ratio"])),
+    (0x0805892A, bl(0x0805892A, 0x0805F6B8), bl(0x0805892A, sym["tune_ratio"])),
+]

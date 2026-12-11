@@ -96,6 +96,7 @@ void chop_poll(void);
 int b2_live(void);
 uint8_t *master_block(void);
 void scales_poll(uint8_t *mem);                         /* scales2.c (bank 2) */
+void tune_poll(uint8_t *mem);                           /* tune2.c (bank 2, SCL 2c step 2) */
 
 /* Replaces the GUI loop's compose call (bl @0x08043e4c). */
 void theme_compose(uint8_t *gui)
@@ -119,6 +120,7 @@ void theme_compose(uint8_t *gui)
     {
         dyn_poll(master_block());                       /* dynmem.c: take a block the audio task asked for (SEQ 0m.4) */
         scales_poll(master_block());                    /* scales2.c: the 106-slot scale table and its names, the User slot */
+        tune_poll(master_block());                      /* tune2.c: load Allami tuning when scale/root changes (SCL 2c) */
     }
     chop_poll();                                        /* chop.c: a ChopShop operation's next step (GUI task) */
     fw_compose(gui);

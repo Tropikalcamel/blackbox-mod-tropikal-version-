@@ -28,7 +28,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x4a810u)      /* one past the last (scales.h's 0xc00 at 0x49c10, SCL 2c) */
+#define DYN_END       (DYN_ORIGIN + 0x4a910u)      /* one past the last (tune.h's 0x100 at 0x4a810, SCL 2c step 2) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -43,7 +43,8 @@
    0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET), 0x48110 0x400 free (scales2.c's table up to SCL 2b),
    0x48510 keystrip2.c's U Scale editor 0xa00 (keystrip.h KS_EDIT_OFFSET: its 12 note squares and the bar),
    0x48f10 mix2.c 0xc00 (mix.h MIX_OFFSET, SEQ 0o; at 0x48110 before it sat on SCL 2b),
-   0x49b10 0x100 left for the macros (seqmod-macro's macro.h), 0x49c10 scales2.c 0xc00 (scales.h SCALES_OFFSET) */
+   0x49b10 0x100 left for the macros (seqmod-macro's macro.h), 0x49c10 scales2.c 0xc00 (scales.h SCALES_OFFSET),
+   0x4a810 tune.h 0x100 (struct tune: index, active cents, state flags) */
 
 /* the table's slots, and what each one holds */
 enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_SLOTS };
