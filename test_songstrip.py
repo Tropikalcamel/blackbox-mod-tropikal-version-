@@ -295,6 +295,99 @@ def test_real_songview_hittest():
         assert not (0x810 <= hid <= 0x813), f"mode {mode} hit-test at (200,16) hit strip button {hid:#x}!"
     print("PASS: real SongView hit-test (all 4 buttons + short Clear / long Delete + mode 1/2/3 hiding)")
 
+    # SONG 0g checks: Edit button hidden, top 4 header buttons widened across 320px,
+    # centered small-font Section INFO popup via INFO/BACK keys + knob scroll/edit
+    e.call(0x080C3348, sv, 0, count=50_000_000)
+    e.call("song2_sync_vis", GMEM, sv, count=50_000_000)
+    assert e.uc.mem_read(sv + 0x105DC + 0x30, 1)[0] == 1, "Edit header button must be hidden"
+    assert struct.unpack("<4i", e.uc.mem_read(sv + 0x1049C + 4, 16)) == (0, 182, 79, 38)
+    assert struct.unpack("<4i", e.uc.mem_read(sv + 0x1053C + 4, 16)) == (80, 182, 79, 38)
+    assert struct.unpack("<4i", e.uc.mem_read(sv + 0x103FC + 4, 16)) == (160, 182, 79, 38)
+    assert struct.unpack("<4i", e.uc.mem_read(sv + 0x1035C + 4, 16)) == (240, 182, 80, 38)
+
+    box = sv + 0x10B18
+    assert e.uc.mem_read(box + 0x30, 1)[0] == 1, "INFO popup must start hidden"
+    for i in range(6):
+        lvt = r32(e, box + 0x34 + i * 0xA0 + 0x34)
+        assert lvt >= 0x08100000, f"popup row {i} label vtable must be in Bank 2 (8x12 font), got {lvt:#x}"
+        draw_fn = r32(e, lvt + 4)
+        assert draw_fn >= 0x08100000 and (draw_fn & 1) == 1, f"popup row {i} draw fn must be Thumb in Bank 2, got {draw_fn:#x}"
+
+    # Set up store stub for section 1 & global clock (132 BPM, 5 scenes)
+    sec_store = {0xC3: 2, 0x166: 6, 0x16B: 8, 0x1F0: 0, 0x1F3: 0, 0x1F2: 0, 0x84: 132, 0xC1: 5}
+    e.stubs[0x08093E9C] = lambda: e.ret(sec_store.get(e.uc.reg_read(UC_ARM_REG_R1), 0))
+    w8(e, 0x24020088 + 0x8CA4, 0x2D)   # APP_SCREEN = SCR_SONG
+    w32(e, sv + 0x12180, 1)            # selected section = 1
+
+    # BACK while popup closed must pass through to stock (returns 0)
+    e.call("song2_tick", GMEM, sv, count=50_000_000)
+    assert call_r0(e, "song2_key", GMEM, 0x07) == 0, "BACK must not be eaten when popup is closed"
+
+    # INFO opens popup on next song2_tick
+    assert call_r0(e, "song2_key", GMEM, 0x0C) == 1, "INFO on SCR_SONG must be consumed"
+    e.call("song2_tick", GMEM, sv, count=50_000_000)
+    assert e.uc.mem_read(box + 0x30, 1)[0] == 0, "INFO popup must open"
+    lbl0 = e.uc.mem_read(box + 0x34 + 0x34 + 0x31, 20).split(b"\0")[0].decode()
+    lbl3 = e.uc.mem_read(box + 0x34 + 3 * 0xA0 + 0x34 + 0x31, 20).split(b"\0")[0].decode()
+    lbl4 = e.uc.mem_read(box + 0x34 + 4 * 0xA0 + 0x34 + 0x31, 20).split(b"\0")[0].decode()
+    assert lbl0 == "Play Count:      2", f"unexpected row 0: {lbl0!r}"
+    assert lbl3 == "Duration:     Auto", f"unexpected row 3: {lbl3!r}"
+    assert lbl4 == "BPM:           132", f"unexpected row 4: {lbl4!r}"
+
+    # Verify the compiled Bank 2 8x12 label renderer actually draws pixels via stock 0x0808f158!
+    e.uc.mem_map(0x70000000, 0x20000)
+    canvas, ctx, fbuf = 0x70000000, 0x70000100, 0x70001000
+    e.uc.mem_write(canvas, struct.pack("<IHHBB", fbuf, 320, 240, 5, 1) + bytes(6))
+    e.uc.mem_write(ctx, bytes([1, 1, 0, 0]) + struct.pack("<I", canvas))
+    lbl0_ptr = box + 0x34 + 0x34
+    draw0 = r32(e, r32(e, lbl0_ptr) + 4) & ~1
+    e.call(draw0, lbl0_ptr, ctx, count=20_000_000)
+    drawn = sum(1 for b in e.uc.mem_read(fbuf, 320 * 240) if b != 0)
+    assert drawn > 100, f"8x12 popup_label_draw rendered too few pixels: {drawn}"
+
+    # Top knob (knob 2, +400) moves selection from row 0 to row 1 (Ratio D)
+    def send_knob(knob, delta):
+        e.uc.mem_write(msg_buf, b"\x00" * 24)
+        w16(e, msg_buf + 0, 0x32)
+        e.uc.mem_write(msg_buf + 12, struct.pack("<h", knob))
+        e.uc.mem_write(msg_buf + 16, struct.pack("<h", delta))
+        return call_r0(e, "song2_note", GMEM, sv, msg_buf)
+
+    assert send_knob(2, 400) == 0
+    assert e.uc.mem_read(GMEM + SONG_OFF + 15, 1)[0] == 1, "top knob must select row 1 (Ratio D)"
+
+    # Bottom knob (knob 3, +400) increments Ratio D (6 -> 7) and posts 0x6e for cell 0x201, param 0x166
+    posted.clear()
+    assert send_knob(3, 400) == 0
+    assert posted and posted[-1][0] == 0x6E, f"expected 0x6e edit post, got {posted}"
+    m_cell = struct.unpack_from("<H", posted[-1][2], 8)[0]
+    m_param, m_val = struct.unpack_from("<II", posted[-1][2], 12)
+    assert (m_cell, m_param, m_val) == (0x201, 0x166, 7), f"unexpected 0x6e: {(hex(m_cell), hex(m_param), m_val)}"
+
+    # Tap row 3 (Duration, id 0x817) selects row 3; knob 3 (+300) steps Auto -> 7 (unit for D=7,N=8 is 7)
+    e.uc.mem_write(msg_buf, b"\x00" * 24)
+    w16(e, msg_buf + 0, 2); w32(e, msg_buf + 12, 0x817)
+    assert call_r0(e, "song2_msg", GMEM, sv, msg_buf) == 0
+    assert e.uc.mem_read(GMEM + SONG_OFF + 15, 1)[0] == 3
+    posted.clear()
+    assert send_knob(3, 300) == 0
+    m_param, m_val = struct.unpack_from("<II", posted[-1][2], 12)
+    assert (m_param, m_val) == (0x1F0, 7), f"expected Duration snapped to 7, got {(hex(m_param), m_val)}"
+
+    # Tap row 4 (BPM, id 0x818); knob 3 (+150) steps from present BPM 132 -> 133
+    w16(e, msg_buf + 0, 2); w32(e, msg_buf + 12, 0x818)
+    assert call_r0(e, "song2_msg", GMEM, sv, msg_buf) == 0
+    posted.clear()
+    assert send_knob(3, 150) == 0
+    m_param, m_val = struct.unpack_from("<II", posted[-1][2], 12)
+    assert (m_param, m_val) == (0x1F3, 133), f"expected BPM 133, got {(hex(m_param), m_val)}"
+
+    # BACK closes popup on next song2_tick
+    assert call_r0(e, "song2_key", GMEM, 0x07) == 1, "BACK while popup open must be consumed"
+    e.call("song2_tick", GMEM, sv, count=50_000_000)
+    assert e.uc.mem_read(box + 0x30, 1)[0] == 1, "BACK must close INFO popup"
+    print("PASS: SONG 0g header cleanup & centered Section INFO popup (INFO/BACK, knobs, row tap, 0x6e)")
+
 
 def main():
     e = make_emu()

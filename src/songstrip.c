@@ -27,6 +27,7 @@ typedef void (*sec_ticks_fn)(int64_t *out, uint8_t *app, int sec_idx);
 #define fw_sec_ticks     ((sec_ticks_fn)FN(0x0809b980u))
 #define fw_song_tick     ((tick_fn)FN(0x080c26fcu))
 #define fw_song_msg      ((msg_fn)FN(0x080c3540u))
+#define fw_song_note     ((msg_fn)FN(0x080c3860u))
 #define fw_row_down      ((touch_fn)FN(0x080c21b0u))
 #define GUI_PTR          (*(uint8_t *const volatile *)0x24002e6cu)
 #define GUI_SONG_OFF     0x59008u
@@ -79,6 +80,26 @@ int song_msg(uint8_t *view, const uint16_t *msg)
     if (mem)
         song2_sync_vis(mem, view);
     return r;
+}
+
+int song_note(uint8_t *view, const uint16_t *msg)
+{
+    uint8_t *mem = b2_live() ? master_block() : 0;
+    if (mem) {
+        int r = song2_note(mem, view, msg);
+        if (r != SONG_STOCK)
+            return r;
+    }
+    int r = fw_song_note(view, msg);
+    if (mem)
+        song2_note_after(mem, view, msg);
+    return r;
+}
+
+int song_key(unsigned key)
+{
+    uint8_t *mem = b2_live() ? master_block() : 0;
+    return mem ? song2_key(mem, key) : 0;
 }
 
 void song_row_down(uint8_t *row, const void *pt, int a, int b)

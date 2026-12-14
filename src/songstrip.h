@@ -33,6 +33,13 @@
 enum { SB_ADD, SB_COPY, SB_CLEAR, SB_GRAB, SB_BUTTONS };
 #define SB_ID_FIRST      0x810
 #define SB_ID_LAST       (SB_ID_FIRST + SB_BUTTONS - 1)
+#define SB_POP_ROWS      6
+#define SB_POP_FIRST     0x814
+#define SB_POP_LAST      (SB_POP_FIRST + SB_POP_ROWS - 1)
+
+/* Hardware key codes (App task, FUN_080a2e60 — unit-verified in keystrip.h) */
+#define SONG_KEY_BACK    0x07u
+#define SONG_KEY_INFO    0x0cu
 
 /* Stock SongView EDIT menu action IDs (disassembly 0x080c3184..0x080c31f0) */
 #define SONG_ACT_CUT     0x10d
@@ -52,7 +59,15 @@ struct songstrip {
     uint8_t *view;
     uint8_t copied;                              /* 1 = Copy button currently reads "Paste" */
     uint8_t hidden;                              /* 1 = strip hidden under Sequences/Pads overlay */
+    uint8_t popup_open;                          /* 1 = centered Section INFO popup is open */
+    uint8_t popup_sel;                           /* 0..5 highlighted row in Section INFO popup */
+    volatile uint8_t want_info;                  /* App task -> GUI task: toggle INFO popup */
+    volatile uint8_t want_back;                  /* App task -> GUI task: close INFO popup */
     uint8_t _r0, _r1;
+    uint32_t seen;                               /* last Song screen tick ms (for App-task key check) */
+    int32_t popup_sec;                           /* section index currently loaded into popup */
+    int16_t acc[4];                              /* knob accumulators while popup is open */
+    int16_t popup_val[SB_POP_ROWS];              /* cached row values for lag-free knob editing */
     uint32_t last_row_ms;                        /* double-tap timer for section name Rename */
     int32_t last_row_idx;                        /* section index of last name tap (-1 = none) */
     /* BPM glide state (GUI task only — zero audio-task sharing) */
@@ -73,6 +88,8 @@ void song_register(void *table);
 void song_sec_defaults(void *store, int param, int value);
 void song_tick(uint8_t *view, void *arg);
 int  song_msg(uint8_t *view, const uint16_t *msg);
+int  song_note(uint8_t *view, const uint16_t *msg);
+int  song_key(unsigned key);
 void song_row_down(uint8_t *row, const void *pt, int a, int b);
 void song_sec_ticks(int64_t *out, uint8_t *app, int sec_idx);
 void song_sec_set(void *store, int param, int value);
@@ -83,6 +100,9 @@ void song_title_fix(void *model, uint8_t *info);
 /* Bank 2 (songstrip2.c) */
 void song2_tick(uint8_t *mem, uint8_t *view);
 int  song2_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg);
+int  song2_note(uint8_t *mem, uint8_t *view, const uint16_t *msg);
+void song2_note_after(uint8_t *mem, uint8_t *view, const uint16_t *msg);
+int  song2_key(uint8_t *mem, unsigned key);
 void song2_sync_vis(uint8_t *mem, uint8_t *view);
 void song2_row_down(uint8_t *mem, uint8_t *row, const void *pt);
 void song2_sec_set(void *store, int param, int value);

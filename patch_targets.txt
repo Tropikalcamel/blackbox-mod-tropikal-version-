@@ -491,4 +491,5 @@ seqmod 0x080f1688 word pf_view_msg
 seqmod 0x080f1728 word song_row_down
 seqmod 0x080f1758 word song_tick
 seqmod 0x080f1788 word song_msg
+seqmod 0x080f178c word song_note
 seqmod 0x080f19a8 word splash_draw
