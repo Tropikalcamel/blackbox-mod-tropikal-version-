@@ -68,6 +68,8 @@ struct tune {
     volatile uint8_t scl_loaded;          /* 1 = valid .scl in scl_cents/note_count/scl_name */
     volatile uint8_t list_dirty;          /* disk -> GUI: refresh P_TUNING label */
     uint8_t list_taken;                   /* GUI: 1 once dyn_names installed in registry */
+    volatile uint8_t browsing;            /* 1 = Screen 8 File Browser is open for *.scl */
+    uint8_t _pad[3];
     char     scl_name[TUNE_NAME_MAX];     /* 24 B: display name */
     char     req_path[TUNE_PATH_MAX];     /* 128 B: .scl path to load */
     char     read_buf[TUNE_READ_BUF];     /* 256 B: streaming chunk buffer for pcmStreamer */
@@ -82,10 +84,15 @@ float tune_ratio(int r0);
 void tune_register(void *table);
 void tune_defaults(void *store);
 void tune_disk_step(void);
+void tune_open_browser(uint8_t *app);
+void tune_fb_audition(uint8_t *app, const char *path, int flag);
+void tune_fb_load(uint8_t *app, const char *path, void *cell_ref, int load_all);
 
 /* bank 2 (tune2.c) */
 float tune2_ratio(uint8_t *mem, int r0);
 void tune_poll(uint8_t *mem);
 void tune_disk_poll(uint8_t *mem);
+void tune2_open_browser(uint8_t *mem, uint8_t *app);
+void tune2_fb_load(uint8_t *mem, uint8_t *app, const char *path);
 
 #endif

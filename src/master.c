@@ -366,6 +366,9 @@ static void open_page(uint8_t *app, int page)
  * The Tools view (GUI +0x1fa58, FUN_080c5180) lists its settings in the row widget at +0x218; FUN_080b9d20 returns the
  * selected row's parameter id.
  */
+void tune_open_browser(uint8_t *app);   /* scales.c */
+#define P_TUNING  0x112
+
 void master_tools_info(uint8_t *app, int screen, int a, int b)
 {
     uint8_t *gui = *(uint8_t *volatile *)GUI_PTR;
@@ -374,6 +377,8 @@ void master_tools_info(uint8_t *app, int screen, int a, int b)
         open_page(app, PAGE_COMP);
     else if (row == P_MFX)
         open_page(app, PAGE_MFX);
+    else if (row == P_TUNING)
+        tune_open_browser(app);
     else
         fw_set_screen(app, screen, a, b);
 }

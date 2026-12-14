@@ -11,10 +11,20 @@
 
 #define FN(a) ((a) | 1u)
 typedef int (*setting_fn)(const void *store, unsigned param);
+typedef void (*store_set_fn)(void *store, unsigned param, int value);
+typedef void (*set_screen_fn)(uint8_t *app, int screen, int a, int b);
 typedef float (*ratio_fn)(int semitones);
 #define fw_setting       ((setting_fn)FN(0x08093e9c))
+#define fw_store_set     ((store_set_fn)FN(0x08093ecc))
+#define fw_set_screen    ((set_screen_fn)FN(0x0809eaec))
 #define fw_stock_ratio   ((ratio_fn)FN(0x0805f6b8))
-#define SETTINGS         ((const void *)(0x24020088u + 0x8c90u))
+#define APP_BASE         ((uint8_t *)0x24020088u)
+#define SETTINGS         ((void *)(0x24020088u + 0x8c90u))
+#define APP_SCREEN_OFF   0x8ca4u
+#define APP_FILTER_OFF   0xe990u
+#define APP_FILTER_END   0xea8fu
+#define SCREEN_BROWSER   8
+#define SCREEN_TOOLS     0x25
 
 /* FatFs (stock firmware): FIL is 0x58 bytes (matching b2load.c) */
 #define FIL_WORDS  (0x58u / 4u)
@@ -405,6 +415,10 @@ void tune_poll(uint8_t *mem)
     if (t->magic != TUNE_MAGIC)
         init_struct(t);
 
+    /* Auto-clear browsing flag if the user left Screen 8 (BACK, PADS, KEYS, etc.) */
+    if (t->browsing && APP_BASE[APP_SCREEN_OFF] != SCREEN_BROWSER)
+        t->browsing = 0;
+
     if (!t->list_taken || t->list_dirty) {
         t->list_dirty = 0;
         tune_list_update(t);
@@ -540,4 +554,45 @@ float tune2_ratio(uint8_t *mem, int r0)
     float x = delta * 5.776226505e-04f;
     float corr = 1.0f + x * (1.0f + x * (0.5f + x * 0.16666667f));
     return base * corr;
+}
+
+/* Open stock File Browser (Screen 8) filtered to "*.scl" (same pattern as Seq Import "*.mid"). */
+void tune2_open_browser(uint8_t *mem, uint8_t *app)
+{
+    if (!mem || !app)
+        return;
+    struct tune *t = (struct tune *)(mem + TUNE_OFFSET);
+    if (t->magic != TUNE_MAGIC)
+        init_struct(t);
+
+    static const char pat[] = "*.scl";
+    uint8_t *dst = app + APP_FILTER_OFF;
+    for (unsigned i = 0; i < sizeof pat; i++)
+        dst[i] = (uint8_t)pat[i];
+    app[APP_FILTER_END] = 0;
+    t->browsing = 1;
+    __asm__ volatile("dmb" ::: "memory");
+    fw_set_screen(app, SCREEN_BROWSER, 1, 0);
+}
+
+/* File Browser Load intercepted while browsing *.scl: copy path, queue to pcmStreamer, return to Tools. */
+void tune2_fb_load(uint8_t *mem, uint8_t *app, const char *path)
+{
+    if (!mem || !app)
+        return;
+    struct tune *t = (struct tune *)(mem + TUNE_OFFSET);
+    t->browsing = 0;
+    if (path && path[0]) {
+        unsigned i = 0;
+        while (path[i] && i < TUNE_PATH_MAX - 1u) {
+            t->req_path[i] = path[i];
+            i++;
+        }
+        t->req_path[i] = '\0';
+        t->scl_state = 0;
+        __asm__ volatile("dmb" ::: "memory");
+        t->req_scl = 1;
+        fw_store_set(SETTINGS, P_TUNING, TUNE_LOAD_SCL);
+    }
+    fw_set_screen(app, SCREEN_TOOLS, 0, 0);
 }

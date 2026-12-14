@@ -74,7 +74,11 @@ void tune_defaults(void *store)
  * All logic lives in bank 2 (tune2.c), guarded by b2_live().
  */
 typedef float (*ratio_fn)(int semitones);
+typedef void (*fb_audition_fn)(uint8_t *app, const char *path, int flag);
+typedef void (*fb_load_fn)(uint8_t *app, const char *path, void *cell_ref, int load_all);
 #define fw_stock_ratio  ((ratio_fn)(0x0805f6b8u | 1u))
+#define fw_fb_audition  ((fb_audition_fn)(0x080a1560u | 1u))
+#define fw_fb_load      ((fb_load_fn)(0x080a0ac8u | 1u))
 #define TUNE_CARD_FOUND (*(const volatile uint8_t *)(0x240021a4u + 0x15u))
 
 float tune_ratio(int r0)
@@ -90,4 +94,29 @@ void tune_disk_step(void)
     uint8_t *m = master_block();
     if (m && (b2_state() & B2_LOOKED) && b2_live() && TUNE_CARD_FOUND == 1u)
         tune_disk_poll(m);
+}
+
+void tune_open_browser(uint8_t *app)
+{
+    uint8_t *m = master_block();
+    if (m && b2_live())
+        tune2_open_browser(m, app);
+}
+
+void tune_fb_audition(uint8_t *app, const char *path, int flag)
+{
+    uint8_t *m = master_block();
+    if (m && b2_live() && ((const volatile struct tune *)(m + TUNE_OFFSET))->browsing)
+        return;
+    fw_fb_audition(app, path, flag);
+}
+
+void tune_fb_load(uint8_t *app, const char *path, void *cell_ref, int load_all)
+{
+    uint8_t *m = master_block();
+    if (m && b2_live() && ((const volatile struct tune *)(m + TUNE_OFFSET))->browsing) {
+        tune2_fb_load(m, app, path);
+        return;
+    }
+    fw_fb_load(app, path, cell_ref, load_all);
 }

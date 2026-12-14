@@ -253,7 +253,64 @@ def main():
           len(fatfs_calls["open"]) == opens_after_load,
           (opens_after_load, len(fatfs_calls["open"])))
 
-    # --- 6. Stack frame check via objdump: no 2 KB stack array ---
+    # --- 6. Screen 8 File Browser (*.scl) flow: open, skip audition, Load queues to pcmStreamer, BACK clears ---
+    APP = 0x24020088
+    screens = []
+    auditions = []
+    stock_loads = []
+    e.stub(0x0809EAEC, lambda: screens.append((e.arg(1), e.arg(2))))
+    e.stub(0x080A1560, lambda: auditions.append(e.arg(1)))
+    e.stub(0x080A0AC8, lambda: stock_loads.append(e.arg(1)))
+    e.stub(0x08093ECC, lambda: cfg.__setitem__(e.arg(1), e.arg(2)))
+
+    # Set up master_block() + b2_live() so Bank-1 stand-ins (tune_open_browser, tune_fb_audition, tune_fb_load) work
+    e.uc.mem_map(0x38800000, 0x1000)
+    e.uc.mem_map(0x58024000, 0x1000)
+    e.w32(0x38800F70, MEM)
+    e.w32(0x38800F74, MEM ^ 0x5052534D)
+    e.stub(e.sym["b2_live"] & ~1, value=1)
+
+    # 6a. Open browser: sets app+0xe990 = "*.scl", calls set_screen(app, 8, 1, 0)
+    e.uc.mem_write(APP + 0x8CA4, bytes([8]))
+    e.call("tune_open_browser", APP)
+    filt = read_cstr(e, APP + 0xE990, 16)
+    check("tune_open_browser sets filter '*.scl' and opens Screen 8 (mode 1)",
+          filt == "*.scl" and screens[-1] == (8, 1), (filt, screens))
+
+    # 6b. WAV audition is skipped while browsing *.scl
+    e.call("tune_fb_audition", APP, 0x24070000, 1)
+    check("tune_fb_audition skips WAV preview while browsing *.scl", len(auditions) == 0, auditions)
+
+    # 6c. Load in File Browser copies path, queues req_scl to pcmStreamer, sets P_TUNING=2, returns to Tools (0x25)
+    custom_path = "/SCL/custom_bp.scl"
+    e.uc.mem_write(0x24070000, custom_path.encode("ascii") + b"\x00")
+    files[custom_path] = ("Custom BP\n 13\n" + "".join(bp_lines)).encode("ascii")
+    e.call("tune_fb_load", APP, 0x24070000, 0x24070100, 0)
+    check("tune_fb_load intercepts Load (no stock WAV/MIDI load) and returns to Tools (0x25)",
+          len(stock_loads) == 0 and screens[-1] == (0x25, 0) and cfg[0x112] == 2, (stock_loads, screens, cfg[0x112]))
+
+    # pcmStreamer loads the chosen custom .scl file
+    e.call("tune_poll", MEM)
+    e.call("tune_disk_poll", MEM)
+    e.call("tune_poll", MEM)
+    check("pcmStreamer loads chosen /SCL/custom_bp.scl and plays 3/1 period",
+          abs(call_ratio(e, 13) - 3.0) < 1e-3, call_ratio(e, 13))
+
+    # 6d. When NOT browsing *.scl, WAV audition and Load pass straight through to stock
+    e.call("tune_fb_audition", APP, 0x24070000, 1)
+    e.call("tune_fb_load", APP, 0x24070000, 0x24070100, 0)
+    check("When not browsing *.scl, audition and Load pass through to stock",
+          len(auditions) == 1 and len(stock_loads) == 1, (auditions, stock_loads))
+
+    # 6e. Leaving Screen 8 (e.g. BACK to Tools) auto-clears browsing flag on next tune_poll
+    e.call("tune_open_browser", APP)
+    e.uc.mem_write(APP + 0x8CA4, bytes([0x25]))  # back on Tools
+    e.call("tune_poll", MEM)
+    e.call("tune_fb_audition", APP, 0x24070000, 1)
+    check("Leaving Screen 8 auto-clears browsing flag (audition resumes for WAVs)",
+          len(auditions) == 2, auditions)
+
+    # --- 7. Stack frame check via objdump: no 2 KB stack array ---
     for fn in ("tune_poll", "tune_disk_poll", "load_scl"):
         dis = subprocess.run(["arm-none-eabi-objdump", "-d", ELF, f"--disassemble={fn}"],
                              capture_output=True, text=True, check=True).stdout

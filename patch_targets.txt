@@ -421,6 +421,10 @@ seqmod 0x080ae776 bl padsel_add_cell
 seqmod 0x080aeaf4 word fw_version
 seqmod 0x080b06e4 bl sel_knob_text
 seqmod 0x080b0e88 bl sel_accel
+seqmod 0x080b33e8 bl tune_fb_load
+seqmod 0x080b340a bl tune_fb_load
+seqmod 0x080b3e0a bl tune_fb_audition
+seqmod 0x080b3e26 bl tune_fb_audition
 seqmod 0x080b43a4 bl pads_panels_thunk
 seqmod 0x080b6964 word duck_source_names
 seqmod 0x080b696c word duck_source_codes
