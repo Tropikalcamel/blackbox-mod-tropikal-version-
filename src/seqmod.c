@@ -242,8 +242,8 @@ static int arp_index(unsigned param)
 
 void seqmod_register(void *table)                     /* from comp_register, with the other registrations */
 {
-    fw_register_num(table, P_RATIO_N, TYPE_INT, "Ratio N:", 1, 16, "rationum");
-    fw_register_num(table, P_RATIO_D, TYPE_INT, "Ratio D:", 1, 16, "ratioden");
+    fw_register_num(table, P_RATIO_N, TYPE_INT, "Ratio D:", 1, 16, "rationum");
+    fw_register_num(table, P_RATIO_D, TYPE_INT, "Ratio N:", 1, 16, "ratioden");
     fw_register_list(table, P_LAUNCH, "Launch:", launch_names, LAUNCH_MODES, "launchmode");
     fw_register_list(table, P_REALIGN, "Realign:", realign_names, REALIGNS, "realign");
     fw_register_num(table, P_PGM, TYPE_INT, "PGM:", 0, 128, "pgm");          /* 0 = none */

@@ -79,6 +79,7 @@ void scales_register(void *table);
 void scales_defaults(void *store);
 void tune_register(void *table);
 void tune_defaults(void *store);
+void song_register(void *table);
 void master_fx(float bpm, float *l, float *r, int n);
 int master_on(void);
 void lfo_tempo(float bpm);
@@ -113,6 +114,7 @@ void comp_register(void *table, int param, int type, const char *label, int min,
     seqmod_register(table);                                  /* seqmod.c: Ratio N / D on the sequence settings page */
     scales_register(table);                                  /* scales.c: the User scale (stage 2a) */
     tune_register(table);                                    /* tune2.c: Allami tuning (stage 2c) */
+    song_register(table);                                    /* songstrip.c: Section INFO Duration / BPM / Glide */
     static const char *const clip_names[CLIP_TYPES] = {"Off", "Clean", "Diode"};
     static const char *const clip_names_none[CLIP_TYPES] = {"Off", "---", "---"};   /* clip.c is in bank 2 (3.3.y) */
     fw_register_list(table, PARAM_CLIPPER, "Clipper:", b2_present() ? clip_names : clip_names_none, CLIP_TYPES, "clipper");

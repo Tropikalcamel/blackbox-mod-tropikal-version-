@@ -39,7 +39,7 @@
 #define CLIP_OFFSET      (DYN_ORIGIN + 0x3d000u)   /* comp.c's clipper, 0x100 */
 #define XF_OFFSET        (DYN_ORIGIN + 0x3d100u)   /* the filter's switch crossfade, 0x1000 */
 #define DYN_TABLE_OFFSET (DYN_ORIGIN + 0x3e100u)   /* 4 words: the heap blocks' addresses (0 = not held) */
-/* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x3000, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000,
+/* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x2c00, 0x41d10 songstrip.h 0x400, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000,
    0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET), 0x48110 0x400 free (scales2.c's table up to SCL 2b),
    0x48510 keystrip2.c's U Scale editor 0xa00 (keystrip.h KS_EDIT_OFFSET: its 12 note squares and the bar),
    0x48f10 mix2.c 0xc00 (mix.h MIX_OFFSET, SEQ 0o; at 0x48110 before it sat on SCL 2b),

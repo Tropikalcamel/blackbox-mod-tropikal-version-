@@ -39,6 +39,7 @@ OTHER_SCREENS = [
     (r"rationum|ratioden|launchmode|realign|pgm|bank|direction", "the sequence settings page (seqmod.c:245-251)"),
     (r"ins.*", "the Insert knob pages (insert.c:95-113)"),
     (r"clipamount|clipshape|clipper|compthresh|smashdepth|smashtime", "the Compressor knob page (comp.c:106-120)"),
+    (r"sec(dur|bpm|glide)", "the Song section INFO page (0x080eec00, patches/seqmod.py)"),
 ]
 fails = 0
 
@@ -76,4 +77,11 @@ check("Tuning is listed", 0x112 in listed)
 # the guard bites: with Tuning taken off the pages it would be reported
 missing2 = {i for i, n in reg.items() if i not in (listed - {0x112}) and n not in HIDDEN_BY_NAME and not other(n)}
 check("without its row, Tuning would fail this test", 0x112 in missing2, missing2)
+
+SEQ_IMAGE = "out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+munchi+master+fault+cave/BLACKBOX.bin"
+with open(SEQ_IMAGE, "rb") as f:
+    f.seek(0x080EEC00 - 0x08040000)
+    sec_rows = struct.unpack("<6H", f.read(12))
+check("Song section INFO table lists Play Count, Ratio D, Ratio N, Duration, BPM, BPM Glide",
+      sec_rows == (0x00C3, 0x0166, 0x016B, 0x01F0, 0x01F3, 0x01F2), [hex(x) for x in sec_rows])
 sys.exit(1 if fails else 0)

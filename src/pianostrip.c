@@ -104,7 +104,7 @@ struct strip {
     strip_menu menu[MENUS];
     struct tap tap[BUTTONS];
 };
-_Static_assert(sizeof(struct strip) <= 0x3000, "master.c's EXTRA_BYTES gives the strip 0x3000");
+_Static_assert(sizeof(struct strip) <= 0x2c00, "master.c's EXTRA_BYTES gives the strip 0x2c00 (0x400 to songstrip)");
 _Static_assert(__builtin_offsetof(struct strip, copied) == 24 && __builtin_offsetof(struct strip, btn) == 28,
                "test_pianostrip.py reads these where they have always been");
 

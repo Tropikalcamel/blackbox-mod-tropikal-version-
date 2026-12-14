@@ -167,3 +167,17 @@ PATCHES += [
     (0x0805864C, bl(0x0805864C, 0x0805F6B8), bl(0x0805864C, sym["tune_ratio"])),
     (0x0805892A, bl(0x0805892A, 0x0805F6B8), bl(0x0805892A, sym["tune_ratio"])),
 ]
+
+# Song screen bottom strip (Add | Copy/Paste | Delete | Grab), double-tap name Rename,
+# and Section INFO rows (Play Count, Ratio D, Ratio N, Duration, BPM, BPM Glide).
+PATCHES += [
+    (0x080EEC02, bytes(10), struct.pack("<5H", 0x166, 0x16B, 0x1F0, 0x1F3, 0x1F2)),    # Section INFO row table
+    (0x0809450C, bl(0x0809450C, 0x08093EF6), bl(0x0809450C, sym["song_sec_defaults"])),
+    (0x080F1758, word(0x080C26FD), word(sym["song_tick"] | 1)),
+    (0x080F1788, word(0x080C3541), word(sym["song_msg"] | 1)),
+    (0x080F1728, word(0x080C21B1), word(sym["song_row_down"] | 1)),
+    (0x0809C3F4, bl(0x0809C3F4, 0x0809B980), bl(0x0809C3F4, sym["song_sec_ticks"])),
+    (0x0809BB72, bl(0x0809BB72, 0x0809B980), bl(0x0809BB72, sym["song_sec_ticks"])),
+    (0x0809FDE8, bl(0x0809FDE8, 0x08093ECC), bl(0x0809FDE8, sym["song_sec_set"])),
+    (0x0809FDFA, bl(0x0809FDFA, 0x0804C59C), bl(0x0809FDFA, sym["song_sec_send"])),
+]

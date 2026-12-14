@@ -138,11 +138,18 @@ int sp_list_note(uint8_t *view, const uint16_t *msg)
     return r != SP_STOCK ? r : fw_list_note(view, msg);
 }
 
+void song_rows_fix(void *model, void *buf);
+void song_title_fix(void *model, uint8_t *info);
+
 int sp_rows(void *model, const void *cell, void *buf, int tab)
 {
     struct seqpage *p = live();
-    if (!p || !p->matrix)
-        return fw_rows(model, cell, buf, tab);
+    if (!p || !p->matrix) {
+        int r = fw_rows(model, cell, buf, tab);
+        if (r)
+            song_rows_fix(model, buf);
+        return r;
+    }
     sp_rows_b2(p, buf, tab);
     return 1;
 }
@@ -162,5 +169,7 @@ int sp_title(void *model, uint8_t *info)
         uint8_t *gui = GUI_PTR, *view = gui ? gui + GUI_LIST : 0;
         sp_title_b2(p, info, view, p->matrix && view && *(uint8_t **)(gui + GUI_ROOT + ROOT_PAGE) == view);
     }
+    if (r)
+        song_title_fix(model, info);
     return r;
 }
