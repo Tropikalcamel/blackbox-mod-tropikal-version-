@@ -366,6 +366,9 @@ static void open_page(uint8_t *app, int page)
  * The Tools view (GUI +0x1fa58, FUN_080c5180) lists its settings in the row widget at +0x218; FUN_080b9d20 returns the
  * selected row's parameter id.
  */
+void tune_open_browser(uint8_t *app);   /* scales.c */
+#define P_TUNING  0x112
+
 void master_tools_info(uint8_t *app, int screen, int a, int b)
 {
     uint8_t *gui = *(uint8_t *volatile *)GUI_PTR;
@@ -374,6 +377,8 @@ void master_tools_info(uint8_t *app, int screen, int a, int b)
         open_page(app, PAGE_COMP);
     else if (row == P_MFX)
         open_page(app, PAGE_MFX);
+    else if (row == P_TUNING)
+        tune_open_browser(app);
     else
         fw_set_screen(app, screen, a, b);
 }
@@ -495,7 +500,7 @@ void master_alloc(int *line, int floats)
         static const uint32_t clear[] = {DYN_STATE_OFFSET, LFO_OFFSET, S9_OFFSET, CLIP_OFFSET, DYN_TABLE_OFFSET,
                                          DYN_TABLE_OFFSET + 4, DYN_TABLE_OFFSET + 8, DYN_TABLE_OFFSET + 12,
                                          0x56800u + 0x3e110u, 0x56800u + 0x3f110u, 0x56800u + 0x41d10u, 0x56800u + 0x42110u, 0x56800u + 0x44110u,
-                                         0x56800u + 0x46110u, 0x56800u + 0x49c10u, 0x56800u + 0x48f10u};   /* + songstrip, scales2.c's magic, mix2.c's (mix.h) */
+                                         0x56800u + 0x46110u, 0x56800u + 0x48110u, 0x56800u + 0x49c10u, 0x56800u + 0x48f10u};   /* + songstrip, tune.h, scales2.c's magic, mix2.c's (mix.h) */
         for (unsigned i = 0; i < sizeof clear / sizeof clear[0]; i++)
             *(volatile uint32_t *)(mem + clear[i]) = 0;      /* seqmod, pianostrip, seqpage, keystrip, arp, mix: built again */
     }

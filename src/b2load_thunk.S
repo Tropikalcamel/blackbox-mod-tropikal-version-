@@ -14,6 +14,7 @@
 b2load_thunk:
     push    {r0, r1, r2, r3, r12, lr}
     bl      b2_load_poll
+    bl      tune_disk_step
     pop     {r0, r1, r2, r3, r12, lr}
     ldr     r12, =0x08092f5d
     bx      r12

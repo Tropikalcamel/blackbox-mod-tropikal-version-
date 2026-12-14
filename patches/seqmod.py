@@ -166,6 +166,11 @@ PATCHES += [
 PATCHES += [
     (0x0805864C, bl(0x0805864C, 0x0805F6B8), bl(0x0805864C, sym["tune_ratio"])),
     (0x0805892A, bl(0x0805892A, 0x0805F6B8), bl(0x0805892A, sym["tune_ratio"])),
+    # SCL File Browser (Screen 8, *.scl): skip WAV audition and intercept Load
+    (0x080B3E0A, bl(0x080B3E0A, 0x080A1560), bl(0x080B3E0A, sym["tune_fb_audition"])),
+    (0x080B3E26, bl(0x080B3E26, 0x080A1560), bl(0x080B3E26, sym["tune_fb_audition"])),
+    (0x080B33E8, bl(0x080B33E8, 0x080A0AC8), bl(0x080B33E8, sym["tune_fb_load"])),
+    (0x080B340A, bl(0x080B340A, 0x080A0AC8), bl(0x080B340A, sym["tune_fb_load"])),
 ]
 
 # Song screen bottom strip (Add | Copy/Paste | Delete | Grab), double-tap name Rename,

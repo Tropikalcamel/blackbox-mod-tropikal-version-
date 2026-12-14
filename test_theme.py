@@ -128,7 +128,7 @@ main = struct.unpack_from("<13H", fw, 0x080EED18 - 0x08040000)
 if False:                                            # 3.3.q .. beta 1 had Groove before Theme (13 rows: the tabs bug)
     pass
 else:
-    check("Tools Main ends with Theme (0x144) after the stock rows", main[9] == 0x144 and main[8] == 0x19B and main[10] == 0,
+    check("Tools Main: Theme (0x144) after the stock rows, then Tuning (0x112, SCL 2c step 2)", main[9] == 0x144 and main[8] == 0x19B and main[10] == 0x112 and main[11] == 0,
           [hex(x) for x in main])
 
 print(f"{fails} failed")

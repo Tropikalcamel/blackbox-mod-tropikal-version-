@@ -190,10 +190,21 @@ class TestPatchAddresses(unittest.TestCase):
         self.assertEqual(old.hex(), "06f0c5fe")
 
     def test_dyn_end_offset(self):
-        """TUNE_OFFSET = 0x56800 + 0x4a810 and DYN_END = 0x56800 + 0x4a910."""
-        tune_offset = 0x56800 + 0x4a810
-        dyn_end = 0x56800 + 0x4a910
-        self.assertEqual(dyn_end - tune_offset, 0x100)
+        """struct tune (0x200) sits in the 0x400 gap at 0x48110, before mix.h's 0x48f10 / U Scale's 0x48510."""
+        tune_offset = 0x56800 + 0x48110
+        self.assertLessEqual(tune_offset + 0x200, 0x56800 + 0x48510)
+
+    def test_perm_block_not_grown(self):
+        """Regression (SCL2TUN5 boot loop): stock's permanent pool has < 0x100 to spare after 0x13210.
+        DYN_END - DYN_FIRST must stay <= 0x13210 (step 2, booted on the unit)."""
+        import re
+        src = open(os.path.join(os.path.dirname(__file__), "..", "src", "dyn.h")).read()
+        first = int(re.search(r"#define DYN_FIRST\s+\(DYN_ORIGIN \+ (0x[0-9a-fA-F]+)u\)", src).group(1), 16)
+        end = int(re.search(r"#define DYN_END\s+\(DYN_ORIGIN \+ (0x[0-9a-fA-F]+)u\)", src).group(1), 16)
+        self.assertLessEqual(end - first, 0x13210)
+        for f in ("tune.h",):
+            s = open(os.path.join(os.path.dirname(__file__), "..", "src", f)).read()
+            self.assertIn("#define TUNE_OFFSET    (0x56800u + 0x48110u)", s, f)
 
 
 class TestParamIds(unittest.TestCase):
