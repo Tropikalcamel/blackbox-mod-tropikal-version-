@@ -150,8 +150,9 @@ ARP = [(0x16D, 1, "arp", 0), (0x195, 13, "arptype", 0), (0x196, 14, "arpspd", 10
 regs.clear()
 lists.clear()
 e.call(e.sym["seqmod_register"], 0x24050000)
-check("registered: Ratio N / D 1..16, PGM 0..128, Bank 0..128, the ratio marker 0..1, the Event editor's REP: 1..8",
-      [r[:5] for r in regs] == [(P_N, 1, "Ratio N:", 1, 16), (P_D, 1, "Ratio D:", 1, 16), (P_PGM, 1, "PGM:", 0, 128),
+check("registered: Ratio N / D 1..16 (labels swapped, seqfix 0dfd41f), PGM 0..128, Bank 0..128, the ratio marker 0..1, the Event editor's REP: 1..8",
+      [r[:5] for r in regs] == [(P_N, 1, "Ratio D:", 1, 16), (P_D, 1, "Ratio N:", 1, 16),   # labels swapped by seqfix 0dfd41f; params unchanged
+                                (P_PGM, 1, "PGM:", 0, 128),
                                 (P_BANK, 1, "Bank:", 0, 128), (P_RFMT, 1, "RFmt:", 0, 1), (P_MSEQ, 1, "Master Seq:", 1, 16),
                                 (0x193, 1, "REP:", 1, 8)] + [(p, 1, "Arp:", 0, m) for p, m, _x, _d in ARP],
       regs)

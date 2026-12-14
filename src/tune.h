@@ -1,58 +1,91 @@
 /*
- * SCL 2c step 2: Allami quarter-tone tuning (tune2.c, bank 2).
+ * SCL 2c step 3: Allami quarter-tone tuning + generic .scl file loader (tune2.c, bank 2).
  *
- * When a maqam scale is selected on the Keys page, its Allami tuning data loads from ALLAMI.BIN
- * on the SD card. The ratio hook at the two pitch call sites (0x0805864c, 0x0805892a) replaces
- * stock's equal-temperament ratio with one computed from the loaded cents table.
+ * Two tuning modes:
+ *  1. Allami (P_TUNING == 1): per-maqam tuning from ALLAMI.BIN, 12 cents values per root.
+ *  2. Load SCL (P_TUNING == 2): any .scl file from the SD card (default /SCL/TUNING.SCL).
+ *     Supports up to 72 notes per period (covers 72-EDO and non-octave scales like Bohlen-Pierce).
+ *     Implicit unison 1/1 = 0 cents at degree 0; degrees 1..N are in scl_cents[0..N-1],
+ *     where scl_cents[N-1] is the period.
  *
- * The formula: ratio = 2^(cents[note_key] / 1200), where cents[note_key] is already pre-adjusted
- * in ALLAMI.BIN as (scl_degree_cents - root_key * 100). This means:
- *  - For a 12-TET-rooted maqam (e.g. Rast on C), the root key's cents entry is 0, so it sounds
- *    at stock pitch; other keys deviate by the Allami quarter-tone offsets.
- *  - For a quarter-tone-rooted maqam (e.g. Segah on E-half-flat), the root key's cents entry is
- *    nonzero (-45.5c for Segah on E), shifting the root to its correct Allami pitch.
+ * Task boundaries:
+ *  - GUI task (tune_poll): reads settings, updates P_TUNING label, posts requests. ZERO FatFs calls.
+ *  - Disk task (pcmStreamer -> b2load_thunk -> tune_disk_step -> tune_disk_poll): ALL FatFs reads.
+ *  - Audio task (tune_ratio -> tune2_ratio): lockless read guarded by active + dmb.
  *
- * Memory: ~244 bytes SDRAM (struct tune in the permanent block), ~14 KB on SD (ALLAMI.BIN).
- * Bank 1: two branch patches (~20 bytes each at the hook sites).
- * Bank 2: tune2.c (~120 bytes code + data).
+ * Memory: 0x400 bytes SDRAM at 0x56800 + 0x48110 (dyn.h, DYN_END unchanged).
+ * Bank 1: thin stand-ins in scales.c (tune_ratio, tune_disk_step).
+ * Bank 2: tune2.c (ratio math, streaming .scl parser, GUI poll, disk poll).
  */
 #ifndef TUNE_H
 #define TUNE_H
 #include <stdint.h>
 
-#define P_TUNING       0x112      /* global setting: Off / Allami (settings.tml "tuning") */
-#define TUNE_MAGIC     0x314e5554u  /* "TUN1" */
+#define TUNE_OFFSET    (0x56800u + 0x48110u)
+#define TUNE_BYTES     0x400u
+
+#define P_TUNING       0x112
+#define TUNE_MAGIC     0x314e5554u  /* "TUN1": struct initialized */
 #define TUNE_FILE      "/SCL/ALLAMI.BIN"
+#define TUNE_SCL_FILE  "/SCL/TUNING.SCL"
+#define TUNE_SCL_DIR   "/SCL"
 
-/* the binary file's header */
-#define TUNE_HDR_MAGIC  0   /* 4 bytes: "TUN1" */
-#define TUNE_HDR_COUNT  4   /* uint16: scale count (106) */
-#define TUNE_HDR_SIZE   8
+#define TUNE_OFF       0
+#define TUNE_ALLAMI    1
+#define TUNE_LOAD_SCL  2
+#define TUNE_MODES     3
 
-/* index: SCALE_SLOTS x uint16 file offsets; 0 = no tuning for this slot */
-/* blocks: uint16 root_mask + (popcount(root_mask)) x 24 bytes (12 x int16 cents) */
+#define TUNE_MAX_NOTES 72
+#define TUNE_NAME_MAX  24
+#define TUNE_PATH_MAX  128
+#define TUNE_READ_BUF  256
+
+#define TUNE_HDR_MAGIC 0
+#define TUNE_HDR_COUNT 4
+#define TUNE_HDR_SIZE  8
 
 #include "scales.h"
 
 struct tune {
-    uint32_t magic;                  /* TUNE_MAGIC once loaded */
-    uint16_t index[SCALE_SLOTS];     /* file offset for each scale, 0 = no tuning (from ALLAMI.BIN) */
-    int16_t  cents[12];              /* the active 12 cents values (pre-adjusted), or all 0 */
-    uint8_t  active;                 /* 1 = a tuning is loaded and applies */
-    uint8_t  scale_id;               /* the scale slot that loaded the current cents */
-    uint8_t  root_key;               /* the root key that loaded the current cents (0..11) */
-    uint8_t  tuning_on;              /* the P_TUNING setting's value (0 = Off) */
+    uint32_t magic;                       /* TUNE_MAGIC once initialized */
+    uint16_t index[SCALE_SLOTS];          /* 212 B: Allami file offsets */
+    int16_t  allami_cents[12];            /* 24 B: Allami pre-adjusted cents for current scale/root */
+    int16_t  scl_cents[TUNE_MAX_NOTES];   /* 144 B: .scl degrees 1..N (scl_cents[N-1] = period) */
+    const char *dyn_names[TUNE_MODES];    /* 12 B: runtime label pointers for P_TUNING list */
+    volatile uint8_t active;              /* 1 = audio task may apply tuning */
+    volatile uint8_t mode;                /* 0 = Allami, 1 = .scl */
+    volatile uint8_t tuning_on;           /* P_TUNING value (0 = Off) */
+    volatile uint8_t note_count;          /* .scl: N notes per period (1..72) */
+    volatile uint8_t scale_id;            /* loaded Allami scale slot (0xff = none) */
+    volatile uint8_t root_key;            /* loaded Allami root key 0..11 (0xff = none) */
+    volatile uint8_t allami_valid;        /* 1 = allami_cents valid for scale_id/root_key */
+    volatile uint8_t want_mode;           /* GUI -> disk: desired P_TUNING */
+    volatile uint8_t want_scale;          /* GUI -> disk: desired P_KEYS_SCALE */
+    volatile uint8_t want_root;           /* GUI -> disk: desired root_key 0..11 */
+    volatile uint8_t req_scl;             /* GUI -> disk: 1 = load req_path */
+    uint8_t index_state;                  /* disk: 0 = untried, 1 = loaded, 2 = missing/bad */
+    uint8_t scl_state;                    /* disk: 0 = untried, 1 = loaded, 2 = failed */
+    volatile uint8_t scl_loaded;          /* 1 = valid .scl in scl_cents/note_count/scl_name */
+    volatile uint8_t list_dirty;          /* disk -> GUI: refresh P_TUNING label */
+    uint8_t list_taken;                   /* GUI: 1 once dyn_names installed in registry */
+    char     scl_name[TUNE_NAME_MAX];     /* 24 B: display name */
+    char     req_path[TUNE_PATH_MAX];     /* 128 B: .scl path to load */
+    char     read_buf[TUNE_READ_BUF];     /* 256 B: streaming chunk buffer for pcmStreamer */
 };
-_Static_assert(sizeof(struct tune) <= 0x100, "dyn.h gives tune 0x100 bytes");
+_Static_assert(sizeof(struct tune) <= TUNE_BYTES, "dyn.h gives tune 0x400 bytes");
+_Static_assert((__builtin_offsetof(struct tune, dyn_names) & 3u) == 0, "dyn_names must be 4-aligned");
+_Static_assert((__builtin_offsetof(struct tune, req_path) & 3u) == 0, "req_path must be 4-aligned");
+_Static_assert((__builtin_offsetof(struct tune, read_buf) & 3u) == 0, "read_buf must be 4-aligned");
 
-/* bank 1 (scales.c): the tuning ratio, called from the two hook sites */
+/* bank 1 (scales.c) */
 float tune_ratio(int r0);
-
-/* bank 1 (scales.c): boot-time registration; must NOT live in bank 2 */
 void tune_register(void *table);
 void tune_defaults(void *store);
+void tune_disk_step(void);
 
 /* bank 2 (tune2.c) */
-void tune_poll(uint8_t *mem);         /* GUI task, every frame: load tuning when scale/root changes */
+float tune2_ratio(uint8_t *mem, int r0);
+void tune_poll(uint8_t *mem);
+void tune_disk_poll(uint8_t *mem);
 
 #endif
