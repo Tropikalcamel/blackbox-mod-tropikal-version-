@@ -363,7 +363,7 @@ void ps_key(uint8_t *app, const uint16_t *msg)
     if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && ks_key(msg[0]))   /* keystrip.c: the Keys screen's box, the
                                                                            same way; INFO its INFO strip */
         return;
-    if (msg[0] == KEY_BACK && mp_back())          /* macropage.c: the Macros page's list, then the page */
+    if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && mp_back())  /* macropage.c: Macros page */
         return;
     fw_key(app, msg);
 }

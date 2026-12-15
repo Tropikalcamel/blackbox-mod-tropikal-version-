@@ -1,15 +1,17 @@
 /*
- * The Macros page (bank 2; macropage.c has the hooks). Roi's agreed layout, stock's pad page 0: a header A / B button
- * and "MACROS", eight dials in two groups of four (1 2 | 5 6 over 3 4 | 7 8), the strip GrabA | GrabB | Morph | Trns.
- * Stage 1 (2026-12-10): Morph and Trns are greyed and do nothing; the mod boxes are drawn empty and take no touch.
+ * The Macros page (bank 2; macropage.c has the hooks).  Roi's layout:
+ *   header:  A/B button | "MACROS" | Trns box (top right)
+ *   body:    eight dials in two groups of four
+ *   strip:   GrabA | crossfader (A..B) | GrabB
  *
- * One widget of ours, a child of the EQ view in front, over the whole page: it draws everything and takes every touch.
- * While it is up stock's own children are hidden (the analyser stops by itself), and put back as they were.
- *   base pass     the still part, only when something in it changed
- *   overlay pass  every frame (stock asks for it on this screen): pointers, values, the group's outline, the A / B list
- * Touch: a dial = its group goes on the four knobs (as the stock pad page); GrabA / GrabB = the snapshot; the header
- * button = the list, A or B there = the knobs switch to it at once (macro_recall).
- * Calls stock firmware and bank 2 only.
+ * Stage 2 crossfader (2026-12-10):
+ *   - Manual fader blends all 8 macros between snapshot A and B.
+ *   - Trns box = auto-crossfade time (global setting, bars).
+ *   - A/B header: instant recall; fader jumps to match.
+ *   - Fader disabled until both A and B have been grabbed.
+ *   - Auto-glide: A/B header pick starts timed fade via macro_morph; fader follows.
+ *
+ * One widget, child of EQ view.  Bank 2 only.
  */
 #include <stdint.h>
 
@@ -33,39 +35,53 @@ typedef void (*set_fn)(void *store, unsigned param, int value);
 #define fw_text_big   ((text_fn)FN(0x0808ee54))
 #define fw_line       ((line_fn)FN(0x0808ea7e))
 #define fw_pix        ((pix_fn)FN(0x0808f524))
-#define fw_cos        ((trig_fn)FN(0x080c7958))      /* as stock's dial: x */
+#define fw_cos        ((trig_fn)FN(0x080c7958))
 #define fw_sin        ((trig_fn)FN(0x080c7f4c))
 #define fw_widget     ((ctor_fn)FN(0x080aec08))
 #define fw_add_child  ((child_fn)FN(0x080aec44))
 #define fw_get        ((get_fn)FN(0x08093e9c))
 #define fw_set        ((set_fn)FN(0x08093ecc))
-#define DIAL_BITS     ((const uint8_t *)0x080f05b4u) /* stock's dial: 24 rows of 28 bits in 4 bytes, the top one first */
+#define DIAL_BITS     ((const uint8_t *)0x080f05b4u)
+#define SETTINGS      ((void *)(0x24020088u + 0x8c90u))        /* app: global settings store */
 
 #define SCREEN_EQ     0x36
-#define SEEN_MS       150                            /* on screen this long after its last frame */
+#define SEEN_MS       150
 #define MSG_KNOB      0x32
-#define COUNTS        12                             /* knob counts per 0.1 %: a full sweep as GTE's (about 12700) */
-#define W_CHILD       0x18                           /* a view's first child; a child's next is + 0x20 */
+#define COUNTS        12
+#define W_CHILD       0x18
 #define W_NEXT        0x20
+#define W_HIDDEN      0x30
 #define GUI_PTR       (*(uint8_t *const volatile *)0x24002e6cu)
-#define GUI_HOLDER    0x280                          /* + 0x38 / + 0x39: redraw / full redraw wanted (theme.c) */
+#define GUI_HOLDER    0x280
 
 enum { C_NONE = 0, C_BAR = 1, C_BG = 2, C_TEXT = 3, C_PICK = 4, C_LIT = 5, C_DIM = 9, C_DIAL = 15 };
 
-/* y goes up; the page is y 0 .. 219 */
-#define STRIP_TOP     37                             /* the strip: y 0 .. 36, as stock's tabs */
+#define STRIP_TOP     37
 #define HEAD_Y        182
 #define HEAD_H        38
 #define AB_W          62
+#define TRNS_W        70
 #define MID_Y         40
 #define MID_H         141
 #define CELL_W        80
 #define CELL_H        70
 
+/* crossfader geometry inside the strip */
+#define XF_X0         (CELL_W + 8)
+#define XF_X1         (3 * CELL_W - 8)
+#define XF_Y          (STRIP_TOP / 2)
+#define XF_HW         6
+#define XF_HH         12
+
+/* Trns values: beats (8=2bar, 16=4bar, 32=8bar, 64=16bar, 128=32bar) */
+#define TRNS_N        5
+#define TRNS_DEF      2
+static const uint8_t  trns_beats[TRNS_N]  __attribute__((used)) = {8, 16, 32, 64, 128};
+static const char *const trns_labels[TRNS_N] = {"2bar", "4bar", "8bar", "16br", "32br"};
+
 static const uint16_t val_id[MACROS] = {P_MACRO1, P_MACRO2, P_MACRO3, P_MACRO4,
                                         P_MACRO5, P_MACRO6, P_MACRO7, P_MACRO8};
-static const char *const strip_names_mp[4] = {"GrabA", "GrabB", "Morph", "Trns"};
-static const uint8_t knob_macro[4] = {0, 2, 1, 3};   /* stock's knob order: top-left, bottom-left, top-right, bottom-right */
+static const uint8_t knob_macro[4] = {0, 2, 1, 3};
 
 static void box(int x, int y, int w, int h, int c, void *cv)
 {
@@ -110,32 +126,92 @@ static int value(int i)
     return v < MACRO_MIN ? MACRO_MIN : v > MACRO_MAX ? MACRO_MAX : v;
 }
 
-/* macro i's cell: the left edge and the bottom */
 static int cell_x(int i) { return (i & 1) * CELL_W + (i >> 2) * 2 * CELL_W; }
 static int cell_y(int i) { return i & 2 ? MID_Y + 1 : MID_Y + 1 + CELL_H; }
+
+/* check whether both A and B have been grabbed at least once */
+static void xf_check(struct macro_state *s)
+{
+    int a = macro_snap(0, 0);
+    int b = macro_snap(0, 1);
+    s->xf_ok = (a >= 0 && b >= 0) ? 1 : 0;
+}
+
+/* apply crossfader position: blend all 8 macros between A and B */
+static void xf_apply(struct macro_state *s, int pos)
+{
+    if (!s->xf_ok)
+        return;
+    s->xfade = (int16_t)(pos < 0 ? 0 : pos > 1000 ? 1000 : pos);
+    for (int i = 0; i < MACROS; i++) {
+        int a = macro_snap(i, 0);
+        int b = macro_snap(i, 1);
+        if (a < 0 || b < 0)
+            continue;
+        int v = a + (b - a) * s->xfade / 1000;
+        if (v < MACRO_MIN) v = MACRO_MIN;
+        if (v > MACRO_MAX) v = MACRO_MAX;
+        fw_set(MIX_CELL, val_id[i], v);
+    }
+}
+
+/* fader handle x from xfade position (0..1000) */
+static int xf_px(int pos)
+{
+    return XF_X0 + (XF_X1 - XF_X0) * pos / 1000;
+}
+
+static void draw_fader_handle(const struct macro_state *s, void *cv)
+{
+    if (!s->xf_ok)
+        return;
+    int hx = xf_px(s->xfade);
+    box(hx - XF_HW, XF_Y - XF_HH, XF_HW * 2, XF_HH * 2, C_PICK, cv);
+    frame(hx - XF_HW, XF_Y - XF_HH, XF_HW * 2, XF_HH * 2, 1, C_TEXT, cv);
+}
 
 static void draw_still(const struct macro_state *s, void *cv)
 {
     static const char ab[3][4] = {"A/B", "A", "B"};
-    box(0, 0, 320, HEAD_Y + HEAD_H, C_NONE, cv);     /* 0 = the page's own background, as stock clears */
+    box(0, 0, 320, HEAD_Y + HEAD_H, C_NONE, cv);
+
+    /* header: A/B button | MACROS | Trns box */
     box(0, HEAD_Y, AB_W, HEAD_H, C_BAR, cv);
-    box(AB_W + 1, HEAD_Y, 320 - AB_W - 1, HEAD_H, C_BAR, cv);
+    box(AB_W + 1, HEAD_Y, 320 - AB_W - 1 - TRNS_W - 1, HEAD_H, C_BAR, cv);
+    box(320 - TRNS_W, HEAD_Y, TRNS_W, HEAD_H, C_BAR, cv);
     big(ab[s->sel < 3 ? s->sel : 0], AB_W / 2, HEAD_Y + 11, C_TEXT, cv);
-    big("MACROS", 160, HEAD_Y + 11, C_TEXT, cv);
+    big("MACROS", (AB_W + 320 - TRNS_W) / 2, HEAD_Y + 11, C_TEXT, cv);
+    small("Trns", 320 - TRNS_W / 2, HEAD_Y + 5, C_DIM, cv);
+    { unsigned ti = (unsigned)fw_get(SETTINGS, P_TRNS);
+      small(trns_labels[ti < TRNS_N ? ti : TRNS_DEF], 320 - TRNS_W / 2, HEAD_Y + 22, C_TEXT, cv); }
+
+    /* dials */
     for (int i = 0; i < MACROS; i++) {
         char name[8] = {'M', 'A', 'C', 'R', 'O', ' ', (char)('1' + i), 0};
         int x = cell_x(i), y = cell_y(i);
         small(name, x + 40, y + 54, C_TEXT, cv);
-        for (int row = 0; row < 24; row++)           /* stock's dial, pixel for pixel: its top row at the centre + 18 */
+        for (int row = 0; row < 24; row++)
             for (int b = 0; b < 28; b++)
                 if (DIAL_BITS[row * 4 + (b >> 3)] & (0x80u >> (b & 7)))
                     fw_pix(cv, (unsigned)(x + 26 + b), (unsigned)(y + 52 - row), C_DIAL);
         for (int k = 0; k < 3; k++)
             box(x + 60, y + 24 + 8 * k, 10, 7, C_BAR, cv);
     }
-    for (int k = 0; k < 4; k++) {
-        box(k * CELL_W, 0, CELL_W - (k < 3), STRIP_TOP, s->lit == k + 1 ? C_LIT : C_BAR, cv);
-        big(strip_names_mp[k], k * CELL_W + 40, 10, k < 2 ? C_TEXT : C_DIM, cv);
+
+    /* strip: GrabA | fader track | GrabB */
+    box(0, 0, CELL_W, STRIP_TOP, s->lit == 1 ? C_LIT : C_BAR, cv);
+    big("GrabA", CELL_W / 2, 10, C_TEXT, cv);
+    box(3 * CELL_W, 0, CELL_W, STRIP_TOP, s->lit == 2 ? C_LIT : C_BAR, cv);
+    big("GrabB", 3 * CELL_W + CELL_W / 2, 10, C_TEXT, cv);
+
+    /* fader track between GrabA and GrabB */
+    box(CELL_W, 0, 2 * CELL_W, STRIP_TOP, C_BG, cv);
+    if (s->xf_ok) {
+        box(XF_X0, XF_Y - 1, XF_X1 - XF_X0, 2, C_DIM, cv);
+        small("A", XF_X0 - 8, XF_Y - 4, C_DIM, cv);
+        small("B", XF_X1 + 3, XF_Y - 4, C_DIM, cv);
+    } else {
+        small("A/B to enable", (XF_X0 + XF_X1) / 2, XF_Y - 4, C_DIM, cv);
     }
 }
 
@@ -143,7 +219,7 @@ static void draw_live(const struct macro_state *s, void *cv)
 {
     for (int i = 0; i < MACROS; i++) {
         int v = value(i), x = cell_x(i) + 40, y = cell_y(i) + 38, n = 0;
-        float a = (1.0f - (float)v * (1.0f / MACRO_MAX)) * 4.712389f - 0.785398f;     /* stock's: 225 deg .. -45 deg */
+        float a = (1.0f - (float)v * (1.0f / MACRO_MAX)) * 4.712389f - 0.785398f;
         float c = fw_cos(a), d = fw_sin(a);
         int32_t from[2] = {x + (int)(14.0f * c), y + (int)(14.0f * d)}, to[2] = {x + (int)(4.0f * c), y + (int)(4.0f * d)};
         fw_line(from, to, C_DIAL, cv);
@@ -160,7 +236,8 @@ static void draw_live(const struct macro_state *s, void *cv)
         small(t, x, cell_y(i) + 18, C_TEXT, cv);
     }
     frame(s->right ? 160 : 0, MID_Y, 160, MID_H, 2, C_PICK, cv);
-    if (s->list) {                                   /* under its button */
+    draw_fader_handle(s, cv);
+    if (s->list) {
         box(0, HEAD_Y - 62, AB_W, 62, C_LIT, cv);
         for (int k = 0; k < 2; k++) {
             box(1, HEAD_Y - 31 - 30 * k, AB_W - 2, 29, s->sel == k + 1 ? C_LIT : C_BG, cv);
@@ -174,7 +251,7 @@ static struct macro_state *of(uint8_t *w)
     return (struct macro_state *)(void *)(w - __builtin_offsetof(struct macro_state, widget));
 }
 
-static void mp_draw(uint8_t *w, uint8_t *dc)         /* dc: base pass, overlay pass, canvas at + 4 */
+static void mp_draw(uint8_t *w, uint8_t *dc)
 {
     void *cv = *(void **)(void *)(dc + 4);
     if (dc[0])
@@ -191,33 +268,82 @@ static uint8_t *mem_of(struct macro_state *s)
 static void mp_down(uint8_t *w, const int32_t *pt)
 {
     struct macro_state *s = of(w);
+    uint8_t *mem = mem_of(s);
     int x = pt[0], y = pt[1];
-    if (s->list) {                                   /* a pick, or a touch beside it shuts it */
+
+    if (s->list) {
         if (x < AB_W && y >= HEAD_Y - 61 && y < HEAD_Y) {
             s->sel = y >= HEAD_Y - 31 ? 1 : 2;
-            macro_recall(mem_of(s), s->sel - 1u);
+            xf_check(s);
+            s->xf_from = s->xfade;
+            unsigned ti = (unsigned)fw_get(SETTINGS, P_TRNS);
+            if (ti >= TRNS_N) ti = TRNS_DEF;
+            macro_morph(mem, s->sel - 1u, (float)trns_beats[ti]);
         }
         s->list = 0;
         s->dirty = 1;
         return;
     }
+
     if (y >= HEAD_Y) {
-        s->list = x < AB_W;
+        if (x < AB_W) {
+            s->list = 1;
+        } else if (x >= 320 - TRNS_W) {
+            { unsigned ti = ((unsigned)fw_get(SETTINGS, P_TRNS) + 1) % TRNS_N;
+              fw_set(SETTINGS, P_TRNS, (int)ti); }
+            s->dirty = 1;
+        }
     } else if (y >= MID_Y) {
         s->right = x >= 160;
         s->acc[0] = s->acc[1] = s->acc[2] = s->acc[3] = 0;
-    } else if (y < STRIP_TOP && x < 2 * CELL_W) {
-        unsigned k = x >= CELL_W;
-        macro_grab(mem_of(s), k);
-        s->sel = (uint8_t)(k + 1);                   /* the knobs are that snapshot now */
-        s->lit = (uint8_t)(k + 1);
-        s->dirty = 1;
+    } else if (y < STRIP_TOP) {
+        if (x < CELL_W) {
+            macro_grab(mem, 0);
+            s->sel = 1;
+            s->lit = 1;
+            xf_check(s);
+            s->dirty = 1;
+        } else if (x >= 3 * CELL_W) {
+            macro_grab(mem, 1);
+            s->sel = 2;
+            s->lit = 2;
+            xf_check(s);
+            s->dirty = 1;
+        } else if (s->xf_ok) {
+            int px = x - XF_X0;
+            int range = XF_X1 - XF_X0;
+            int pos = px * 1000 / (range > 1 ? range : 1);
+            if (pos < 0) pos = 0;
+            if (pos > 1000) pos = 1000;
+            s->xf_drag = 1;
+            xf_apply(s, pos);
+            s->dirty = 1;
+        }
     }
+}
+
+static void mp_move(uint8_t *w, const int32_t *pt)
+{
+    struct macro_state *s = of(w);
+    if (!s->xf_drag || !s->xf_ok)
+        return;
+    int x = pt[0];
+    int px = x - XF_X0;
+    int range = XF_X1 - XF_X0;
+    int pos = px * 1000 / (range > 1 ? range : 1);
+    if (pos < 0) pos = 0;
+    if (pos > 1000) pos = 1000;
+    xf_apply(s, pos);
+    s->dirty = 1;
 }
 
 static void mp_up(uint8_t *w)
 {
     struct macro_state *s = of(w);
+    if (s->xf_drag) {
+        s->xf_drag = 0;
+        s->dirty = 1;
+    }
     if (s->lit) {
         s->lit = 0;
         s->dirty = 1;
@@ -227,12 +353,11 @@ static void mp_up(uint8_t *w)
 static void nothing(void) {}
 static int yes(void) { return 1; }
 
-/* the widget's own methods over stock's base widget (0x080f0a38 read from a container's table: same slots) */
 #define STOCK(a) ((const void *)FN(a))
 static const void *const mp_vtable[18] = {
-    (const void *)nothing, (const void *)mp_draw, (const void *)nothing, STOCK(0x080aebaa),       /* tick, draw, -, inside? */
-    (const void *)mp_down, (const void *)nothing, (const void *)mp_up, (const void *)yes,         /* down, move, up, takes touch */
-    STOCK(0x080a3714), STOCK(0x080a3316), STOCK(0x080aeb5e), STOCK(0x080a331a),                   /* rect, id, find, hide */
+    (const void *)nothing, (const void *)mp_draw, (const void *)nothing, STOCK(0x080aebaa),
+    (const void *)mp_down, (const void *)mp_move, (const void *)mp_up, (const void *)yes,
+    STOCK(0x080a3714), STOCK(0x080a3316), STOCK(0x080aeb5e), STOCK(0x080a331a),
     STOCK(0x080aec04), STOCK(0x080a3320), (const void *)nothing, (const void *)nothing,
     (const void *)nothing, (const void *)nothing,
 };
@@ -266,6 +391,7 @@ static void show(struct macro_state *s, uint8_t *view, int on)
     me[W_HIDDEN] = !on;
     s->shown = (uint8_t)on;
     s->list = s->lit = 0;
+    s->xf_drag = 0;
     s->dirty = (uint8_t)on;
     redraw_all();
 }
@@ -287,11 +413,21 @@ void mp_tick_b2(uint8_t *mem, uint8_t *view, uint8_t *flags)
         strip_front(view, me);
         s->view = view;
     }
-    if (now - s->seen_ms > SEEN_MS && s->shown)      /* EQ again after another screen: EQ first, as stock */
+    if (now - s->seen_ms > SEEN_MS && s->shown)
         s->open = 0;
     s->seen_ms = now;
     if (s->open != s->shown)
         show(s, view, s->open);
+    if (s->shown && s->run && !s->xf_drag) {
+        int target = s->sel == 1 ? 0 : 1000;
+        int pos = s->xf_from + (int)((float)(target - s->xf_from) * s->pos);
+        if (pos < 0) pos = 0;
+        if (pos > 1000) pos = 1000;
+        s->xfade = (int16_t)pos;
+        if (s->pos >= 1.0f)
+            s->xfade = (int16_t)target;
+        flags[1] = 1;
+    }
     if (s->shown && s->dirty) {
         s->dirty = 0;
         flags[0] = 1;
@@ -309,7 +445,7 @@ int mp_fx_b2(uint8_t *mem, unsigned screen)
     if (screen != SCREEN_EQ || !s->view || strip_now() - s->seen_ms > SEEN_MS)
         return 0;
     if (s->open)
-        return 0;                                    /* on to stock's next screen; the next EQ tick shuts the page */
+        return 0;
     s->open = 1;
     return 1;
 }

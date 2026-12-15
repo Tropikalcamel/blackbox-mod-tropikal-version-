@@ -91,7 +91,7 @@ void macro_feed(uint8_t *engine, uint8_t *mem, uint32_t frames)
 
 static const uint16_t ab_id[MACROS] = {MACRO_AB_IDS};
 
-static int snap(int i, unsigned which)               /* macro i's value in A (0) / B (1), or -1: never grabbed */
+int macro_snap(int i, unsigned which)                /* macro i's value in A (0) / B (1), or -1: never grabbed */
 {
     unsigned p = (unsigned)fw_setting(MIX_CELL, ab_id[i]);
     unsigned v = which & 1 ? p / MACRO_AB_B : p % MACRO_AB_B;
@@ -114,7 +114,7 @@ void macro_grab(uint8_t *mem, unsigned which)
 {
     (void)mem;
     for (int i = 0; i < MACROS; i++) {
-        int a = snap(i, 0) + 1, b = snap(i, 1) + 1, v = value(i) + 1;
+        int a = macro_snap(i, 0) + 1, b = macro_snap(i, 1) + 1, v = value(i) + 1;
         fw_set(MIX_CELL, ab_id[i], which & 1 ? v * MACRO_AB_B + a : b * MACRO_AB_B + v);
     }
 }
@@ -128,7 +128,7 @@ void macro_recall(uint8_t *mem, unsigned which)
         s->run = 0;
     }
     for (int i = 0; i < MACROS; i++) {
-        int v = snap(i, which);
+        int v = macro_snap(i, which);
         if (v >= 0)
             fw_set(MIX_CELL, feed_id[i], v);
     }
@@ -142,7 +142,7 @@ void macro_morph(uint8_t *mem, unsigned which, float beats)
         return;
     uint32_t pm = irq_off();                         /* the audio task sees all of it or none */
     for (int i = 0; i < MACROS; i++) {
-        int v = snap(i, which);
+        int v = macro_snap(i, which);
         s->to[i] = (int16_t)(v >= 0 ? v : value(i));
     }
     s->beats = beats > MACRO_MIN_BEATS ? beats : MACRO_MIN_BEATS;

@@ -4,7 +4,7 @@ Stock's own EQ view is built by its constructor; the page is reached through the
 through stock's finder (FUN_080aeb5e), the song cell is a real store with stock's get / set, and the page is drawn on two
 layers as the unit does (base, then overlay with colour 0 see-through). Checked: FX on EQ opens it and FX again goes
 to 0x37; BACK; stock's widgets come back as they were; every dial at its place; the group a touch puts on the knobs;
-each knob's macro; the limits; GrabA / GrabB, the A / B list and the switch; Morph / Trns do nothing; without bank 2
+each knob's macro; the limits; GrabA / GrabB, the A / B list and the switch; the crossfader blends A and B; without bank 2
 everything is stock's.    python3 test_macropage.py --pictures   also writes out/preview-macros/page-*.png
 """
 import os
@@ -217,19 +217,34 @@ p.set(P["A"])
 check("GrabA takes the touch", p.touch(40, 220))
 check("...stores A, the knobs stay", p.vals(AB) == [a + 1 for a in P["A"]] and p.vals() == P["A"], p.vals(AB))
 p.set(P["B"])
-p.touch(120, 220)
+p.touch(280, 220)
 check("GrabB stores B, A kept", p.vals(AB) == [(b + 1) * 10000 + a + 1 for a, b in zip(P["A"], P["B"])], p.vals(AB))
 was = (p.vals(), p.vals(AB))
-p.touch(200, 220)
-p.touch(280, 220)
-check("Morph and Trns do nothing in stage 1", (p.vals(), p.vals(AB)) == was)
+p.touch(160, 220)
+mid = p.vals()
+check("crossfader blends A and B", all(min(a, b) <= m <= max(a, b) for a, b, m in zip(P["A"], P["B"], mid))
+      and mid != P["A"] and mid != P["B"] and p.vals(AB) == was[1], (mid, P["A"], P["B"]))
 p.touch(30, 40)
-check("the header button alone changes nothing", p.vals() == P["B"])
+check("the header button alone changes nothing", p.vals() == mid, p.vals())
 p.touch(30, 72)
-check("A in the list: the knobs are at A at once", p.vals() == P["A"], p.vals())
+req_a = struct.unpack("<I", bytes(e.uc.mem_read(MACRO + 4, 4)))[0]
+seen_a = struct.unpack("<I", bytes(e.uc.mem_read(MACRO + 8, 4)))[0]
+to_a = [struct.unpack("<h", bytes(e.uc.mem_read(MACRO + 24 + 2 * i, 2)))[0] for i in range(8)]
+check("A in the list: morph started toward A", req_a != seen_a and to_a == P["A"], (req_a, seen_a, to_a))
+for i, v in enumerate(P["A"]):
+    p.e.w32(ENTRIES + (1 + 2 * i) * 8 + 4, v)
+e.uc.mem_write(MACRO + 12, b"\x00")
+e.w32(MACRO + 8, req_a)
 p.touch(30, 40)
 p.touch(30, 102)
-check("B in the list: the knobs are at B at once", p.vals() == P["B"], p.vals())
+req_b = struct.unpack("<I", bytes(e.uc.mem_read(MACRO + 4, 4)))[0]
+seen_b = struct.unpack("<I", bytes(e.uc.mem_read(MACRO + 8, 4)))[0]
+to_b = [struct.unpack("<h", bytes(e.uc.mem_read(MACRO + 24 + 2 * i, 2)))[0] for i in range(8)]
+check("B in the list: morph started toward B", req_b != seen_b and to_b == P["B"], (req_b, seen_b, to_b))
+for i, v in enumerate(P["B"]):
+    p.e.w32(ENTRIES + (1 + 2 * i) * 8 + 4, v)
+e.uc.mem_write(MACRO + 12, b"\x00")
+e.w32(MACRO + 8, req_b)
 p.touch(30, 40)
 p.touch(200, 150)
 check("a touch beside the list shuts it and does nothing else", p.vals() == P["B"])
@@ -284,9 +299,13 @@ if "--pictures" in sys.argv:
     p.touch(200, 90)
     p.touch(40, 220)
     save("2-right-group")
+    p.set([800, 200, 500, 100, 900, 400, 700, 50])
+    p.touch(280, 220)
+    p.touch(160, 220)
+    save("3-fader-mid")
     p.touch(30, 40)
-    save("3-ab-list")
+    save("4-ab-list")
     p.touch(30, 72)
-    save("4-stock-theme", "Stock")
+    save("5-stock-theme", "Stock")
 print(f"{fails} failed")
 sys.exit(1 if fails else 0)

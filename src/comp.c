@@ -23,6 +23,7 @@
  */
 #include <stdint.h>
 #include "clip.h"
+#include "macro.h"
 #include "mix.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
@@ -77,8 +78,7 @@ void groove_defaults(void *store);
 void seqmod_register(void *table);
 void scales_register(void *table);
 void scales_defaults(void *store);
-void macro_register(void *table);
-void macro_defaults(void *store);
+/* macro_register and macro_defaults: declared in macro.h */
 void master_fx(float bpm, float *l, float *r, int n);
 int master_on(void);
 void lfo_tempo(float bpm);
@@ -113,6 +113,8 @@ void comp_register(void *table, int param, int type, const char *label, int min,
     seqmod_register(table);                                  /* seqmod.c: Ratio N / D on the sequence settings page */
     scales_register(table);                                  /* scales.c: the User scale (stage 2a) */
     macro_register(table);                                   /* macro.c: Macro 1 .. 8 */
+    static const char *const trns_names[5] = {"2 bar", "4 bar", "8 bar", "16 bar", "32 bar"};
+    fw_register_list(table, P_TRNS, "Trns:", trns_names, 5, "macrotrns");   /* macro.h: global A/B crossfade time */
     static const char *const clip_names[CLIP_TYPES] = {"Off", "Clean", "Diode"};
     static const char *const clip_names_none[CLIP_TYPES] = {"Off", "---", "---"};   /* clip.c is in bank 2 (3.3.y) */
     fw_register_list(table, PARAM_CLIPPER, "Clipper:", b2_present() ? clip_names : clip_names_none, CLIP_TYPES, "clipper");
@@ -139,6 +141,7 @@ void comp_defaults(void *store, int param, int value)
     fw_store_add(store, PARAM_CLIP, 300);                    /* +5.4 dB into it once it is switched on */
     fw_store_add(store, PARAM_SHAPE, 800);                   /* mostly hard: rounded over the last fifth */
     fw_store_add(store, PARAM_HP_OUT, 0);                    /* Master: the phones play what stock plays (82 of 96) */
+    fw_store_add(store, P_TRNS, 2);                          /* 8 bar (index 2 of 5): macro A/B crossfade time (83 of 96) */
 }
 
 /* Pad Overdrive is now a different circuit (od.c): its label on the pad page. */

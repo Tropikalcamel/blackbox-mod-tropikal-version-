@@ -37,6 +37,9 @@
 #define MACRO_AB_B     10000
 #define MACRO_AB_MAX   (1001 * MACRO_AB_B + 1001)
 
+/* Trns (transition): auto-crossfade time, global setting (settings.tml). List index 0..4 -> 2/4/8/16/32 bars. */
+#define P_TRNS     0x14b
+
 #define MACRO_MIN  0
 #define MACRO_MAX  1000        /* 100.0 % */
 #define MACRO_DEF  0
@@ -64,7 +67,7 @@ void macro_defaults(void *store);              /* macro.c, bank 1: from mix_cell
 
 /*
  * Snapshots A / B: the 8 macro values, nothing else, kept in the song cell (MACRO_AB_IDS). Stage 1: macro_grab and
- * macro_recall, an instant switch. The morph below is written and tested but NOTHING CALLS IT YET (a later stage):
+ * macro_recall, an instant switch. The morph (auto-glide, stage 2) runs when A/B is picked from the header list:
  * every macro glides from where it is to the snapshot's value over the Trns time (beats, at the tempo of the moment). The audio task runs it (macro_feed), so it goes on when the page is closed,
  * and writes the values into the song cell as it goes: the knobs show it, a save keeps where it is.
  *   - a macro changed by anything else during the morph (a knob) leaves it and keeps that value
@@ -96,6 +99,12 @@ struct macro_state {
     uint8_t dirty;               /* draw the page's still part again */
     uint32_t kids;
     int16_t acc[4];              /* knob counts not yet a step */
+    /* crossfader (stage 2, 2026-12-10): manual A/B blend, strip GrabA | fader | GrabB */
+    int16_t xfade;               /* position: 0 = all A, 1000 = all B */
+    uint8_t xf_ok;               /* both A and B grabbed at least once: fader enabled */
+    uint8_t xf_drag;             /* the fader is being dragged */
+    int16_t xf_from;             /* fader position when a morph started (for animation) */
+    uint8_t _r2[2];
 };
 struct macro_page;                              /* macropage2.c */
 _Static_assert(sizeof(struct macro_state) <= MACRO_BYTES, "inside its part of the permanent block (dyn.h DYN_END)");
@@ -106,6 +115,7 @@ struct macro_state *macro_state_of(uint8_t *mem);                  /* made ready
 void macro_grab(uint8_t *mem, unsigned which);                     /* GUI: the knobs as they stand -> A (0) / B (1) */
 void macro_recall(uint8_t *mem, unsigned which);                   /* GUI: the knobs -> A (0) / B (1), at once */
 void macro_morph(uint8_t *mem, unsigned which, float beats);       /* later stage: glide to A (0) / B (1) */
+int macro_snap(int i, unsigned which);                             /* macro2.c: A(0)/B(1) value, -1 if not grabbed */
 
 static inline void macro_stop(uint8_t *mem)                        /* dynmem.c: a preset load is about to start */
 {
@@ -113,6 +123,9 @@ static inline void macro_stop(uint8_t *mem)                        /* dynmem.c: 
     s->seen = s->req;
     s->run = 0;
     s->sel = 0;                                                    /* the next project: no snapshot picked yet */
+    s->xfade = 500;                                                /* the crossfader: centre */
+    s->xf_from = 500;
+    s->xf_ok = 0;
     s->dirty = 1;
 }
 
