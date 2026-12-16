@@ -22,6 +22,7 @@
  */
 #include <stdint.h>
 #include "dyn.h"
+#include "macro.h"
 
 #define FN(a) ((a) | 1u)
 typedef int (*setting_fn)(const void *store, unsigned param);
@@ -126,6 +127,7 @@ int dyn_release(uint8_t *mem)
     volatile struct dyn_state *s = st(mem);
     if (loading())
         return 1;                    /* the request will be rejected as stacked: change nothing */
+    macro_stop(mem);                 /* macro.h: a morph must not write into the project being loaded */
 
     if (s->requests++ == 0 && s->blocks < BOOT_BLOCKS) {   /* the boot's own load: did the last boots die loading? */
         uint32_t mark = LOAD_MARK;

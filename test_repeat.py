@@ -244,6 +244,19 @@ e.call("repeat_tick", ENGINE, BUFS)
 e.uc.hook_del(hook)
 check(f"idle (nothing held): {count['n']} instructions a block (~{count['n'] / N / 101:.3f} %: the SDRAM block lookup)", count["n"] < 600, count["n"])
 
+# bank 2 not live (SEQ 0j: repeat_tick's body is repeat2.c, in bank 2): the stand-in does nothing, and nothing faults
+e.call("repeat_hold", 1)
+down(0)
+run.kw = {}
+e.uc.mem_write(0x2405FFD0, bytes(4))                    # the load meter not up: b2_live() says "not yet"
+got = run(40, 240 * 25 * 20)
+check("bank 2 not live: note repeat sends nothing (and the stand-in returns cleanly)", got == [], got[:3])
+e.meter_up()
+got = run(40, 240 * 25 * 20)
+check("...bank 2 live again: it repeats", any(c == 0x42 for _, c, _, _ in got), got[:3])
+up(0)
+e.call("repeat_hold", 0)
+
 # patches
 
 

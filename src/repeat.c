@@ -34,6 +34,7 @@
  * costs what a tap on that pad costs.
  */
 #include <stdint.h>
+#include "repeat.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -48,6 +49,7 @@ typedef int (*setting_fn)(const void *store, unsigned param);
 #define fw_setting   ((setting_fn)FN(0x08093e9c))
 int64_t *groove_s2t(int64_t *out, uint8_t *clock, uint32_t lo, int32_t hi);   /* groove.c */
 int64_t *groove_t2s(int64_t *out, uint8_t *clock, const int64_t *ticks);
+int b2_live(void);                                                             /* cpu.c */
 uint8_t *master_block(void);                                                   /* master.c */
 
 #define APP          ((const uint8_t *)0x24020088u)
@@ -61,25 +63,8 @@ uint8_t *master_block(void);                                                   /
 #define CLOCK_SYNC   0x2c68                  /* external clock state (FUN_080696d8: param_1[0xb1a]) */
 #define CLOCK_RAW    0x30
 
-#define REPEAT_OFFSET (0x56800u + 0x3c800u)    /* dyn.h's permanent block (SEQ 0m.4: was insert.c's bank tail) */
-#define DIVS 7
-static const uint16_t div_ticks[DIVS] = {960, 480, 320, 240, 160, 120, 80};
 static const char *const div_names[DIVS] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T"};
-#define DIV_DEFAULT 3                         /* 1/16 */
 
-struct rpt_state {
-    uint32_t magic;
-    uint8_t hold;                             /* RPT is held (screen task) */
-    uint8_t div;                              /* index into div_ticks (screen task) */
-    uint16_t held;                            /* pads held while RPT was (screen task) */
-    uint32_t pad_id[16];                      /* each held pad's engine-form id (screen task) */
-    uint16_t live, off_pending;               /* audio task */
-    uint8_t clocked[16];                      /* audio: next[] is in ticks (1) or samples (0) */
-    int64_t next[16];                         /* audio: the next repeat, straight tick or sample */
-    int64_t off_at[16];                       /* audio: the sample of the pending note-off */
-};
-_Static_assert(sizeof(struct rpt_state) <= 0x800, "the insert bank's tail gives note repeat 0x800");
-#define MAGIC 0x52505431u                     /* "RPT1" */
 
 static volatile struct rpt_state *state(void)
 {
@@ -163,119 +148,18 @@ int repeat_held(void)
 
 /* ---- audio task ---- */
 
-struct note_msg {
-    uint8_t cmd, _r[3];
-    uint32_t offset, pad, note, vel;
-    uint16_t on, a5;
-};
-
-static void send(uint8_t *engine, uint8_t cmd, uint32_t pad, int64_t at, int64_t s0, int n)
-{
-    int64_t off = at - s0;
-    struct note_msg m = {cmd, {0, 0, 0}, (uint32_t)(off < 0 ? 0 : off >= n ? n - 1 : off), pad, 0, 0, 1, 0};
-    fw_inbox(engine, &m);
-}
-
-static int64_t sample_of(uint8_t *clock, int64_t tick, int triplet)
-{
-    int64_t s = 0;
-    if (triplet)
-        fw_raw2s(&s, clock + 8, &tick);
-    else
-        groove_t2s(&s, clock, &tick);
-    return s;
-}
-
-static int64_t straight(uint8_t *clock, int64_t sample)
-{
-    int64_t t = 0;
-    groove_s2t(&t, clock, (uint32_t)sample, (int32_t)(sample >> 32));
-    return t;
-}
-
-/* duck_block, before the engine's control tick. engine = the engine (its +0 is the sample clock), bufs[0xb] = frames */
+/* duck_block, before the engine's control tick. engine = the engine (its +0 is the sample clock), bufs[0xb] = frames.
+   SEQ 0j: the body is repeat2.c's, in bank 2 (for room in bank 1); this is its stand-in. Without bank 2 note repeat
+   does nothing (the pads still sound). state() stays here: it initialises the block, and the bank 2 half gets it. */
+void repeat2_tick(volatile struct rpt_state *s, uint8_t *engine, const uint32_t *bufs,
+                  int64_t *(*s2t)(int64_t *, uint8_t *, uint32_t, int32_t), int64_t *(*t2s)(int64_t *, uint8_t *, const int64_t *));   /* repeat2.c */
 void repeat_tick(uint8_t *engine, const uint32_t *bufs)
 {
+    if (!b2_live())
+        return;
     volatile struct rpt_state *s = state();
-    if (!s || !engine || !bufs)
-        return;
-    uint16_t want = s->hold && APP[APP_SCREEN] == SCREEN_PADS ? s->held : 0;
-    if (!want && !s->live && !s->off_pending)
-        return;
-    int n = (int)bufs[0xb];
-    if (n <= 0 || n > 1024)
-        return;
-    int64_t s0 = *(const int64_t *)engine + n, s1 = s0 + n;      /* the block about to be rendered */
-    float bpm = *(const float *)(engine + CLOCK_BPM);
-    if (!(bpm > 10.0f && bpm < 1000.0f))
-        bpm = 120.0f;
-    unsigned d = s->div < DIVS ? s->div : DIV_DEFAULT;
-    int64_t div = div_ticks[d];
-    int triplet = d == 2 || d == 4 || d == 6;
-    int playing = engine[CLOCK_PLAYING] != 0 && engine[CLOCK_SYNC] == 0;
-    int64_t period = (int32_t)(2880000.0f / bpm * (float)div / 960.0f);   /* samples: 60 s x 48 kHz per beat;
-                                                                              32-bit maths (no libgcc here) */
-    if (period < 16)
-        period = 16;
-
-    for (int i = 0; i < 16; i++) {           /* this block's note-offs first */
-        uint16_t bit = (uint16_t)(1u << i);
-        if ((s->off_pending & bit) && s->off_at[i] < s1) {
-            send(engine, 0x43, s->pad_id[i], s->off_at[i], s0, n);
-            s->off_pending = (uint16_t)(s->off_pending & ~bit);
-        }
-    }
-    for (int i = 0; i < 16; i++) {
-        uint16_t bit = (uint16_t)(1u << i);
-        if (!(want & bit)) {
-            s->live = (uint16_t)(s->live & ~bit);   /* let go: its last note-off is already pending */
-            continue;
-        }
-        uint32_t pad = s->pad_id[i];
-        if (!(s->live & bit) || s->clocked[i] != (uint8_t)playing) {
-            int first = !(s->live & bit);
-            s->live = (uint16_t)(s->live | bit);
-            s->clocked[i] = (uint8_t)playing;
-            if (playing) {
-                int64_t t0 = straight(engine, s0);
-                int32_t phase = (int32_t)t0 % (int32_t)div;          /* ticks stay inside int32 for ~150 h */
-                if (phase < 0)
-                    phase += (int32_t)div;
-                s->next[i] = t0 - phase + div;
-                if (first && (phase == 0 || phase * 4 <= div)) {
-                    send(engine, 0x42, pad, s0, s0, n);              /* just after a grid point: now */
-                    s->off_at[i] = s0 + period / 2;
-                    s->off_pending = (uint16_t)(s->off_pending | bit);
-                }
-            } else {
-                s->next[i] = s0;                                    /* stopped: now, then every period */
-            }
-        }
-        if (playing) {
-            for (int k = 0; k < 8; k++) {
-                int64_t at = sample_of(engine, s->next[i], triplet);   /* due by its own SAMPLE: a triplet on the
-                                                                          raw map and a swung 16th both land right */
-                if (at >= s1)
-                    break;
-                if (s->off_pending & bit)                           /* the last one's off first */
-                    send(engine, 0x43, pad, at, s0, n);
-                send(engine, 0x42, pad, at, s0, n);
-                s->off_at[i] = at + period / 2;
-                s->off_pending = (uint16_t)(s->off_pending | bit);
-                s->next[i] += div;
-            }
-        } else {
-            for (int k = 0; k < 8 && s->next[i] < s1; k++) {
-                int64_t at = s->next[i];
-                if (s->off_pending & bit)
-                    send(engine, 0x43, pad, at, s0, n);
-                send(engine, 0x42, pad, at, s0, n);
-                s->off_at[i] = at + period / 2;
-                s->off_pending = (uint16_t)(s->off_pending | bit);
-                s->next[i] += period;
-            }
-        }
-    }
+    if (s)
+        repeat2_tick(s, engine, bufs, groove_s2t, groove_t2s);
 }
 
 /* Replaces the recorder's block tick (bl FUN_08069c38 @0x0805c936): the block start's straight tick, through the

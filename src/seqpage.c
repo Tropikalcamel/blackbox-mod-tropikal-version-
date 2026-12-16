@@ -34,6 +34,7 @@ typedef uint32_t (*ticks_fn)(void);
 
 uint8_t *master_block(void);                      /* master.c */
 int b2_live(void);                                /* cpu.c */
+int mp_title_b2(uint8_t *mem, uint8_t *info, int on_eq);   /* macropage2.c */
 
 #define PRISM_BYTES    0x56800u
 #define SEQPAGE_OFFSET (PRISM_BYTES + 0x42110u)   /* master.c: EXTRA_BYTES gives it 0x2000 */
@@ -46,6 +47,7 @@ _Static_assert(sizeof(struct seqpage) <= 0x2000, "master.c gives seqpage.c 0x200
 #define GUI_ROOT       0x280
 #define GUI_LIST       0x2a040                    /* the settings list view */
 #define ROOT_PAGE      0x34
+#define GUI_EQ         0x8de50                   /* the EQ view: the Macros page lives in it (macropage2.c) */
 
 static struct seqpage *block(void)
 {
@@ -167,6 +169,7 @@ int sp_title(void *model, uint8_t *info)
     struct seqpage *p = live();
     if (p) {
         uint8_t *gui = GUI_PTR, *view = gui ? gui + GUI_LIST : 0;
+        mp_title_b2(master_block(), info, gui && *(uint8_t **)(gui + GUI_ROOT + ROOT_PAGE) == gui + GUI_EQ);   /* macro.h */
         sp_title_b2(p, info, view, p->matrix && view && *(uint8_t **)(gui + GUI_ROOT + ROOT_PAGE) == view);
     }
     if (r)

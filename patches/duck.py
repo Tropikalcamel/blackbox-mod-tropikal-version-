@@ -23,15 +23,15 @@ PATCHES = [
     hook(0x0805A138, 0x08056810, "env_mod_setup"),
     hook(0x08058C34, 0x0805623C, "env_mod_attach"),
     hook(0x0805A8DA, 0x0805623C, "env_mod_attach"),
-    # UI: pad modulation Source list grows from 8 to 16 entries (KEY, LFO2, LFO3, ENV, 4 duck shapes)
+    # UI: pad modulation Source list grows from 8 to 24 entries (KEY, LFO2, LFO3, ENV, 4 duck shapes, MAC1 .. MAC8)
     (0x0808CCC0, word(0x080ECD0C), word(NAMES)),      # parameter registration: names
     (0x080B6964, word(0x080ECD0C), word(NAMES)),      # knob page: names
     (0x0809A69C, word(0x080ECCFC), word(CODES)),      # app: list index -> source code
     (0x080B696C, word(0x080ECCFC), word(CODES)),      # knob page: source code -> list index
     (0x080B7B00, word(0x080ECCFC), word(CODES)),      # modulation screen: source code -> list index
-    (0x0808CB3E, bytes.fromhex("cdf800b0"), bytes.fromhex("10210091")),  # registration count: str fp(8),[sp] -> movs r1,#16; str r1,[sp]
-    (0x080B67CC, bytes.fromhex("082b"), bytes.fromhex("102b")),          # knob page loop: cmp r3,#8 -> #16
-    (0x080B7994, bytes.fromhex("0820"), bytes.fromhex("1020")),          # modulation screen loop: movne r0,#8 -> #16
+    (0x0808CB3E, bytes.fromhex("cdf800b0"), bytes.fromhex("18210091")),  # registration count: str fp(8),[sp] -> movs r1,#24; str r1,[sp] (16 before the macros)
+    (0x080B67CC, bytes.fromhex("082b"), bytes.fromhex("182b")),          # knob page loop: cmp r3,#8 -> #24
+    (0x080B7994, bytes.fromhex("0820"), bytes.fromhex("1820")),          # modulation screen loop: movne r0,#8 -> #24
     # LFO 2 / 3 (src/lfo.c): pad defaults, the pad store's size (64 -> 96 entries; stock uses 59), the tab bar, page 3
     hook(0x0809423C, 0x08093EF6, "lfo_defaults"),
     (0x08093F26, bytes.fromhex("4021"), bytes.fromhex("6021")),

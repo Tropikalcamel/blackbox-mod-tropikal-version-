@@ -53,6 +53,7 @@ typedef void (*key_fn)(uint8_t *app, const uint16_t *msg);
 
 uint8_t *master_block(void);                      /* master.c */
 void pf_set(uint8_t *roll, int mode);             /* pianofold.c: 0 off, 1 notes, 2 scale */
+int mp_back(void);                                /* macropage.c */
 int ks_key(unsigned key);                         /* keystrip.c: BACK / INFO on the Keys screen */
 int song_key(unsigned key);                       /* songstrip.c: BACK / INFO on the Song screen */
 
@@ -361,6 +362,8 @@ void ps_key(uint8_t *app, const uint16_t *msg)
         return;
     }
     if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && (ks_key(msg[0]) || song_key(msg[0])))
+        return;
+    if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && mp_back())  /* macropage.c: Macros page */
         return;
     fw_key(app, msg);
 }

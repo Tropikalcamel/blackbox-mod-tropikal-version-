@@ -8,6 +8,7 @@ normal 0x08040040 word wdg_handler
 normal 0x080414e4 bl cpu_wait
 normal 0x08043e4c bl theme_compose
 normal 0x0804ce74 bl duck_block
+normal 0x08051a86 bl macro_src_thunk
 normal 0x08053506 bl fxret_dly_thunk
 normal 0x08053516 bl fxret_rev_thunk
 normal 0x08053afa bl mix_phones_l
@@ -142,6 +143,7 @@ normal 0x080a30ac bl master_tools_info
 normal 0x080a30b8 bl master_tools_info
 normal 0x080a30c4 bl master_tools_info
 normal 0x080a3220 bl master_back
+normal 0x080a32b2 bl mp_fx
 normal 0x080a32de bl solo_mix_pressed
 normal 0x080a43e0 bl solo_mute_fill
 normal 0x080a43f8 bl solo_mute_fill
@@ -201,6 +203,8 @@ normal 0x080d079c word seq_set
 normal 0x080d07a0 word seq_del
 normal 0x080f0004 word sel_view_tick
 normal 0x080f0660 word rta_graph_draw
+normal 0x080f06bc word mp_tick
+normal 0x080f06f0 word mp_note
 normal 0x080f07ec word fx_screen_child
 normal 0x080f07f0 word fx_screen_msg
 normal 0x080f0e80 word pads_child_msg
@@ -227,6 +231,7 @@ seqmod 0x080414e4 bl cpu_wait
 seqmod 0x08043e4c bl theme_compose
 seqmod 0x0804ce74 bl duck_block
 seqmod 0x0804d040 word seqmod_pgm_case
+seqmod 0x08051a86 bl macro_src_thunk
 seqmod 0x08053506 bl fxret_dly_thunk
 seqmod 0x08053516 bl fxret_rev_thunk
 seqmod 0x08053afa bl mix_phones_l
@@ -392,6 +397,7 @@ seqmod 0x080a30b8 bl master_tools_info
 seqmod 0x080a30c4 bl master_tools_info
 seqmod 0x080a3220 bl master_back
 seqmod 0x080a3292 bl sp_seqs
+seqmod 0x080a32b2 bl mp_fx
 seqmod 0x080a32de bl solo_mix_pressed
 seqmod 0x080a43e0 bl solo_mute_fill
 seqmod 0x080a43f8 bl solo_mute_fill
@@ -465,6 +471,8 @@ seqmod 0x080f0004 word sel_view_tick
 seqmod 0x080f00b4 word sp_list_msg
 seqmod 0x080f00b8 word sp_list_note
 seqmod 0x080f0660 word rta_graph_draw
+seqmod 0x080f06bc word mp_tick
+seqmod 0x080f06f0 word mp_note
 seqmod 0x080f07ec word fx_screen_child
 seqmod 0x080f07f0 word fx_screen_msg
 seqmod 0x080f090c word kc_draw
