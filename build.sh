@@ -43,6 +43,7 @@ CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestandi
 # MEM_DIAG=1: diagnostic only - TOOLS shows the SDRAM pool's free span, its lowest since boot and the last boot's (memdiag.c, bank 2)
 [ "${MEM_DIAG:-0}" = 1 ] && CFLAGS="$CFLAGS -DMEM_DIAG=1"
 # RAM_SHOW=1: TOOLS shows the SDRAM pool (free / heap / permanent, MB) instead of the SD card's free space (cpu.c)
+[ "${TUNE_PROBE:-0}" = 1 ] && CFLAGS="$CFLAGS -DTUNE_PROBE=1"
 [ "${RAM_SHOW:-0}" = 1 ] && CFLAGS="$CFLAGS -DRAM_SHOW=1"
 # SEQPROOF=1: the stage 0c.2 proof (seqproof.c); patch with the extra set `seqproof`
 [ "${SEQPROOF:-0}" = 1 ] && CFLAGS="$CFLAGS -DSEQPROOF=1"

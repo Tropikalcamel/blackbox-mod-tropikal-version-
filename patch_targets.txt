@@ -296,7 +296,9 @@ seqmod 0x0806318e bl fx2_core_thunk
 seqmod 0x08064a94 bl sel_setup
 seqmod 0x08064b2c bl sel_len_b
 seqmod 0x08064c5a bl sel_len_b
+seqmod 0x08065472 bl tune_ratio
 seqmod 0x080655e6 bl mk_spawn
+seqmod 0x080657fe bl tune_ratio
 seqmod 0x08065a9a bl sel_spawn
 seqmod 0x08066622 bl clip_read_b
 seqmod 0x080669d6 bl filter_voice_b

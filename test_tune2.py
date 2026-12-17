@@ -65,8 +65,9 @@ def read_cstr(e, addr, maxlen=256):
     return raw.split(b"\x00", 1)[0].decode("ascii", "replace")
 
 
-def call_ratio(e, r0):
-    e.call("tune2_ratio", MEM, r0 & 0xFFFFFFFF)
+def call_ratio(e, r0, note=None):
+    """r0 = note - root as stock passes it; note = the played note (default: pad root C, 60)."""
+    e.call("tune2_ratio", MEM, r0 & 0xFFFFFFFF, (r0 + 60 if note is None else note) & 0xFFFFFFFF)
     raw = e.uc.reg_read(UC_ARM_REG_S0)
     return struct.unpack("<f", struct.pack("<I", raw))[0]
 
@@ -261,6 +262,17 @@ def main():
     want_e = 2 ** (355 / 1200)
     check("Allami mode applies quarter-tone shift on E (355c)",
           abs(r_e - want_e) < 1e-4, (r_e, want_e))
+
+    # --- 5c. PITCH 0f regression: a multisample zone rooted on D (62). Unit bug 2026-12-17: the correction was picked
+    # by r0 % 12 (pitch class relative to the zone root), so quarter tones landed one key off. Played E (64): r0 = 2,
+    # E's -45 c must apply (155 c in all), not D's 0 c (200 c).
+    r_z = call_ratio(e, 2, 64)
+    want_z = 2 ** (155 / 1200)
+    check("multisample zone root D: E played -> E's correction (155c)", abs(r_z - want_z) < 1e-4, (r_z, want_z))
+    r_z2 = call_ratio(e, 0, 64)       # zone root E (64), E played: r0 = 0, still E's -45 c
+    check("multisample zone root E: E played -> -45c", abs(r_z2 - 2 ** (-45 / 1200)) < 1e-4, r_z2)
+    r_bad = call_ratio(e, 4, -1)      # out-of-range note -> old r0 behaviour
+    check("note out of range falls back to r0 % 12", abs(r_bad - want_e) < 1e-4, r_bad)
 
     # --- 5b. every scale / root of the shipped table: active with the right cents, or the row says n/a ---
     import math

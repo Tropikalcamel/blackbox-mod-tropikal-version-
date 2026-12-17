@@ -54,6 +54,9 @@ static void tune_list_update(struct tune *t)
 {
     t->dyn_names[0] = "Off";
     t->dyn_names[1] = t->allami_na ? "Allami n/a" : "Allami";   /* n/a: no table for this Keys scale and root */
+#ifdef TUNE_PROBE
+    t->dyn_names[1] = t->pr_label;
+#endif
     t->dyn_names[2] = t->scl_loaded ? t->scl_name : "Load SCL";
 
     uint8_t *reg = REGISTRY;
@@ -413,6 +416,31 @@ static unsigned keys_get(unsigned param)
     return (unsigned)fw_setting(st, param);
 }
 
+#ifdef TUNE_PROBE
+static char *pr_num(char *p, int v)
+{
+    char b[8]; int n = 0;
+    if (v < 0) { *p++ = '-'; v = -v; }
+    do { b[n++] = (char)('0' + v % 10); v /= 10; } while (v && n < 7);
+    while (n) *p++ = b[--n];
+    return p;
+}
+/* row text: A<active> P<path> N<note> R<r0> K<nk> S<keys scale>/<loaded> T<keys root>/<loaded> C<count%1000> */
+static void probe_label(struct tune *t)
+{
+    char *p = t->pr_label;
+    *p++ = 'A'; p = pr_num(p, t->active);
+    *p++ = 'P'; p = pr_num(p, t->pr_path);
+    *p++ = 'N'; p = pr_num(p, t->pr_note);
+    *p++ = 'R'; p = pr_num(p, t->pr_r0);
+    *p++ = 'K'; p = pr_num(p, t->pr_nk);
+    *p++ = 'S'; p = pr_num(p, t->pr_poll_scale); *p++ = '/'; p = pr_num(p, t->scale_id);
+    *p++ = 'T'; p = pr_num(p, t->pr_poll_root); *p++ = '/'; p = pr_num(p, t->root_key);
+    *p++ = 'C'; p = pr_num(p, (int)(t->pr_count % 1000u));
+    *p = 0;
+}
+#endif
+
 /* GUI task, every frame (theme.c): ZERO FatFs calls. */
 void tune_poll(uint8_t *mem)
 {
@@ -439,6 +467,11 @@ void tune_poll(uint8_t *mem)
        found 0 and 0, and Allami never had a table). */
     unsigned scale = keys_get(P_KEYS_SCALE);
     unsigned root_key = (keys_get(P_KEYS_ROOT) + 9u) % 12u;
+#ifdef TUNE_PROBE
+    t->pr_poll_scale = (uint8_t)scale;
+    t->pr_poll_root = (uint8_t)root_key;
+    probe_label(t);
+#endif
 
     t->want_mode = (uint8_t)on;
     t->want_scale = (uint8_t)scale;
@@ -524,18 +557,34 @@ void tune_disk_poll(uint8_t *mem)
 }
 
 /* Audio task (scales.c tune_ratio): lockless pitch ratio calculation */
-float tune2_ratio(uint8_t *mem, int r0)
+float tune2_ratio(uint8_t *mem, int r0, int note)
 {
+#ifdef TUNE_PROBE
+    volatile struct tune *t = (volatile struct tune *)(mem + TUNE_OFFSET);
+    if (t->magic == TUNE_MAGIC) {
+        t->pr_count++;
+        t->pr_note = (int16_t)note;
+        t->pr_r0 = (int16_t)r0;
+        t->pr_path = 0;
+    }
+#else
     const volatile struct tune *t = (const volatile struct tune *)(mem + TUNE_OFFSET);
+#endif
     if (t->magic != TUNE_MAGIC || !t->tuning_on || !t->active)
         return fw_stock_ratio(r0);
 
     if (!t->mode) {
         /* Allami: 12-note pre-adjusted cents */
         int rk = (int)t->root_key;
-        int nk = r0 % 12;                    /* the played note's pitch class (the pad's root is C, 60) */
+        /* PITCH 0f: pitch class of the PLAYED note (absolute), not of note - root: a multisample zone's root
+           (e.g. D) made r0 % 12 pick the neighbour key's cents. Out of range -> old behaviour (root C). */
+        int nk = (note >= 0 && note < 128) ? note % 12 : r0 % 12;
         if (nk < 0)
             nk += 12;
+#ifdef TUNE_PROBE
+        t->pr_path = 1;
+        t->pr_nk = (uint8_t)nk;
+#endif
 
         float base = fw_stock_ratio(r0);
         float delta = (float)((int)t->allami_cents[nk] - (nk - rk) * 100);
@@ -546,6 +595,9 @@ float tune2_ratio(uint8_t *mem, int r0)
 
     /* SCL mode: implicit unison 1/1 = 0 cents at degree 0;
        degrees 1..N are in scl_cents[0..N-1] with period = scl_cents[N-1]. */
+#ifdef TUNE_PROBE
+    t->pr_path = 2;
+#endif
     int N = (int)t->note_count;
     if (N < 1 || N > TUNE_MAX_NOTES)
         return fw_stock_ratio(r0);

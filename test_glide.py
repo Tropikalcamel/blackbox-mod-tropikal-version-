@@ -60,7 +60,8 @@ e.stubs[FW_SETTING] = lambda: e.ret(cfg.get(e.arg(1), 0))
 e.stubs[FW_EXP2] = lambda: (sset(2.0 ** sget()), e.ret())[0]
 e.stubs[e.sym["b2_live"] & ~1] = lambda: e.ret(live["b2"])
 e.stubs[e.sym["master_block"] & ~1] = lambda: e.ret(live["mem"])
-e.stubs[e.sym["tune_ratio"] & ~1] = lambda: (tuned.append(e.arg(0)), e.ret(0))[0]
+e.stubs[e.sym["tune_ratio"] & ~1] = lambda: (tuned.append(e.arg(0)), notes.append(e.arg(3)), e.ret(0))[0]
+notes = []
 
 PAD = 0x24060000
 VOICES = [0x24062000 + i * 0x600 for i in range(5)]
@@ -288,6 +289,7 @@ for r, v in ((UC_ARM_REG_R5, VOICES[1]), (UC_ARM_REG_R4, PAD), (UC_ARM_REG_R7, 6
 e.call("glide_start_thunk", 7)                    # r0 = note - root, as stock passes it
 check("glide_start_thunk: slides (r5 voice, r4 pad, r7 note)", off(VOICES[1]) == -7.0, off(VOICES[1]))
 check("glide_start_thunk: tune_ratio is called with r0 unchanged", tuned == [7], tuned)
+check("glide_start_thunk: tune_ratio gets the played note in r3 (PITCH 0f)", notes[-1:] == [67], notes)
 e.uc.mem_write(VOICES[1] + 0xA8 + 0x58, struct.pack("<ff", 0.0, 0.0))     # settled at 67
 voice(VOICES[2])
 pad_voices(VOICES[1], VOICES[2])
@@ -298,6 +300,7 @@ for r, v in ((UC_ARM_REG_R6, VOICES[2]), (UC_ARM_REG_R4, PAD), (UC_ARM_REG_R3, 6
 e.call("glide_retune_thunk", 0xFFFFFFFC)           # r0 = -4
 check("glide_retune_thunk: slides (r6 voice, r4 pad, r3 note)", off(VOICES[2]) == 7.0, off(VOICES[2]))
 check("glide_retune_thunk: tune_ratio gets r0 = -4", tuned == [0xFFFFFFFC], tuned)
+check("glide_retune_thunk: tune_ratio gets the played note in r3 (PITCH 0f)", notes[-1:] == [60], notes)
 e.uc.mem_write(VOICES[4] + 0xA8 + 0x58, struct.pack("<ff", -12.0, 0.0))
 e.uc.reg_write(UC_ARM_REG_R4, VOICES[4])
 sset(0.0)
