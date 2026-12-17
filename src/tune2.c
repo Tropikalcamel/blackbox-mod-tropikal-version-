@@ -3,7 +3,7 @@
  *
  * Task boundaries:
  *  - tune_poll (GUI task): reads settings, updates P_TUNING label, posts requests. ZERO FatFs calls.
- *  - tune_disk_poll (pcmStreamer disk task): ALL FatFs reads (ALLAMI.BIN and .scl files).
+ *  - tune_disk_poll (pcmStreamer disk task): ALL FatFs reads (the .scl files; Allami is in bank 2, allami_data.c).
  *  - tune2_ratio (audio task): lockless read guarded by active + dmb.
  */
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
@@ -19,6 +19,7 @@ typedef float (*ratio_fn)(int semitones);
 #define fw_set_screen    ((set_screen_fn)FN(0x0809eaec))
 #define fw_stock_ratio   ((ratio_fn)FN(0x0805f6b8))
 #define APP_BASE         ((uint8_t *)0x24020088u)
+#define P_KEYS_ROOT      0x8a            /* index 0 = A */
 #define SETTINGS         ((void *)(0x24020088u + 0x8c90u))
 #define APP_SCREEN_OFF   0x8ca4u
 #define APP_FILTER_OFF   0xe990u
@@ -52,7 +53,7 @@ static void zero_fil(FIL *f)
 static void tune_list_update(struct tune *t)
 {
     t->dyn_names[0] = "Off";
-    t->dyn_names[1] = "Allami";
+    t->dyn_names[1] = t->allami_na ? "Allami n/a" : "Allami";   /* n/a: no table for this Keys scale and root */
     t->dyn_names[2] = t->scl_loaded ? t->scl_name : "Load SCL";
 
     uint8_t *reg = REGISTRY;
@@ -63,21 +64,17 @@ static void tune_list_update(struct tune *t)
     __asm__ volatile("dmb" ::: "memory");
 }
 
-/* read n bytes from the SD file at offset; returns 1 on success (pcmStreamer only) */
-static int file_read(const char *path, uint32_t offset, void *buf, unsigned n)
+/* Allami's table is part of bank 2 (allami_data.c, from SCL/ALLAMI.BIN): no card file, no FatFs (3.3 pitch 0a: the card
+   read of /SCL/ALLAMI.BIN failed silently on the unit). Copies n bytes at offset; 1 on success. */
+extern const uint8_t allami_bin[];
+extern const uint32_t allami_bin_len;
+static int table_read(uint32_t offset, void *buf, unsigned n)
 {
-    FIL f;
-    UINT got = 0;
-    zero_fil(&f);
-    if (fw_f_open(&f, path, FA_READ) != FR_OK)
+    if (offset > allami_bin_len || n > allami_bin_len - offset)
         return 0;
-    if (offset && fw_f_lseek(&f, offset) != FR_OK) {
-        fw_f_close(&f);
-        return 0;
-    }
-    int ok = fw_f_read(&f, buf, n, &got) == FR_OK && got == n;
-    fw_f_close(&f);
-    return ok;
+    for (unsigned i = 0; i < n; i++)
+        ((uint8_t *)buf)[i] = allami_bin[offset + i];
+    return 1;
 }
 
 /* parse a .scl text buffer: extract note count N and up to TUNE_MAX_NOTES cent values.
@@ -343,14 +340,14 @@ static int load_scl(struct tune *t)
 static int load_index(struct tune *t)
 {
     uint8_t hdr[TUNE_HDR_SIZE];
-    if (!file_read(TUNE_FILE, 0, hdr, TUNE_HDR_SIZE))
+    if (!table_read(0, hdr, TUNE_HDR_SIZE))
         return 0;
     if (hdr[0] != 'T' || hdr[1] != 'U' || hdr[2] != 'N' || hdr[3] != '1')
         return 0;
     uint16_t count = (uint16_t)(hdr[4] | (hdr[5] << 8));
     if (count != SCALE_SLOTS)
         return 0;
-    if (!file_read(TUNE_FILE, TUNE_HDR_SIZE, t->index, SCALE_SLOTS * 2))
+    if (!table_read(TUNE_HDR_SIZE, t->index, SCALE_SLOTS * 2))
         return 0;
     return 1;
 }
@@ -368,7 +365,7 @@ static int load_cents(struct tune *t, unsigned scale_id, unsigned root_key)
         return 0;
 
     uint16_t root_mask = 0;
-    if (!file_read(TUNE_FILE, off, &root_mask, 2))
+    if (!table_read(off, &root_mask, 2))
         return 0;
 
     if (!(root_mask & (1u << root_key)))
@@ -379,7 +376,7 @@ static int load_cents(struct tune *t, unsigned scale_id, unsigned root_key)
         skip += (root_mask >> k) & 1u;
 
     uint32_t rec_off = (uint32_t)off + 2u + skip * 24u;
-    if (!file_read(TUNE_FILE, rec_off, tmp, 24))
+    if (!table_read(rec_off, tmp, 24))
         return 0;
 
     for (int i = 0; i < 12; i++)
@@ -405,6 +402,17 @@ static void init_struct(struct tune *t)
     t->magic = TUNE_MAGIC;
 }
 
+/* The Keys cell's own settings store: stock's param get (FUN_08099504) maps cell 0x233 to app + 0x3038 and reads it with
+   the plain store lookup (0x08093e9c). Read it directly, and only once the store has entries (it is empty at boot). */
+#define KEYS_STORE       (APP_BASE + 0x3038u)
+static unsigned keys_get(unsigned param)
+{
+    const uint8_t *st = KEYS_STORE;
+    if (!*(const volatile uint32_t *)(st + 4) || !*(const volatile uint16_t *)(st + 0xa))
+        return 0;
+    return (unsigned)fw_setting(st, param);
+}
+
 /* GUI task, every frame (theme.c): ZERO FatFs calls. */
 void tune_poll(uint8_t *mem)
 {
@@ -426,8 +434,11 @@ void tune_poll(uint8_t *mem)
     }
 
     unsigned on = (unsigned)fw_setting(SETTINGS, P_TUNING);
-    unsigned scale = (unsigned)fw_setting(SETTINGS, P_KEYS_SCALE);
-    unsigned root_key = (unsigned)fw_setting(SETTINGS, 0x41) % 12u;
+    /* The Keys scale (0x89) and root (0x8a, index 0 = A) live in the Keys settings' cell 0x233, not in the global store:
+       read them the way keystrip2.c does, through stock's param get (3.3 pitch 0b: this used to read the global store,
+       found 0 and 0, and Allami never had a table). */
+    unsigned scale = keys_get(P_KEYS_SCALE);
+    unsigned root_key = (keys_get(P_KEYS_ROOT) + 9u) % 12u;
 
     t->want_mode = (uint8_t)on;
     t->want_scale = (uint8_t)scale;
@@ -453,6 +464,15 @@ void tune_poll(uint8_t *mem)
     }
 
     /* on == TUNE_ALLAMI */
+    {
+        /* the row says when Allami has nothing for the current Keys scale and root (or its table is bad) */
+        uint8_t na = t->index_state == 2u ||
+                     (t->index_state == 1u && t->scale_id == scale && t->root_key == root_key && !t->allami_valid);
+        if (na != t->allami_na) {
+            t->allami_na = na;
+            t->list_dirty = 1;
+        }
+    }
     if (t->index_state == 1 && t->scale_id == scale && t->root_key == root_key) {
         t->mode = 0;
         __asm__ volatile("dmb" ::: "memory");
@@ -513,7 +533,7 @@ float tune2_ratio(uint8_t *mem, int r0)
     if (!t->mode) {
         /* Allami: 12-note pre-adjusted cents */
         int rk = (int)t->root_key;
-        int nk = (r0 + rk) % 12;
+        int nk = r0 % 12;                    /* the played note's pitch class (the pad's root is C, 60) */
         if (nk < 0)
             nk += 12;
 

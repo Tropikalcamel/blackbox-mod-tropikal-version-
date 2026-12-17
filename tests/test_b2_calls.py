@@ -32,6 +32,7 @@ _G = {
  "Master FX: each of vhs / tapescam / prism returns first without b2_live() or without dyn_block memory": "master_fx",
  "Munchi: munchi.cpp:493 returns first for the bank-2 algorithms unless b2_live()": "munchi_process",
  "asm thunk: bl b2_live, cbz, then dyn_release": "dyn_request_thunk",
+ "glide: b2_live() in the stand-in itself, which tail-calls glide2_*; the else path clears the slide": "glide_pre glide_start",
  "the boot splash asks b2_present() before it draws the bank-2 image": "splash_draw",
  "b2_ok is the pairing check itself: it reads the bank 2 header (data, not a call)": "b2_ok",
 }

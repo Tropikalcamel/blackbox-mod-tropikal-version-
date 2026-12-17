@@ -26,7 +26,6 @@
 
 #define P_TUNING       0x112
 #define TUNE_MAGIC     0x314e5554u  /* "TUN1": struct initialized */
-#define TUNE_FILE      "/SCL/ALLAMI.BIN"
 #define TUNE_SCL_FILE  "/SCL/TUNING.SCL"
 #define TUNE_SCL_DIR   "/SCL"
 
@@ -69,7 +68,8 @@ struct tune {
     volatile uint8_t list_dirty;          /* disk -> GUI: refresh P_TUNING label */
     uint8_t list_taken;                   /* GUI: 1 once dyn_names installed in registry */
     volatile uint8_t browsing;            /* 1 = Screen 8 File Browser is open for *.scl */
-    uint8_t _pad[3];
+    volatile uint8_t allami_na;           /* 1 = Allami has no table for the Keys scale / root (the row says "n/a") */
+    uint8_t _pad[2];
     char     scl_name[TUNE_NAME_MAX];     /* 24 B: display name */
     char     req_path[TUNE_PATH_MAX];     /* 128 B: .scl path to load */
     char     read_buf[TUNE_READ_BUF];     /* 256 B: streaming chunk buffer for pcmStreamer */

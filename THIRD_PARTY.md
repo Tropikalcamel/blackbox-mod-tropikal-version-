@@ -12,6 +12,7 @@ All of it is MIT-licensed, and these notices travel with every copy.
 | TAPESCAM tape / VHS emulation ([charlesvestal/schwung-tapescam](https://github.com/charlesvestal/schwung-tapescam)) | © 2025 Charles Vestal | MIT | `src/tapescam.c` (notice in the file), reference copy and `LICENSE` in `host/tapescam_ref/` |
 | Tempo detector, after Chop Shop (the author's own Ableton Move module, not published) | © 2026 Justin Joe | MIT | ported in `src/tempo_dsp.c` |
 | State-variable filter, after stmlib `dsp/filter.h` (`Svf`) | © 2014 Émilie Gillet | MIT | reimplemented in `src/filter.c` |
+| Glide (pitch slide), after `src/glide.c` of [rfidmusic/synb0x](https://github.com/rfidmusic/synb0x) | © 2026 Justin Joe, © 2026 Tony Trujillo | MIT | `src/glide.c`, `src/glide2.c`, `src/glide_thunk.S`, `test_glide.py` (reworked: other ids, table in Mixer block tail) |
 
 ## Published methods
 

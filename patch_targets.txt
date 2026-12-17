@@ -246,12 +246,14 @@ seqmod 0x080560bc bl read_hq
 seqmod 0x0805619a bl read_normal
 seqmod 0x080561be bl read_normal
 seqmod 0x080561d4 bl read_normal
+seqmod 0x080570b2 bl glide_rate_thunk
 seqmod 0x08057214 bl voice_read_a
+seqmod 0x0805743a bl glide_rate_thunk
 seqmod 0x080574ce bl voice_read_a
 seqmod 0x080575d2 bl voice_read_a
 seqmod 0x08057694 bl voice_read_a
-seqmod 0x0805864c bl tune_ratio
-seqmod 0x0805892a bl tune_ratio
+seqmod 0x0805864c bl glide_retune_thunk
+seqmod 0x0805892a bl glide_start_thunk
 seqmod 0x08058c34 bl env_mod_attach
 seqmod 0x08059966 bl insert_live_a
 seqmod 0x0805999c bl duck_voice_start_a

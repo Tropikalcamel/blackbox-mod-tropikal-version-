@@ -8,11 +8,18 @@
 
     .equ DUCK_BASE, 0x2405ff70
 
-    .macro voice_start name, original
+    .macro voice_start name, original, pre
     .global \name
     .thumb_func
     .type \name, %function
 \name:
+    .ifnb \pre
+    push    {r0-r5, r12, lr}        @ glide.c: is a note of this pad held? (every register, s0-s15 and the stack
+    vpush   {s0-s15}                @ arguments stay as they were)
+    bl      \pre
+    vpop    {s0-s15}
+    pop     {r0-r5, r12, lr}
+    .endif
     push    {r0-r3}
     ldr     r3, =DUCK_BASE
     ldr     r1, [r0, #0x18]         @ pad id: bank << 16 | row << 8 | col
@@ -33,5 +40,5 @@
     .ltorg
     .endm
 
-    voice_start duck_voice_start_a, 0x08058548
+    voice_start duck_voice_start_a, 0x08058548, glide_pre
     voice_start duck_voice_start_b, 0x08065908
