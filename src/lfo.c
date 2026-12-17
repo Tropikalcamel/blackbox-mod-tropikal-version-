@@ -20,6 +20,7 @@
  * (A multisample pad therefore also shows the Pos tab, whose page is empty for it.)
  */
 #include <stdint.h>
+#include "lfo.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -42,15 +43,10 @@ typedef void (*label_fn)(void *widget, const char *text);
 #define P_LFO     0x1a9          /* + 4 * (lfo - 2): Wave, Rate, Trig, Offset; 0x1a9..0x1b0 (0x1b5 is stock's) */
 #define APP_PADS  (0x24020088u + 0x1840u)                /* app pad stores: + row * 0xf0 + col * 0x30 */
 
-enum { W_SAW, W_REVSAW, W_TRI, W_TRIP, W_SINE, W_SINEP, W_SQUARE, W_SQRP, W_RANDOM, W_EXPDN, W_EXPUP, W_DRIFT, WAVES };
 static const char *const wave_names[WAVES] = {"Saw", "RevSaw", "Tri", "Tri+", "Sine", "Sine+", "Square", "Sqr+", "Random",
                                               "ExpDn", "ExpUp", "Drift"};
-#define RATES 15
 static const char *const rate_names[RATES] = {"32 bar", "16 bar", "8 bar", "4 bar", "2 bar", "1 bar", "1/2", "1/2T", "1/4",
                                               "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
-static const float rate_beats[RATES] = {128.0f, 64.0f, 32.0f, 16.0f, 8.0f, 4.0f, 2.0f, 4.0f / 3.0f, 1.0f,
-                                        2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f};
-enum { T_FREE, T_RETRIG, T_ONCE };
 static const char *const trig_names[3] = {"Free", "Retrig", "Once"};
 
 /* ---- settings ---- */
@@ -98,28 +94,6 @@ void lfo_tabs(uint8_t *view, int bar)
 
 /* ---- the engine ---- */
 
-struct lfo {
-    uint32_t pad0;               /* a source is read at pointer + 4 */
-    float value;
-    uint32_t phase;
-    float from, to;              /* Random / Drift: this cycle's value and the next */
-    uint8_t wave, rate, trig, done;
-    uint32_t offset;             /* as phase */
-};
-struct lfo_state {
-    uint32_t magic;
-    float bpm;
-    uint32_t active;             /* bit pad * 2 + k: something is routed from it */
-    uint32_t rng, scan, last;
-    struct lfo l[16][2];
-    struct route {
-        uint16_t target;
-        uint8_t slot, src;       /* src 5 / 6 = routed from LFO 2 / 3, 0 = a free record */
-    } routes[16][8];             /* lfo_route: the pad's slots routed from an LFO */
-    uint16_t full;               /* bit pad: more routes than records, its flags no longer clear */
-};
-_Static_assert(sizeof(struct lfo_state) <= 0x1000, "master.c gives the LFOs 0x1000 bytes");
-#define LFO_MAGIC 0x4c464f73u    /* "LFOs" (3.5.m: slots added; was "LFO2") */
 #define DUCK_TRIGS (*(volatile uint16_t *)(0x2405ff70u + 14))   /* duck_state's spare bytes: a bit per pad, set at voice start */
 
 uint8_t *master_block(void);     /* master.c: the boot-time SDRAM block, or 0 */
@@ -139,46 +113,6 @@ static struct lfo_state *lfo_state(void)
         s->magic = LFO_MAGIC;
     }
     return s;
-}
-
-static inline float l_rnd(uint32_t *s)
-{
-    *s = *s * 1664525u + 1013904223u;
-    return (float)(int32_t)*s * (1.0f / 2147483648.0f);     /* -1 .. 1 */
-}
-
-static inline float l_exp2(float x)
-{
-    if (x < -30.0f)
-        return 0.0f;
-    int i = (int)x - (x < 0.0f);
-    float f = x - (float)i, p = 1.0f + f * (0.6565f + f * 0.3435f);
-    union { float f; uint32_t u; } v;
-    v.u = (uint32_t)(i + 127) << 23;
-    return v.f * p;
-}
-
-static float shape(const struct lfo *l, uint32_t phase)
-{
-    float x = (float)phase * (1.0f / 4294967296.0f), y;     /* 0 .. 1 through the cycle */
-    switch (l->wave) {
-    case W_SAW:    return 2.0f * x - 1.0f;
-    case W_REVSAW: return 1.0f - 2.0f * x;
-    case W_TRI:    return x < 0.5f ? 4.0f * x - 1.0f : 3.0f - 4.0f * x;
-    case W_TRIP:   return x < 0.5f ? 2.0f * x : 2.0f - 2.0f * x;
-    case W_SINE:
-    case W_SINEP:
-        y = (float)(int32_t)phase * (1.0f / 2147483648.0f);
-        y = 4.0f * y * (1.0f - (y < 0.0f ? -y : y));         /* parabola sine, starts at 0 going up */
-        return l->wave == W_SINE ? y : 0.5f + 0.5f * y;
-    case W_SQUARE: return x < 0.5f ? 1.0f : -1.0f;
-    case W_SQRP:   return x < 0.5f ? 1.0f : 0.0f;
-    case W_RANDOM: return l->from;
-    case W_EXPDN:  return l_exp2(-7.2f * x);                 /* 1 -> 0, most of it early */
-    case W_EXPUP:  return l_exp2(-7.2f * (1.0f - x));        /* 0 -> 1, most of it late */
-    case W_DRIFT:  return l->from + (l->to - l->from) * x * x * (3.0f - 2.0f * x);
-    default:       return 0.0f;
-    }
 }
 
 /* comp.c tells us the tempo every block (the master stage is where it is readable). */
@@ -237,57 +171,17 @@ void lfo_route(const uint8_t *pad, unsigned target, unsigned slot, unsigned sour
     s->active &= ~(1u << (p * 2 + (old - 5)));
 }
 
-/* duck_block calls this once per engine block. now: the engine's sample clock. */
+/* duck_block calls this once per engine block. now: the engine's sample clock. 3.5.q: the body is lfo2.c's, in bank 2 (for
+   room in bank 1); this is its stand-in. DUCK_TRIGS is cleared either way. Without bank 2 the LFOs do not move. */
+void lfo2_tick(struct lfo_state *s, uint16_t trigs, uint32_t now);   /* lfo2.c */
+int b2_live(void);                                                  /* cpu.c */
 void lfo_tick(uint32_t now)
 {
-    struct lfo_state *s = lfo_state();
     uint16_t trigs = DUCK_TRIGS;
     DUCK_TRIGS = 0;
-    if (!s)
+    if (!b2_live())
         return;
-    uint32_t step = now - s->last;
-    s->last = now;
-    if (step > 4800u)
-        step = 0;
-    if (!s->active)
-        return;
-    /* settings: one pad's worth per tick (all 16 within 85 ms), so the lookups stay cheap */
-    unsigned q = s->scan++ & 15;
-    const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3) * 0x30u);
-    for (int k = 0; k < 2; k++) {
-        struct lfo *l = &s->l[q][k];
-        unsigned wave = (unsigned)fw_setting(store, P_LFO + 4 * k), rate = (unsigned)fw_setting(store, P_LFO + 4 * k + 1);
-        unsigned trig = (unsigned)fw_setting(store, P_LFO + 4 * k + 2), off = (unsigned)fw_setting(store, P_LFO + 4 * k + 3);
-        l->wave = (uint8_t)(wave < WAVES ? wave : W_SINE);
-        l->rate = (uint8_t)(rate < RATES ? rate : 5);
-        l->trig = (uint8_t)(trig < 3 ? trig : T_FREE);
-        l->offset = (off > 1000 ? 1000u : off) * 4294967u;   /* 1000 -> just under a full turn */
-    }
-    float per_frame = s->bpm * (4294967296.0f / (60.0f * 48000.0f));   /* phase per frame for a one-beat cycle */
-    for (unsigned p = 0; p < 16; p++) {
-        if (!(s->active >> (p * 2) & 3))
-            continue;
-        for (int k = 0; k < 2; k++) {
-            struct lfo *l = &s->l[p][k];
-            if ((trigs >> p & 1) && l->trig != T_FREE) {
-                l->phase = 0;
-                l->done = 0;
-                l->from = l->to;
-                l->to = l_rnd(&s->rng);
-            } else if (!l->done) {
-                uint32_t inc = (uint32_t)(per_frame / rate_beats[l->rate] * (float)step), before = l->phase;
-                l->phase += inc;
-                if (l->phase < before) {                     /* a new cycle */
-                    if (l->trig == T_ONCE) {
-                        l->done = 1;
-                        l->phase = 0xffffffffu;
-                    } else {
-                        l->from = l->to;
-                        l->to = l_rnd(&s->rng);
-                    }
-                }
-            }
-            l->value = shape(l, l->phase + l->offset);       /* Once, finished: the phase stays at the cycle's last point */
-        }
-    }
+    struct lfo_state *s = lfo_state();
+    if (s)
+        lfo2_tick(s, trigs, now);
 }
