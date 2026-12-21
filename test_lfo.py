@@ -58,8 +58,9 @@ e.stub(0x0808C12C, lambda: nums.append((e.arg(1), e.cstr(e.arg(3)), e.r32(e.uc.r
 e.call("lfo_register", 0x24001000)
 WAVES = ["Saw", "RevSaw", "Tri", "Tri+", "Sine", "Sine+", "Square", "Sqr+", "Random", "ExpDn", "ExpUp", "Drift"]
 RATES = ["32 bar", "16 bar", "8 bar", "4 bar", "2 bar", "1 bar", "1/2", "1/2T", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"]
-check("registered per LFO: Wave (12), Rate (15 synced lengths), Trig (Free, Retrig, Once); ids 0x1a9.. and 0x1ad.. (+ Env 2 Loop/Sync)",
-      [(l[0], l[1], l[2]) for l in lists] == [(0x1A9, "2 Wave:", WAVES), (0x1AA, "2 Rate:", RATES), (0x1AB, "2 Trig:", ["Free", "Retrig", "Once"]),
+RATES_LFO2 = RATES + ["20 Hz", "40 Hz", "80 Hz", "160 Hz", "320 Hz", "640 Hz", "1.2 kHz"]
+check("registered per LFO: Wave (12), Rate (LFO2: 22 w/ audio Hz, LFO3: 15 synced), Trig (Free, Retrig, Once); ids 0x1a9.. and 0x1ad.. (+ Env 2 Loop/Sync)",
+      [(l[0], l[1], l[2]) for l in lists] == [(0x1A9, "2 Wave:", WAVES), (0x1AA, "2 Rate:", RATES_LFO2), (0x1AB, "2 Trig:", ["Free", "Retrig", "Once"]),
                                               (0x1AD, "3 Wave:", WAVES), (0x1AE, "3 Rate:", RATES), (0x1AF, "3 Trig:", ["Free", "Retrig", "Once"]),
                                               (0x169, "Loop:", ["Off", "On"]), (0x16A, "Sync:", ["Off", "On"])], lists)
 check("...and Offset 0..100 % (+ Env 2 A/D/S/R)",
@@ -103,8 +104,8 @@ def pick(bar):
     return list(tabs)
 
 
-check("Sample, Clip and Slicer pads (bar 0): get the five-tab bar, fourth tab labelled LFO+", pick(0) == [("label", 0x106D8, "LFO+"), ("bar", 1)], pick(0))
-check("Multisample pad (bar 2): the same", pick(2) == [("label", 0x106D8, "LFO+"), ("bar", 1)], pick(2))
+check("Sample, Clip and Slicer pads (bar 0): get the five-tab bar, fourth tab labelled FX", pick(0) == [("label", 0x106D8, "FX"), ("bar", 1)], pick(0))
+check("Multisample pad (bar 2): the same", pick(2) == [("label", 0x106D8, "FX"), ("bar", 1)], pick(2))
 check("Granular pad (bar 1): its five-tab bar, the fourth tab says Gran again", pick(1) == [("label", 0x106D8, "Gran"), ("bar", 1)], pick(1))
 check("both stock calls that pick the bar go through lfo_tabs", img[0x080B8844 - BASE:0x080B8848 - BASE] != stock[0x080B8844 - BASE:0x080B8848 - BASE] and img[0x080B8BCC - BASE:0x080B8BD0 - BASE] != stock[0x080B8BCC - BASE:0x080B8BD0 - BASE])
 

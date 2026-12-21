@@ -67,8 +67,9 @@ struct env2_state {
     uint8_t ui_open;               /* 1 when Sync|Loop|Env 2|Env 1 strip is open */
     uint8_t ui_env2;               /* 1 when knobs 4..7 show Env 2, 0 = Env 1 */
     uint8_t ui_pad;                /* last pad index shown */
-    uint8_t ui_eligible;           /* 1 if current pad is Sample/Granular/Multi on Page 0 */
-    uint8_t _r[2];
+    uint8_t ui_eligible;           /* 0=none, 1=Env2(p0), 2=LFO(p2), 3=FX(p3) */
+    uint8_t ui_lfo3;               /* 0=LFO 2, 1=LFO 3 on Page 2 */
+    uint8_t ui_ins_type;           /* last P_INS value seen on Page 3 (FX) */
     struct env2_cfg cfg[ENV2_PADS];
     struct env2_voice v[ENV2_PADS][ENV2_VOICES];
     uint8_t btns[5][ENV2_BTN_SZ];  /* 0 = '...', 1..4 = Sync, Loop, Env 2, Env 1 */

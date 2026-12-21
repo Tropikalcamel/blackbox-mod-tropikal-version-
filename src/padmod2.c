@@ -185,6 +185,7 @@ static void popup_close(uint8_t *mem, struct padmod *p, uint8_t *view)
     uint8_t *box = ks->box;
     fw_menu_hide(box, 1);
     fw_remove(view, box);
+    view[W_DIRTY] = 1;
     p->open = 0;                                 /* keep ks->magic intact so Keys only re-attaches ks->box */
 }
 

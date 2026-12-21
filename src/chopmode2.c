@@ -137,7 +137,7 @@ int chop_pages_b2(uint8_t *mem, uint8_t *app, void *ref, void *list, int page)
     if (r)
         mix2_pages(ref, (uint32_t *)list);           /* an Out 4 pad's Output row shows Out 4 */
     uint8_t *cell = fw_cell(app, ref);
-    if (r && page == 0)
+    if (r && (page == 0 || page == 2 || page == 3))
         env2_pages_b2(mem, cell, (uint32_t *)list, page);
     if (r && page == 1 && is_chop(cell)) {
         unsigned before = *(uint32_t *)list;

@@ -46,6 +46,8 @@ _G = {
     "mp_fx mp_tick mp_note mp_back",
  "b2_live() in the mem pointer (songstrip.c): mem = b2_live() ? master_block() : 0, bank 2 only called if mem (reviewed 2026-12-17)":
     "song_tick song_msg song_note song_key song_row_down",
+ "b2_live() directly before env2_mod_sum_b2 call in insert_tick (insert.c) (reviewed 2026-12-21)":
+    "insert_tick",
 }
 ALLOW = {c: why for why, names in _G.items() for c in names.split()}
 

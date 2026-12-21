@@ -176,5 +176,23 @@ bad_args = [a for a in mod_find_args if a[1] > 2 or a[2] < 0x20000000]
 check("fw_mod_find arg order (r2=slot 0..2, r3=out_ptr) & MAC1 modulates Decay (300 + 400*0.5 = 500)",
       len(bad_args) == 0 and dec_mod == 500, (bad_args, dec_mod))
 
+# 7. Regression test (SONG 0n1): env2_pages_b2 on Page 2 (LFO) and Page 3 (FX) with REAL fw_list_clear / fw_list_add
+LIST_BUF = 0x2407A000
+e.uc.mem_write(LIST_BUF, bytes(0x400))
+MEM_BASE = 0xC0300000
+e.uc.mem_map(MEM_BASE, 0xB0000)
+dsp_cfg[0x8B] = 0      # Sample pad
+dsp_cfg[0x1B6] = 1     # Insert = Phaser
+e.call("env2_pages_b2", MEM_BASE, APP_PAD0, LIST_BUF, 2)
+n_p2 = struct.unpack("<I", e.uc.mem_read(LIST_BUF, 4))[0]
+ids_p2 = [struct.unpack("<H", e.uc.mem_read(LIST_BUF + 4 + i * 12, 2))[0] for i in range(n_p2)]
+check("env2_pages_b2 Page 2 (LFO) calls real fw_list_clear/add -> 8 entries (LFO1 + LFO2)",
+      n_p2 == 8 and ids_p2 == [0x8, 0x9, 0xB, 0x8, 0x1A9, 0x1AA, 0x1AB, 0x1AC], (n_p2, [hex(x) for x in ids_p2]))
+e.call("env2_pages_b2", MEM_BASE, APP_PAD0, LIST_BUF, 3)
+n_p3 = struct.unpack("<I", e.uc.mem_read(LIST_BUF, 4))[0]
+ids_p3 = [struct.unpack("<H", e.uc.mem_read(LIST_BUF + 4 + i * 12, 2))[0] for i in range(n_p3)]
+check("env2_pages_b2 Page 3 (FX, Phaser) calls real fw_list_clear/add -> 8 entries",
+      n_p3 == 8 and ids_p3 == [0x1B6, 0x1B7, 0x1B9, 0x1BA, 0x1BB, 0x1BC, 0x1BD, 0x1BE], (n_p3, [hex(x) for x in ids_p3]))
+
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)

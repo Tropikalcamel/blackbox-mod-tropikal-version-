@@ -45,8 +45,9 @@ typedef void (*label_fn)(void *widget, const char *text);
 
 static const char *const wave_names[WAVES] = {"Saw", "RevSaw", "Tri", "Tri+", "Sine", "Sine+", "Square", "Sqr+", "Random",
                                               "ExpDn", "ExpUp", "Drift"};
-static const char *const rate_names[RATES] = {"32 bar", "16 bar", "8 bar", "4 bar", "2 bar", "1 bar", "1/2", "1/2T", "1/4",
-                                              "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+static const char *const rate_names[RATES_LFO2] = {"32 bar", "16 bar", "8 bar", "4 bar", "2 bar", "1 bar", "1/2", "1/2T", "1/4",
+                                                   "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32",
+                                                   "20 Hz", "40 Hz", "80 Hz", "160 Hz", "320 Hz", "640 Hz", "1.2 kHz"};
 static const char *const trig_names[3] = {"Free", "Retrig", "Once"};
 
 /* ---- settings ---- */
@@ -64,7 +65,7 @@ void lfo_register(void *table)
     static const char *const xml[2][4] = {{"lfo2wave", "lfo2rate", "lfo2trig", "lfo2offset"}, {"lfo3wave", "lfo3rate", "lfo3trig", "lfo3offset"}};
     for (int k = 0; k < 2; k++) {
         fw_register_list(table, P_LFO + 4 * k, label[k][0], wave_names, WAVES, xml[k][0]);
-        fw_register_list(table, P_LFO + 4 * k + 1, label[k][1], rate_names, RATES, xml[k][1]);
+        fw_register_list(table, P_LFO + 4 * k + 1, label[k][1], rate_names, k == 0 ? RATES_LFO2 : RATES, xml[k][1]);
         fw_register_list(table, P_LFO + 4 * k + 2, label[k][2], trig_names, 3, xml[k][2]);
         fw_register_num(table, P_LFO + 4 * k + 3, TYPE_PCT, label[k][3], 0, 1000, xml[k][3]);
     }
@@ -93,7 +94,7 @@ void lfo_defaults(void *store, int param, int value)
 void lfo_tabs(uint8_t *view, int bar)
 {
     int ours = bar != 1;         /* 1 = a granular pad, whose fourth tab is its own */
-    fw_label(view + VIEW_TAB_NEW, ours ? "LFO+" : (const char *)0x080cf748 /* "Gran" */);
+    fw_label(view + VIEW_TAB_NEW, ours ? "FX" : (const char *)0x080cf748 /* "Gran" */);
     fw_tabs(view, 1);
 }
 

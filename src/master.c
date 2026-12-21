@@ -442,7 +442,8 @@ unsigned insert_info(uint8_t *app)
             return 0;
         }
         uint16_t sel = ((uint16_t (*)(uint8_t *))FN(0x080b886cu))(view);
-        int can = app[APP_CAN_MOD] || sel == 0x164u || sel == 0x165u || sel == 0x168u;
+        int can = app[APP_CAN_MOD] || sel == 0x164u || sel == 0x165u || sel == 0x168u
+                  || sel == 0x1aau || sel == 0x1aeu || sel == 0x1bau || sel == 0x1beu;
         if (can && padmod_key(0x0cu))
             return 0;
     }

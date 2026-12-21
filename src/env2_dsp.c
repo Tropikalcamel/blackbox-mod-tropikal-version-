@@ -104,6 +104,23 @@ static int mod_param(struct env2_state *s, const void *store, unsigned q, unsign
     return sum < 0 ? 0 : (sum > 1000 ? 1000 : sum);
 }
 
+/* Shared Bank 2 mod-matrix sum (-1..+1 per slot) for LFO 2/3 Rate and Insert Depth/Mix. */
+float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid)
+{
+    if (!mem || !store || !*(const uint32_t *)((const uint8_t *)store + 0x10u))
+        return 0.0f;
+    struct env2_state *s = (struct env2_state *)(mem + ENV2_OFFSET);
+    if (s->magic != ENV2_MAGIC)
+        return 0.0f;
+    struct { int32_t amt; uint16_t src, dst; int16_t slot, _r; } rec;
+    float sum = 0.0f;
+    for (int sl = 0; sl < 3; sl++) {
+        if (fw_mod_find(store, pid, sl, &rec) && rec.amt)
+            sum += (float)rec.amt * 0.001f * read_mod_src(s, q, rec.src);
+    }
+    return sum;
+}
+
 static void refresh_pad_cfg(struct env2_state *s, unsigned q)
 {
     const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);

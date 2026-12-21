@@ -178,6 +178,10 @@ static float knob(const void *store, unsigned param)
     return (float)(v < 0 ? 0 : v > 1000 ? 1000 : v) * 0.001f;
 }
 
+static inline float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
+uint8_t *master_block(void);
+
 /* duck_block calls this once per engine block: one pad's settings per call. */
 void meter_tick(void);          /* meter.c: the meters' fall and liveness, once a block */
 void insert_tick(void)
@@ -229,6 +233,10 @@ void insert_tick(void)
         return;
     }
     p->mix = knob(store, P_INS_MIX);                     /* Phaser and Flanger share this one */
+    if (b2_live() && type != INS_GATE) {
+        uint8_t *mb = master_block();
+        p->mix = clamp01(p->mix + env2_mod_sum_b2(mb, store, q, P_INS_MIX));
+    }
     if (type == INS_GATE) {
         p->mix = 1.0f;                                   /* the Gate does not: the shared Mix comes up at 50 %, which
                                                             left a closed gate only 6 dB down (the first try, "not
@@ -241,6 +249,8 @@ void insert_tick(void)
     } else {
         p->rate = knob(store, P_INS_RATE);
         p->depth = knob(store, P_INS_RATE + 1);
+        if (b2_live())
+            p->depth = clamp01(p->depth + env2_mod_sum_b2(master_block(), store, q, P_INS_RATE + 1));
         p->manual = knob(store, P_INS_RATE + 2);
         p->fb = knob(store, P_INS_RATE + 3);
         p->spread = knob(store, P_INS_RATE + 4);

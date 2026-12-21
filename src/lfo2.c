@@ -13,9 +13,13 @@ typedef int (*setting_fn)(const void *store, unsigned param);
 #define fw_setting       ((setting_fn)FN(0x08093e9c))
 #define P_LFO     0x1a9
 #define APP_PADS  (0x24020088u + 0x1840u)                /* app pad stores: + row * 0xf0 + col * 0x30 */
+#define LFO_OFFSET (0x56800u + 0x37800u)
+
+float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
 
 static const float rate_beats[RATES] = {128.0f, 64.0f, 32.0f, 16.0f, 8.0f, 4.0f, 2.0f, 4.0f / 3.0f, 1.0f,
                                         2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f};
+static const float audio_hz[RATES_LFO2 - RATES] = {20.0f, 40.0f, 80.0f, 160.0f, 320.0f, 640.0f, 1200.0f};
 
 static inline float l_rnd(uint32_t *s)
 {
@@ -74,8 +78,9 @@ void lfo2_tick(struct lfo_state *s, uint16_t trigs, uint32_t now)
         struct lfo *l = &s->l[q][k];
         unsigned wave = (unsigned)fw_setting(store, P_LFO + 4 * k), rate = (unsigned)fw_setting(store, P_LFO + 4 * k + 1);
         unsigned trig = (unsigned)fw_setting(store, P_LFO + 4 * k + 2), off = (unsigned)fw_setting(store, P_LFO + 4 * k + 3);
+        unsigned rmax = (k == 0) ? RATES_LFO2 : RATES;
         l->wave = (uint8_t)(wave < WAVES ? wave : W_SINE);
-        l->rate = (uint8_t)(rate < RATES ? rate : 5);
+        l->rate = (uint8_t)(rate < rmax ? rate : 5);
         l->trig = (uint8_t)(trig < 3 ? trig : T_FREE);
         l->offset = (off > 1000 ? 1000u : off) * 4294967u;   /* 1000 -> just under a full turn */
     }
@@ -91,7 +96,13 @@ void lfo2_tick(struct lfo_state *s, uint16_t trigs, uint32_t now)
                 l->from = l->to;
                 l->to = l_rnd(&s->rng);
             } else if (!l->done) {
-                uint32_t inc = (uint32_t)(per_frame / rate_beats[l->rate] * (float)step), before = l->phase;
+                const void *pstore = (const void *)(APP_PADS + (p >> 2) * 0xf0u + (p & 3) * 0x30u);
+                float rmod = env2_mod_sum_b2((uint8_t *)s - LFO_OFFSET, pstore, p, P_LFO + 4u * (unsigned)k + 1u);
+                float mult = rmod != 0.0f ? l_exp2(rmod * 4.0f) : 1.0f;
+                float phase_per_frame = (k == 0 && l->rate >= RATES)
+                    ? audio_hz[l->rate - RATES] * (4294967296.0f / 48000.0f)
+                    : per_frame / rate_beats[l->rate];
+                uint32_t inc = (uint32_t)(phase_per_frame * mult * (float)step), before = l->phase;
                 l->phase += inc;
                 if (l->phase < before) {                     /* a new cycle */
                     if (l->trig == T_ONCE) {
