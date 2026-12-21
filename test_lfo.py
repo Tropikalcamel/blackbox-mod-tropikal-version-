@@ -57,11 +57,14 @@ e.stub(0x0808C0D8, lambda: lists.append((e.arg(1), e.cstr(e.arg(2)), [e.cstr(e.r
 e.stub(0x0808C12C, lambda: nums.append((e.arg(1), e.cstr(e.arg(3)), e.r32(e.uc.reg_read(UC_ARM_REG_SP)), e.r32(e.uc.reg_read(UC_ARM_REG_SP) + 4), e.cstr(e.r32(e.uc.reg_read(UC_ARM_REG_SP) + 8)))))
 e.call("lfo_register", 0x24001000)
 WAVES = ["Saw", "RevSaw", "Tri", "Tri+", "Sine", "Sine+", "Square", "Sqr+", "Random", "ExpDn", "ExpUp", "Drift"]
-RATES = ["32 bar", "16 bar", "8 bar", "4 bar", "2 bar", "1 bar", "1/2", "1/2T", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"]
-RATES_LFO2 = RATES + ["20 Hz", "40 Hz", "80 Hz", "160 Hz", "320 Hz", "640 Hz", "1.2 kHz"]
-check("registered per LFO: Wave (12), Rate (LFO2: 22 w/ audio Hz, LFO3: 15 synced), Trig (Free, Retrig, Once); ids 0x1a9.. and 0x1ad.. (+ Env 2 Loop/Sync)",
-      [(l[0], l[1], l[2]) for l in lists] == [(0x1A9, "2 Wave:", WAVES), (0x1AA, "2 Rate:", RATES_LFO2), (0x1AB, "2 Trig:", ["Free", "Retrig", "Once"]),
-                                              (0x1AD, "3 Wave:", WAVES), (0x1AE, "3 Rate:", RATES), (0x1AF, "3 Trig:", ["Free", "Retrig", "Once"]),
+RATES = ["32 bar", "16 bar", "8 bar", "4 bar", "2 bar", "1 bar",
+         "1/2.", "1/2", "1/2T", "1/4.", "1/4", "1/4T",
+         "1/8.", "1/8", "1/8T", "1/16.", "1/16", "1/16T",
+         "1/32.", "1/32", "1/32T", "1/64.", "1/64", "1/64T"]
+RATES_TOTAL = RATES + ["20 Hz", "40 Hz", "60 Hz", "80 Hz"]
+check("registered per LFO: Wave (12), Rate (28 w/ dotted + 1/64 + audio Hz), Trig (Free, Retrig, Once); ids 0x1a9.. and 0x1ad.. (+ Env 2 Loop/Sync)",
+      [(l[0], l[1], l[2]) for l in lists] == [(0x1A9, "2 Wave:", WAVES), (0x1AA, "2 Rate:", RATES_TOTAL), (0x1AB, "2 Trig:", ["Free", "Retrig", "Once"]),
+                                              (0x1AD, "3 Wave:", WAVES), (0x1AE, "3 Rate:", RATES_TOTAL), (0x1AF, "3 Trig:", ["Free", "Retrig", "Once"]),
                                               (0x169, "Loop:", ["Off", "On"]), (0x16A, "Sync:", ["Off", "On"])], lists)
 check("...and Offset 0..100 % (+ Env 2 A/D/S/R)",
       [(n[0], n[1], n[2], n[3]) for n in nums] == [(0x1AC, "2 Offset:", 0, 1000), (0x1B0, "3 Offset:", 0, 1000),
@@ -72,7 +75,7 @@ check("14 distinct xml names (8 LFO + 6 Env 2)", len({l[3] for l in lists} | {n[
 e.stub(0x08093EF6, lambda: added.append((e.arg(1), e.arg(2))))
 e.call("lfo_defaults", 0x24073000, 0xDC, 0)
 check("pad defaults: stock's last entry, then LFO 2 = Sine, 1 bar, Free; LFO 3 = Random, 1/4, Retrig",
-      added[:9] == [(0xDC, 0), (0x1A9, 4), (0x1AA, 5), (0x1AB, 0), (0x1AC, 0), (0x1AD, 8), (0x1AE, 8), (0x1AF, 1), (0x1B0, 0)], added)
+      added[:9] == [(0xDC, 0), (0x1A9, 4), (0x1AA, 5), (0x1AB, 0), (0x1AC, 0), (0x1AD, 8), (0x1AE, 10), (0x1AF, 1), (0x1B0, 0)], added)
 check("...then the pad's insert, Transient, Stretch, clip selection, ChopShop, Env 2 (env2.c), and Glide (glide.c)",
       added[9:] == [(0x1B6, 0), (0x1B7, 0), (0x1B8, 0), (0x1B9, 330), (0x1BA, 750), (0x1BB, 500), (0x1BC, 350), (0x1BD, 250), (0x1BE, 500),
                     (0x1C2, 800), (0x1C3, 0), (0x1C4, 0), (0x1C5, 200), (0x1C6, 0), (0x1C7, 0),
@@ -182,7 +185,7 @@ check("...the state is started (magic LFOs) and pad 10's LFO 2 and LFO 3 are mar
 
 def pad_settings(pad, **kw):
     ids = {"wave2": 0x1A9, "rate2": 0x1AA, "trig2": 0x1AB, "off2": 0x1AC, "wave3": 0x1AD, "rate3": 0x1AE, "trig3": 0x1AF, "off3": 0x1B0}
-    vals = dict(wave2=4, rate2=8, trig2=0, off2=0, wave3=8, rate3=8, trig3=1, off3=0)
+    vals = dict(wave2=4, rate2=10, trig2=0, off2=0, wave3=8, rate3=10, trig3=1, off3=0)
     vals.update(kw)
     arr = ARR + 0x100 + pad * 0x80
     e.uc.mem_write(arr, b"".join(struct.pack("<HHI", ids[k], 0, v) for k, v in vals.items()))

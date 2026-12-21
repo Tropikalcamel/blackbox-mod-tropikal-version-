@@ -247,9 +247,10 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
         }
     } else if (page == 2 && fw_setting(cell, P_MODE) != 3) {
         unsigned base = (s->magic == ENV2_MAGIC && s->ui_lfo3) ? P_LFO3_BASE : P_LFO2_BASE;
+        unsigned rate_id = fw_setting(cell, P_LFO_BEAT) ? 0xau : 0x9u;
         fw_list_clear(list);
         fw_list_add(list, 0x8u, fw_setting(cell, 0x8u));
-        fw_list_add(list, 0x9u, fw_setting(cell, 0x9u));
+        fw_list_add(list, rate_id, fw_setting(cell, rate_id));
         fw_list_add(list, 0xbu, fw_setting(cell, 0xbu));
         fw_list_add(list, 0x8u, fw_setting(cell, 0x8u)); /* placeholder slot 3, hidden in tick */
         for (unsigned k = 0; k < 4u; k++)
@@ -333,6 +334,8 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
             if (id == ID_SYNC) {          /* Beat */
                 int cur = fw_setting(store, P_LFO_BEAT) != 0;
                 post_pad_param(view, (void *)store, ref_id, P_LFO_BEAT, !cur);
+                fw_pad_refresh(view);
+                apply_layout(s, view, 2);
             } else if (id == ID_LOOP) {   /* Trig */
                 int cur = fw_setting(store, P_LFO_TRIG) != 0;
                 post_pad_param(view, (void *)store, ref_id, P_LFO_TRIG, !cur);

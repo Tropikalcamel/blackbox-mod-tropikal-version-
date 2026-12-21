@@ -362,7 +362,7 @@ void ps_key(uint8_t *app, const uint16_t *msg)
         p->close = 1;                             /* the GUI task does it on its next frame; the page stays */
         return;
     }
-    if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && (ks_key(msg[0]) || song_key(msg[0]) || (msg[0] == KEY_BACK && padmod_key(KEY_BACK))))
+    if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && (ks_key(msg[0]) || song_key(msg[0])))
         return;
     if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && mp_back())  /* macropage.c: Macros page */
         return;

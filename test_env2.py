@@ -186,8 +186,13 @@ dsp_cfg[0x1B6] = 1     # Insert = Phaser
 e.call("env2_pages_b2", MEM_BASE, APP_PAD0, LIST_BUF, 2)
 n_p2 = struct.unpack("<I", e.uc.mem_read(LIST_BUF, 4))[0]
 ids_p2 = [struct.unpack("<H", e.uc.mem_read(LIST_BUF + 4 + i * 12, 2))[0] for i in range(n_p2)]
-check("env2_pages_b2 Page 2 (LFO) calls real fw_list_clear/add -> 8 entries (LFO1 + LFO2)",
+check("env2_pages_b2 Page 2 (LFO, Beat=0) -> 8 entries with free Rate 0x9",
       n_p2 == 8 and ids_p2 == [0x8, 0x9, 0xB, 0x8, 0x1A9, 0x1AA, 0x1AB, 0x1AC], (n_p2, [hex(x) for x in ids_p2]))
+dsp_cfg[0xC] = 1       # Beat = On
+e.call("env2_pages_b2", MEM_BASE, APP_PAD0, LIST_BUF, 2)
+ids_p2b = [struct.unpack("<H", e.uc.mem_read(LIST_BUF + 4 + i * 12, 2))[0] for i in range(8)]
+check("env2_pages_b2 Page 2 (LFO, Beat=1) -> switches Rate to synced 0xa",
+      ids_p2b[1] == 0xA, [hex(x) for x in ids_p2b])
 e.call("env2_pages_b2", MEM_BASE, APP_PAD0, LIST_BUF, 3)
 n_p3 = struct.unpack("<I", e.uc.mem_read(LIST_BUF, 4))[0]
 ids_p3 = [struct.unpack("<H", e.uc.mem_read(LIST_BUF + 4 + i * 12, 2))[0] for i in range(n_p3)]

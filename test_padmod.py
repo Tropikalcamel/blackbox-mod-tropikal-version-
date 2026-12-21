@@ -107,10 +107,10 @@ def test_unit_logic():
     e.call("padmod2_key", MEM, 0x0C)
     e.call("padmod2_tick", MEM, VIEW)
     assert e.uc.mem_read(MEM + PADMOD_OFF + 8, 1)[0] == 1
-    e.call("padmod2_key", MEM, 0x07)
+    e.call("padmod2_key", MEM, 0x0C)
     assert e.uc.reg_read(ac.UC_ARM_REG_R0) == 1
     e.call("padmod2_tick", MEM, VIEW)
-    assert e.uc.mem_read(MEM + PADMOD_OFF + 8, 1)[0] == 0, "popup did not close on BACK"
+    assert e.uc.mem_read(MEM + PADMOD_OFF + 8, 1)[0] == 0, "popup did not close on second INFO"
 
 
 def test_real_gui_roundtrip():

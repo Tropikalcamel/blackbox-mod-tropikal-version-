@@ -228,10 +228,6 @@ int padmod2_key(uint8_t *mem, unsigned key)
         p->want_info = 1;
         return 1;
     }
-    if (key == 0x07u && p->open) {
-        p->want_back = 1;
-        return 1;
-    }
     return 0;
 }
 

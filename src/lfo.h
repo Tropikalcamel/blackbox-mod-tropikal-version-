@@ -4,8 +4,8 @@
 
 enum { W_SAW, W_REVSAW, W_TRI, W_TRIP, W_SINE, W_SINEP, W_SQUARE, W_SQRP, W_RANDOM, W_EXPDN, W_EXPUP, W_DRIFT, WAVES };
 enum { T_FREE, T_RETRIG, T_ONCE };
-#define RATES 15
-#define RATES_LFO2 22
+#define RATES 24
+#define RATES_TOTAL 28
 
 struct lfo {
     uint32_t pad0;               /* a source is read at pointer + 4 */
