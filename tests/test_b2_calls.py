@@ -35,8 +35,17 @@ _G = {
  "Master FX: each of vhs / tapescam / prism returns first without b2_live() or without dyn_block memory": "master_fx",
  "Munchi: munchi.cpp:493 returns first for the bank-2 algorithms unless b2_live()": "munchi_process",
  "asm thunk: bl b2_live, cbz, then dyn_release": "dyn_request_thunk",
+ "glide: b2_live() in the stand-in itself, which tail-calls glide2_*; the else path clears the slide": "glide_pre glide_start",
+ "lfo: b2_live() in the stand-in itself (lfo.c -> lfo2.c)": "lfo_tick",
  "the boot splash asks b2_present() before it draws the bank-2 image": "splash_draw",
  "b2_ok is the pairing check itself: it reads the bank 2 header (data, not a call)": "b2_ok",
+ "b2_live() in the function itself, reviewed 2026-12-17 (duck's macro_feed call; the Song section/tuning stand-ins; tune_disk_step "
+ "also needs B2_LOOKED and the card found; master_block() before b2_live() only reads memory)": """duck_block song_sec_ticks song_sec_set
+    song_rows_fix song_title_fix tune_ratio tune_disk_step tune_open_browser tune_fb_load""",
+ "b2_live() in the file's live() helper (macropage.c): no pointer, no call, stock path otherwise (reviewed 2026-12-17)":
+    "mp_fx mp_tick mp_note mp_back",
+ "b2_live() in the mem pointer (songstrip.c): mem = b2_live() ? master_block() : 0, bank 2 only called if mem (reviewed 2026-12-17)":
+    "song_tick song_msg song_note song_key song_row_down",
 }
 ALLOW = {c: why for why, names in _G.items() for c in names.split()}
 

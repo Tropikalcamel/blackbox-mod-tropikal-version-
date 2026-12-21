@@ -1,0 +1,17 @@
+# Suites for ./check.sh --fast, on top of CORE (patchtargets, param_ids, id_collisions, tests/test_b2_calls.py).
+# Merged SONG 0l2 + PTCH 0f1: Env 2, PadMod, pianofold, Bank 2 loader, Glide, Tuning/Allami, LFO2.
+test_env2.py
+test_padmod.py
+test_keystrip.py
+test_pianofold.py
+test_cpu.py
+test_tune2.py
+test_glide.py
+test_ratio_sites.py
+test_tune_boot.py
+test_lfo.py
+test_padsetting.py
+test_bank2.py
+test_b2load.py
+test_scales.py
+test_scl_parse.py

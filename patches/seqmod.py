@@ -164,8 +164,15 @@ PATCHES += [
 # The two ratio call sites call FUN_0805f6b8(r0) where r0 = note - root (signed semitones).
 # Redirect to tune_ratio, which calls stock when tuning is off and applies the Allami correction otherwise.
 PATCHES += [
-    (0x0805864C, bl(0x0805864C, 0x0805F6B8), bl(0x0805864C, sym["tune_ratio"])),
-    (0x0805892A, bl(0x0805892A, 0x0805F6B8), bl(0x0805892A, sym["tune_ratio"])),
+    # Glide (glide.c): the same two sites first set the new voice's slide, then go on into tune_ratio
+    (0x0805864C, bl(0x0805864C, 0x0805F6B8), bl(0x0805864C, sym["glide_retune_thunk"])),
+    (0x0805892A, bl(0x0805892A, 0x0805F6B8), bl(0x0805892A, sym["glide_start_thunk"])),
+    # ... and the reader's 2^x every block (looping and one-shot paths): + the slide's offset
+    (0x080570B2, bl(0x080570B2, 0x0805F728), bl(0x080570B2, sym["glide_rate_thunk"])),
+    (0x0805743A, bl(0x0805743A, 0x0805F728), bl(0x0805743A, sym["glide_rate_thunk"])),
+    # PITCH 0e: second engine (Granular, MIDI single-sample) ratio calls, r0 = note - voice+0xb7c (0 -> 60)
+    (0x08065472, bl(0x08065472, 0x0805F6B8), bl(0x08065472, sym["tune_ratio"])),
+    (0x080657FE, bl(0x080657FE, 0x0805F6B8), bl(0x080657FE, sym["tune_ratio"])),
     # SCL File Browser (Screen 8, *.scl): skip WAV audition and intercept Load
     (0x080B3E0A, bl(0x080B3E0A, 0x080A1560), bl(0x080B3E0A, sym["tune_fb_audition"])),
     (0x080B3E26, bl(0x080B3E26, 0x080A1560), bl(0x080B3E26, sym["tune_fb_audition"])),
@@ -186,4 +193,18 @@ PATCHES += [
     (0x0809BB72, bl(0x0809BB72, 0x0809B980), bl(0x0809BB72, sym["song_sec_ticks"])),
     (0x0809FDE8, bl(0x0809FDE8, 0x08093ECC), bl(0x0809FDE8, sym["song_sec_set"])),
     (0x0809FDFA, bl(0x0809FDFA, 0x0804C59C), bl(0x0809FDFA, sym["song_sec_send"])),
+]
+
+# Glide rows on the pad Conf tab, right after Poly Mode (0xa0): patches/filter.py's lists, two more slots each
+# (zero in stock, ids in glide.h). Applied after `filter`, so `old` is filter.py's final.
+P_GLIDE, P_GLIDETIME = 0x16C, 0x16E
+_GL = (P_GLIDE, P_GLIDETIME)
+_SAMPLE = (0xDB, 0xF1, 0x1B6, 0x1C7, 0x93, 0x95, 0x62, 0xA0, 0xC4, 0x6A, 0xD0, 0xF5)
+_SAMPLE_GL = (0xDB, 0xF1, 0x1B6, 0x1C7, 0x93, 0x95, 0x62, 0xA0, *_GL, 0xC4, 0x6A, 0xD0, 0xF5)
+_MULTI = (0xDB, 0xF1, 0x1B6, 0x1C7, 0x93, 0x95, 0x62, 0xA0, 0xF5, 0xC4, 0x6A)
+_MULTI_GL = (0xDB, 0xF1, 0x1B6, 0x1C7, 0x93, 0x95, 0x62, 0xA0, *_GL, 0xF5, 0xC4, 0x6A)
+PATCHES += [
+    (0x080EFD38, struct.pack("<14H", *_SAMPLE, 0, 0), struct.pack("<14H", *_SAMPLE_GL)),      # Sample
+    (0x080EF4C8, struct.pack("<14H", *_SAMPLE, 0, 0), struct.pack("<14H", *_SAMPLE_GL)),      # Sample, empty-pad copy
+    (0x080EFBD0, struct.pack("<13H", *_MULTI, 0, 0), struct.pack("<13H", *_MULTI_GL)),        # Multisample
 ]

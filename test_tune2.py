@@ -28,6 +28,8 @@ ELF = "out/cave.elf"
 MEM = 0xC0000000
 TUNE_OFF = 0x56800 + 0x48110
 TUNE_ADDR = MEM + TUNE_OFF
+DYN_NAMES_OFF = 4 + 212 + 24 + 144      # struct tune (tune.h): dyn_names, then active
+ACTIVE_OFF = DYN_NAMES_OFF + 12
 REGISTRY_PTR = 0x2401F4FC
 REGISTRY_ADDR = 0x24050000
 
@@ -63,8 +65,9 @@ def read_cstr(e, addr, maxlen=256):
     return raw.split(b"\x00", 1)[0].decode("ascii", "replace")
 
 
-def call_ratio(e, r0):
-    e.call("tune2_ratio", MEM, r0 & 0xFFFFFFFF)
+def call_ratio(e, r0, note=None):
+    """r0 = note - root as stock passes it; note = the played note (default: pad root C, 60)."""
+    e.call("tune2_ratio", MEM, r0 & 0xFFFFFFFF, (r0 + 60 if note is None else note) & 0xFFFFFFFF)
     raw = e.uc.reg_read(UC_ARM_REG_S0)
     return struct.unpack("<f", struct.pack("<I", raw))[0]
 
@@ -130,11 +133,33 @@ def main():
     e.stubs[F_LSEEK] = stub_lseek
     e.stubs[F_CLOSE] = stub_close
 
-    cfg = {0x112: 0, 0x89: 23, 0x41: 0}
+    cfg = {0x112: 0, 0x89: 23, 0x8A: 3}   # Keys scale 23 (Rast), root index 3 = C (stock's index 0 = A)
 
     def stub_setting():
         p = e.uc.reg_read(UC_ARM_REG_R1)
         e.ret(cfg.get(p, 0))
+
+    e.stubs[FW_SETTING] = stub_setting
+
+    def stub_param_get():
+        # stock's FUN_08099504(app, ctx, param, out): the Keys scale / root come from the Keys cell 0x233, not the global store
+        ctx = e.uc.reg_read(UC_ARM_REG_R1)
+        assert e.r32(ctx + 4) == 0x233, "Keys settings are read from cell 0x233"
+        e.w32(e.uc.reg_read(UC_ARM_REG_R3), cfg.get(e.uc.reg_read(UC_ARM_REG_R2), 0))
+        e.ret(1)
+
+    # the Keys cell's store (app + 0x3038): tune2.c reads it with the plain store lookup
+    KEYS_STORE = 0x24020088 + 0x3038
+    e.w32(KEYS_STORE + 4, 0x24070000)
+    e.uc.mem_write(KEYS_STORE + 0xA, struct.pack("<H", 2))
+
+    def stub_setting():
+        store = e.uc.reg_read(UC_ARM_REG_R0)
+        p = e.uc.reg_read(UC_ARM_REG_R1)
+        if store != KEYS_STORE and p in (0x89, 0x8A):
+            e.ret(0)          # the global store has no Keys scale / root
+        else:
+            e.ret(cfg.get(p, 0))
 
     e.stubs[FW_SETTING] = stub_setting
 
@@ -144,34 +169,34 @@ def main():
         for s in (23, 25, 28):
             cfg[0x89] = s
             for r in (0, 2, 4):
-                cfg[0x41] = r
+                cfg[0x8a] = (r + 3) % 12
                 e.call("tune_poll", MEM)
     check("GUI tune_poll makes ZERO FatFs calls",
           len(fatfs_calls["open"]) == 0 and fatfs_calls["read"] == 0, fatfs_calls)
 
-    # --- 2. Missing ALLAMI.BIN + missing TUNING.SCL: each tried ONCE, no retry loop ---
+    # --- 2. Allami never touches the card (its table is in bank 2); missing TUNING.SCL tried ONCE, no retry loop ---
     e.uc.mem_write(TUNE_ADDR, b"\x00" * 0x400)
     cfg[0x112] = 0
     e.call("tune_poll", MEM)
     for _ in range(50):
         e.call("tune_disk_poll", MEM)
         e.call("tune_poll", MEM)
-    check("missing ALLAMI.BIN tried exactly once in TUNE_OFF",
-          fatfs_calls["open"] == ["/SCL/ALLAMI.BIN"], fatfs_calls["open"])
+    check("Allami table is in bank 2: no card access in TUNE_OFF",
+          fatfs_calls["open"] == [], fatfs_calls["open"])
 
     cfg[0x112] = 1
     for _ in range(50):
         e.call("tune_poll", MEM)
         e.call("tune_disk_poll", MEM)
-    check("missing ALLAMI.BIN not retried in TUNE_ALLAMI",
-          fatfs_calls["open"] == ["/SCL/ALLAMI.BIN"], fatfs_calls["open"])
+    check("Allami table is in bank 2: no card access in TUNE_ALLAMI",
+          fatfs_calls["open"] == [], fatfs_calls["open"])
 
     cfg[0x112] = 2
     for _ in range(50):
         e.call("tune_poll", MEM)
         e.call("tune_disk_poll", MEM)
     check("missing /SCL/TUNING.SCL tried exactly once (no retry loop)",
-          fatfs_calls["open"] == ["/SCL/ALLAMI.BIN", "/SCL/TUNING.SCL"], fatfs_calls["open"])
+          fatfs_calls["open"] == ["/SCL/TUNING.SCL"], fatfs_calls["open"])
 
     # --- 3. .scl works even when ALLAMI.BIN is missing + Scala degree 0 = 1/1 + period = N-th entry ---
     def load_scl_text(text):
@@ -224,13 +249,12 @@ def main():
           (call_ratio(e, 0), call_ratio(e, 72)))
 
     # --- 5. Allami mode + switching Off <-> Allami <-> SCL with 0 extra f_open calls ---
-    allami_cents = [0, 100, 200, 300, 355, 500, 600, 700, 800, 900, 1000, 1055]
-    files["/SCL/ALLAMI.BIN"] = make_allami_bin(23, 0, allami_cents)
+    # the embedded table (allami_data.c = SCL/ALLAMI.BIN): Rast on C has E at 355 cents
     e.uc.mem_write(TUNE_ADDR, b"\x00" * 0x400)
     fatfs_calls["open"].clear()
     cfg[0x112] = 1
     cfg[0x89] = 23
-    cfg[0x41] = 0
+    cfg[0x8a] = 3
     e.call("tune_poll", MEM)
     e.call("tune_disk_poll", MEM)
     e.call("tune_poll", MEM)
@@ -238,6 +262,56 @@ def main():
     want_e = 2 ** (355 / 1200)
     check("Allami mode applies quarter-tone shift on E (355c)",
           abs(r_e - want_e) < 1e-4, (r_e, want_e))
+
+    # --- 5c. PITCH 0f regression: a multisample zone rooted on D (62). Unit bug 2026-12-17: the correction was picked
+    # by r0 % 12 (pitch class relative to the zone root), so quarter tones landed one key off. Played E (64): r0 = 2,
+    # E's -45 c must apply (155 c in all), not D's 0 c (200 c).
+    r_z = call_ratio(e, 2, 64)
+    want_z = 2 ** (155 / 1200)
+    check("multisample zone root D: E played -> E's correction (155c)", abs(r_z - want_z) < 1e-4, (r_z, want_z))
+    r_z2 = call_ratio(e, 0, 64)       # zone root E (64), E played: r0 = 0, still E's -45 c
+    check("multisample zone root E: E played -> -45c", abs(r_z2 - 2 ** (-45 / 1200)) < 1e-4, r_z2)
+    r_bad = call_ratio(e, 4, -1)      # out-of-range note -> old r0 behaviour
+    check("note out of range falls back to r0 % 12", abs(r_bad - want_e) < 1e-4, r_bad)
+
+    # --- 5b. every scale / root of the shipped table: active with the right cents, or the row says n/a ---
+    import math
+    blob = open("SCL/ALLAMI.BIN", "rb").read()
+    idx = struct.unpack("<106H", blob[8:220])
+    bad, n_ok, n_na = [], 0, 0
+    for sc in range(106):
+        for rk in range(12):
+            rec = None
+            if idx[sc]:
+                m = struct.unpack("<H", blob[idx[sc]:idx[sc] + 2])[0]
+                if m >> rk & 1:
+                    k = bin(m & ((1 << rk) - 1)).count("1")
+                    rec = struct.unpack("<12h", blob[idx[sc] + 2 + 24 * k:idx[sc] + 26 + 24 * k])
+            e.uc.mem_write(TUNE_ADDR, b"\x00" * 0x400)
+            cfg[0x112], cfg[0x89], cfg[0x8a] = 1, sc, (rk + 3) % 12
+            for _ in range(3):
+                e.call("tune_poll", MEM)
+                e.call("tune_disk_poll", MEM)
+            e.call("tune_poll", MEM)
+            active = e.uc.mem_read(TUNE_ADDR + ACTIVE_OFF, 1)[0]
+            label = read_cstr(e, e.r32(TUNE_ADDR + DYN_NAMES_OFF + 4) & 0xFFFFFFFF)
+            if rec is None:
+                n_na += 1
+                if active != 0 or label != "Allami n/a":
+                    bad.append((sc, rk, "no table", active, label))
+                continue
+            n_ok += 1
+            if not active or label != "Allami":
+                bad.append((sc, rk, "table", active, label))
+                continue
+            for r0 in range(12):
+                nk = r0 % 12
+                want = 2 ** ((r0 * 100 + rec[nk] - (nk - rk) * 100) / 1200)
+                got = call_ratio(e, r0)
+                if abs(got / want - 1) > 2e-4:
+                    bad.append((sc, rk, r0, got, want))
+                    break
+    check(f"Allami: {n_ok} scale/root pairs tuned from the table, {n_na} say n/a", not bad and n_ok == 557, (n_ok, bad[:4]))
 
     # Load SCL once, then switch Off <-> Allami <-> SCL repeatedly: 0 extra opens!
     cfg[0x112] = 2

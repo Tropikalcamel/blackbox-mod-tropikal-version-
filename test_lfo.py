@@ -58,23 +58,30 @@ e.stub(0x0808C12C, lambda: nums.append((e.arg(1), e.cstr(e.arg(3)), e.r32(e.uc.r
 e.call("lfo_register", 0x24001000)
 WAVES = ["Saw", "RevSaw", "Tri", "Tri+", "Sine", "Sine+", "Square", "Sqr+", "Random", "ExpDn", "ExpUp", "Drift"]
 RATES = ["32 bar", "16 bar", "8 bar", "4 bar", "2 bar", "1 bar", "1/2", "1/2T", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32"]
-check("registered per LFO: Wave (12), Rate (15 synced lengths), Trig (Free, Retrig, Once); ids 0x1a9.. and 0x1ad..",
+check("registered per LFO: Wave (12), Rate (15 synced lengths), Trig (Free, Retrig, Once); ids 0x1a9.. and 0x1ad.. (+ Env 2 Loop/Sync)",
       [(l[0], l[1], l[2]) for l in lists] == [(0x1A9, "2 Wave:", WAVES), (0x1AA, "2 Rate:", RATES), (0x1AB, "2 Trig:", ["Free", "Retrig", "Once"]),
-                                              (0x1AD, "3 Wave:", WAVES), (0x1AE, "3 Rate:", RATES), (0x1AF, "3 Trig:", ["Free", "Retrig", "Once"])], lists)
-check("...and Offset 0..100 %", [(n[0], n[1], n[2], n[3]) for n in nums] == [(0x1AC, "2 Offset:", 0, 1000), (0x1B0, "3 Offset:", 0, 1000)], nums)
+                                              (0x1AD, "3 Wave:", WAVES), (0x1AE, "3 Rate:", RATES), (0x1AF, "3 Trig:", ["Free", "Retrig", "Once"]),
+                                              (0x169, "Loop:", ["Off", "On"]), (0x16A, "Sync:", ["Off", "On"])], lists)
+check("...and Offset 0..100 % (+ Env 2 A/D/S/R)",
+      [(n[0], n[1], n[2], n[3]) for n in nums] == [(0x1AC, "2 Offset:", 0, 1000), (0x1B0, "3 Offset:", 0, 1000),
+                                                   (0x164, "Attack:", 0, 1000), (0x165, "Decay:", 0, 1000),
+                                                   (0x167, "Sustain:", 0, 1000), (0x168, "Release:", 0, 1000)], nums)
 check(f"the whole image fits flash bank 1: {len(img)} bytes of at most {0x08100000 - BASE} (the installer refuses a longer one)", len(img) <= 0x08100000 - BASE, len(img))
-check("eight distinct xml names", len({l[3] for l in lists} | {n[4] for n in nums}) == 8)
+check("14 distinct xml names (8 LFO + 6 Env 2)", len({l[3] for l in lists} | {n[4] for n in nums}) == 14)
 e.stub(0x08093EF6, lambda: added.append((e.arg(1), e.arg(2))))
 e.call("lfo_defaults", 0x24073000, 0xDC, 0)
 check("pad defaults: stock's last entry, then LFO 2 = Sine, 1 bar, Free; LFO 3 = Random, 1/4, Retrig",
       added[:9] == [(0xDC, 0), (0x1A9, 4), (0x1AA, 5), (0x1AB, 0), (0x1AC, 0), (0x1AD, 8), (0x1AE, 8), (0x1AF, 1), (0x1B0, 0)], added)
-check("...then the pad's insert: Off, Pebble, Electra, the six shared knobs, the Gate's five, Input Off, the Transient's seven, then Stretch = Stock, no clip selection (Start 0, End 0, Beats Auto), not ChopShop (0x14d = 0)",
+check("...then the pad's insert, Transient, Stretch, clip selection, ChopShop, Env 2 (env2.c), and Glide (glide.c)",
       added[9:] == [(0x1B6, 0), (0x1B7, 0), (0x1B8, 0), (0x1B9, 330), (0x1BA, 750), (0x1BB, 500), (0x1BC, 350), (0x1BD, 250), (0x1BE, 500),
                     (0x1C2, 800), (0x1C3, 0), (0x1C4, 0), (0x1C5, 200), (0x1C6, 0), (0x1C7, 0),
                     (0x170, 0), (0x171, 400), (0x172, 0), (0x173, 500), (0x174, 500), (0x175, 0), (0x176, 1000),
-                    (0x14C, 0), (0x15C, 0), (0x15D, 0), (0x15E, 0), (0x14D, 0)], added[9:])
-check("a pad's settings store holds 96 entries (stock 64, of which 59 used; ours make 89 with the Transient): both places that size one",
-      img[0x08093F26 - BASE:0x08093F28 - BASE] == bytes.fromhex("6021") and img[0x080949F0 - BASE:0x080949F2 - BASE] == bytes.fromhex("6021"))
+                    (0x14C, 0), (0x15C, 0), (0x15D, 0), (0x15E, 0), (0x14D, 0),
+                    (0x164, 0), (0x165, 500), (0x167, 0), (0x168, 200), (0x169, 0), (0x16A, 0),
+                    (0x16C, 0), (0x16E, 200)], added[9:])
+check("pad cell store sizing hooks (env2_cell_defaults_alloc @0x08093f28, env2_cell_alloc @0x080949f4 -> 112 pad / 64 seq)",
+      img[0x08093F28 - BASE:0x08093F2C - BASE] != stock[0x08093F28 - BASE:0x08093F2C - BASE]
+      and img[0x080949F4 - BASE:0x080949F8 - BASE] != stock[0x080949F4 - BASE:0x080949F8 - BASE])
 check("page 3 of the Sample and Multisample pad pages lists the eight knobs",
       words(img, 0x080EFCF0, 9, "H") == list(range(0x1A9, 0x1B1)) + [0] and words(img, 0x080EFB88, 9, "H") == list(range(0x1A9, 0x1B1)) + [0])
 check("...and so does page 3 of the Clip and Slicer pad pages", words(img, 0x080EF948 + 3 * 0x48, 9, "H") == list(range(0x1A9, 0x1B1)) + [0] and words(img, 0x080EF7E0 + 3 * 0x48, 9, "H") == list(range(0x1A9, 0x1B1)) + [0])

@@ -26,7 +26,6 @@
 
 #define P_TUNING       0x112
 #define TUNE_MAGIC     0x314e5554u  /* "TUN1": struct initialized */
-#define TUNE_FILE      "/SCL/ALLAMI.BIN"
 #define TUNE_SCL_FILE  "/SCL/TUNING.SCL"
 #define TUNE_SCL_DIR   "/SCL"
 
@@ -69,10 +68,19 @@ struct tune {
     volatile uint8_t list_dirty;          /* disk -> GUI: refresh P_TUNING label */
     uint8_t list_taken;                   /* GUI: 1 once dyn_names installed in registry */
     volatile uint8_t browsing;            /* 1 = Screen 8 File Browser is open for *.scl */
-    uint8_t _pad[3];
+    volatile uint8_t allami_na;           /* 1 = Allami has no table for the Keys scale / root (the row says "n/a") */
+    uint8_t _pad[2];
     char     scl_name[TUNE_NAME_MAX];     /* 24 B: display name */
     char     req_path[TUNE_PATH_MAX];     /* 128 B: .scl path to load */
     char     read_buf[TUNE_READ_BUF];     /* 256 B: streaming chunk buffer for pcmStreamer */
+#ifdef TUNE_PROBE
+    volatile uint32_t pr_count;           /* tune2_ratio calls */
+    volatile int16_t  pr_note, pr_r0;     /* last call's args */
+    volatile uint8_t  pr_path;            /* 0 = early return, 1 = Allami, 2 = SCL */
+    volatile uint8_t  pr_nk;
+    volatile uint8_t  pr_poll_scale, pr_poll_root;   /* what tune_poll read from the Keys store */
+    char     pr_label[32];
+#endif
 };
 _Static_assert(sizeof(struct tune) <= TUNE_BYTES, "dyn.h gives tune 0x400 bytes");
 _Static_assert((__builtin_offsetof(struct tune, dyn_names) & 3u) == 0, "dyn_names must be 4-aligned");
@@ -80,7 +88,7 @@ _Static_assert((__builtin_offsetof(struct tune, req_path) & 3u) == 0, "req_path 
 _Static_assert((__builtin_offsetof(struct tune, read_buf) & 3u) == 0, "read_buf must be 4-aligned");
 
 /* bank 1 (scales.c) */
-float tune_ratio(int r0);
+float tune_ratio(int r0, int r1, int r2, int note);   /* r3 = played note (absolute), r1/r2 unused */
 void tune_register(void *table);
 void tune_defaults(void *store);
 void tune_disk_step(void);
@@ -89,7 +97,7 @@ void tune_fb_audition(uint8_t *app, const char *path, int flag);
 void tune_fb_load(uint8_t *app, const char *path, void *cell_ref, int load_all);
 
 /* bank 2 (tune2.c) */
-float tune2_ratio(uint8_t *mem, int r0);
+float tune2_ratio(uint8_t *mem, int r0, int note);
 void tune_poll(uint8_t *mem);
 void tune_disk_poll(uint8_t *mem);
 void tune2_open_browser(uint8_t *mem, uint8_t *app);

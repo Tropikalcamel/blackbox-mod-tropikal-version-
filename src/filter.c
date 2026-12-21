@@ -6,6 +6,7 @@
  */
 #include <stdint.h>
 #include "filter.h"
+#include "glide.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -52,6 +53,7 @@ void interp_register(void *table, int param, const char *label, const char *cons
     (void)names;
     (void)count;
     fw_register_list(table, param, "Fidelity:", b2_present() ? interp_names : interp_names_none, INTERPS, xml);
+    glide_register(table);       /* glide.c: pad Glide / Glide Time (ids and rows in glide.h) */
 }
 
 /* The pad's machine, from bank 2 (0 = none: stock reads and filters the voice) */
@@ -230,6 +232,7 @@ int pad_machine_mode(const uint8_t *pad)
 #endif
 void filter_process(uint8_t *obj, void *buf, const uint8_t *pad)
 {
+    glide_advance(obj, fw_buf_frames(buf));              /* the voice's pitch slide (glide.c), once per block */
     if (!b2_live()) {
         fw_filter(obj, buf);     /* filter_dsp.c is in bank 2: stock's filter without it */
         return;

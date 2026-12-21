@@ -13,7 +13,7 @@ mkdir -p out out/obj
 
 # The files that live in bank 2. Leaf DSP only: nothing the engine reaches before bank 2 has been checked, and
 # nothing holding state that bank 1 needs at boot.
-BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2 chop clipsel2 strip2 keystrip2 seqpage2 arp od_dsp dynmem scales2 mix2 chopmode2 tune2 songstrip2 macro2 macropage2 repeat2 pianofold2 env2_dsp env2_ui padmod2"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
+BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2 chop clipsel2 strip2 keystrip2 seqpage2 arp od_dsp dynmem scales2 mix2 chopmode2 tune2 songstrip2 macro2 macropage2 repeat2 pianofold2 env2_dsp env2_ui padmod2 glide2 allami_data lfo2"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
 # BANK 2 IS FOR LEAF DSP ONLY. A function the firmware reaches through a patched call site must stay in bank 1,
 # or a bad bank 2 faults before anything can check it - which is how 3.2.m's first cut would have boot-looped.
 # munchi.o holds munchi_process, munchi_register, munchi_list and fx_screen_msg, all hooks, so it stays in bank 1;
@@ -25,7 +25,7 @@ BANK2_OBJS="out/munchi_dsp.o"
 # One id for both banks in a build, so bank 1 can tell a matching bank 2 from a stale one. It is a hash of the
 # bank 2 sources and the flags, NOT a timestamp: identical code has to give an identical id, or reflashing an
 # older image would need bank 2 reprogrammed even though the payload up there is already right.
-B2_ID=$(for b in $BANK2_SRCS; do cat "src/$b.c"; done | cat - src/munchi_dsp.cpp src/b2head.c src/strip.c src/strip.h src/keystrip.h src/seqpage.h src/seqmod.h src/dyn.h src/scales.h src/tune.h src/keys_scales.inc src/mix.h src/songstrip.h src/font8x12.inc src/macro.h src/repeat.h | shasum -a 256 | cut -c1-8 | awk '{printf "0x%s", $1}')
+B2_ID=$(for b in $BANK2_SRCS; do cat "src/$b.c"; done | cat - src/munchi_dsp.cpp src/b2head.c src/strip.c src/strip.h src/keystrip.h src/seqpage.h src/seqmod.h src/dyn.h src/scales.h src/tune.h src/keys_scales.inc src/mix.h src/songstrip.h src/font8x12.inc src/macro.h src/repeat.h src/glide.h src/lfo.h | shasum -a 256 | cut -c1-8 | awk '{printf "0x%s", $1}')
 
 CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestanding -nostdlib -fno-builtin -Wall -Wextra -Werror -DB2_ID=$B2_ID -DB2LOAD_WRITE=${B2LOAD_WRITE:-1}"
 
@@ -43,6 +43,7 @@ CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestandi
 # MEM_DIAG=1: diagnostic only - TOOLS shows the SDRAM pool's free span, its lowest since boot and the last boot's (memdiag.c, bank 2)
 [ "${MEM_DIAG:-0}" = 1 ] && CFLAGS="$CFLAGS -DMEM_DIAG=1"
 # RAM_SHOW=1: TOOLS shows the SDRAM pool (free / heap / permanent, MB) instead of the SD card's free space (cpu.c)
+[ "${TUNE_PROBE:-0}" = 1 ] && CFLAGS="$CFLAGS -DTUNE_PROBE=1"
 [ "${RAM_SHOW:-0}" = 1 ] && CFLAGS="$CFLAGS -DRAM_SHOW=1"
 # SEQPROOF=1: the stage 0c.2 proof (seqproof.c); patch with the extra set `seqproof`
 [ "${SEQPROOF:-0}" = 1 ] && CFLAGS="$CFLAGS -DSEQPROOF=1"

@@ -276,7 +276,7 @@ def poke(r):
     store(pad1, [(0xF8, 0), (0xF9, 3), (0xF8, 1)] + entries(pad1)[:30] + [(0xF9, 200), (0xF8, 7), (0xF9, 9)])
     # the store ends at the first id 0, even before its count
     ent = entries(pad2)
-    store(pad2, ent[:10] + [(0, 5)] + ent[10:])
+    store(pad2, ent[:10] + [(0, 5)] + ent[10:96 - 1])   # the store is full (96 of 96 with Glide): the last default drops out
     # events: every type byte the switch knows and some it does not, extremes of every field
     seq = DATA + 0x3C0
     lst = seq + 0x18
