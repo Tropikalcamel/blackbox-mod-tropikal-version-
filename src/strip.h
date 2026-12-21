@@ -35,6 +35,8 @@
 #define strip_box_current  strip2_box_current
 #define strip_box_open     strip2_box_open
 #define strip_box_show     strip2_box_show
+#define strip_box_8x12     strip2_box_8x12
+#define strip_popup_8x12   strip2_popup_8x12
 #define strip_down         strip2_down
 #define strip_long         strip2_long
 #define strip_double       strip2_double
@@ -98,5 +100,13 @@ int strip_long(const struct tap *t, uint32_t now);         /* on the release: it
 /* on the release: 1 = this is the second tap of a double tap. A third tap starts again (it is not a second
    double tap), so tap, tap, tap = double, then single. */
 int strip_double(struct tap *t, uint32_t now);
+
+#ifdef STRIP_B2
+/* Bank 2 only: apply crisp 8x12 centered bitmap font to a menu's n item labels (0 B Bank 1, 0 B SDRAM). */
+void strip_box_8x12(uint8_t *box, int n);
+/* Bank 2 only: centered (col_w + 8) x (n * row_h + 4) popup inside area using crisp 8x12 labels. */
+void strip_popup_8x12(uint8_t *view, uint8_t *box, const char *const *items, int n, int first_id,
+                      int col_w, int row_h, struct rect area);
+#endif
 
 #endif

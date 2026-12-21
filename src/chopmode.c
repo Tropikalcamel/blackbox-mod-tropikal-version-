@@ -145,8 +145,9 @@ static void run_type(int q, int chop)                /* P_CHOP -> chop.c: 2..6 B
 
 /* The app's set handler for message 0x6e (BL @0x080a1be6): the Mode list positions, our rows, Out 4's Output.
    Bank 2 (chopmode2.c) since SEQ 0o; without it, only the Mode list's positions (ChopShop is a plain Slicer then). */
+uint8_t *master_block(void);
 int chop_set_b2(struct str_bank *b, uint8_t *app, void *ref, int id, int value, int extra);
-int chop_pages_b2(uint8_t *app, void *ref, void *list, int page);
+int chop_pages_b2(uint8_t *mem, uint8_t *app, void *ref, void *list, int page);
 
 int chop_set(uint8_t *app, void *ref, int id, int value, int extra)
 {
@@ -172,7 +173,7 @@ int chop_show_pad(uint8_t *popup, int mode, int a, int b)
    pad's Output row. Bank 2 (chopmode2.c) since SEQ 0o. */
 int chop_pages(uint8_t *app, void *ref, void *list, int page)
 {
-    return b2_live() ? chop_pages_b2(app, ref, list, page) : fw_pages(app, ref, list, page);
+    return b2_live() ? chop_pages_b2(master_block(), app, ref, list, page) : fw_pages(app, ref, list, page);
 }
 
 /* The pad view's per-frame tick (its vtable slot 0, 0x080f1284; Waveform's twin is sel_view_tick): on the POS page,
@@ -187,6 +188,9 @@ int chop_pages(uint8_t *app, void *ref, void *list, int page)
 #define ROW_KNOB     0x38
 #define KNOB_TEXT    0x9c
 
+void env2_ui_tick(uint8_t *view);
+void padmod_tick(uint8_t *view);
+
 void chop_view_tick(uint8_t *view, void *flags)
 {
     uint8_t *row;
@@ -194,6 +198,8 @@ void chop_view_tick(uint8_t *view, void *flags)
         char buf[16];
         fw_text_set(row + ROW_KNOB + KNOB_TEXT, chop_roll_text(pad_q(view + VIEW_REF), buf));
     }
+    env2_ui_tick(view);
+    padmod_tick(view);
     fw_view_tick(view, flags);
 }
 

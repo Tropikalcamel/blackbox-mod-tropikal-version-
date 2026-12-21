@@ -32,10 +32,13 @@ typedef void (*attach_fn)(float amount, void *param, void *source, int slot);
 #define fw_attach ((attach_fn)FN(0x0806fcd4))
 
 #define SRC_ENV      1
+#define SRC_ENV2     2            /* env2.c: polyphonic Env 2 (Sample / Granular / Multi-sample) */
 #define SRC_LFO2     5            /* lfo.c: LFO 2 and 3, one per pad; the preset format's "lfo2" / "lfo3" */
 #define SRC_LFO3     6
 void *lfo_source(const uint8_t *pad, int k);
 void lfo_route(const uint8_t *pad, unsigned target, unsigned slot, unsigned source);
+void *env2_source(const uint8_t *pad, const uint8_t *voice);
+void env2_set_pool(const uint8_t *pad);
 #define SRC_VELOCITY 0xd
 #define PAD_LIST     0x4ec
 #define PAD_COUNT    0x54c
@@ -58,9 +61,10 @@ static const struct {
 
 void env_mod_setup(uint8_t *pad, uint8_t *cmd)
 {
+    env2_set_pool(pad);
     uint16_t *source = (uint16_t *)(cmd + 0x14), ours = *source;
     lfo_route(pad, *(uint32_t *)(cmd + 0xc) & 0xffff, *(uint32_t *)(cmd + 0x10) & 0xff, ours);
-    if (ours != SRC_ENV && ours != SRC_LFO2 && ours != SRC_LFO3) {
+    if (ours != SRC_ENV && ours != SRC_ENV2 && ours != SRC_LFO2 && ours != SRC_LFO3) {
         fw_setup(pad, cmd);
         return;
     }
@@ -79,12 +83,15 @@ void env_mod_setup(uint8_t *pad, uint8_t *cmd)
 void env_mod_attach(uint8_t *pad, uint8_t *voice)
 {
     fw_sync(pad, voice);
+    env2_set_pool(pad);
     const struct entry *e = (const struct entry *)(pad + PAD_LIST);
     uint32_t n = *(uint32_t *)(pad + PAD_COUNT);
     for (uint32_t i = 0; i < n && i < 8; i++) {
         void *from;
         if (e[i].source == SRC_ENV)
             from = voice + VOICE_ENV_SOURCE;
+        else if (e[i].source == SRC_ENV2)
+            from = env2_source(pad, voice);
         else if (e[i].source == SRC_LFO2 || e[i].source == SRC_LFO3)
             from = lfo_source(pad, e[i].source - SRC_LFO2);
         else

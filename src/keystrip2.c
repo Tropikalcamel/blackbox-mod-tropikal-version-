@@ -866,6 +866,15 @@ void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
         build(k, view);
     else if (k->view != view)
         move(k, view);
+    uint8_t *bp = *(uint8_t **)(k->box + 0x2cu);
+    if (bp != view || *(int32_t *)(k->box + W_ID) != KS_BOX_ID) {
+        if (bp)
+            fw_remove(bp, k->box);
+        strip_box_at(view, k->box, blank, KS_SHOWN, KS_ROW_ID,
+                     (struct rect){(PAGE_W - BOX_W) / 2, STRIP_H + (PAGE_H - STRIP_H - BOX_H) / 2, BOX_W, BOX_H}, COL_W);
+        *(int32_t *)(k->box + W_ID) = KS_BOX_ID;
+        k->kind = KS_CLOSED;
+    }
     if (keys_cell(view) != k->arp_cell || now - k->seen > 150)
         arp_load(k, keys_cell(view));             /* SEQ 0n: another sequence on Keys, or the page back: its arp */
     k->seen = now;

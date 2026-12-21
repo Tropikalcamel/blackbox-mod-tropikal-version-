@@ -22,7 +22,10 @@ _G = {
     pad_machine ratchet_knob rta_graph_draw rta_tap sel_accel sel_bind_beats sel_bind_bpm sel_bind_end sel_bind_start
     sel_forward sel_knob_text sel_tempo_tick sel_view_tick sel_wave sel_zoom seqmod_arp_keys seqmod_arp_live
     solo_mix_pressed solo_msg solo_mute_fill solo_note solo_set_mode solo_touch_down solo_touch_move
-    stretch_read stretch_tick theme_compose repeat_tick""",
+    stretch_read stretch_tick theme_compose repeat_tick
+    pf_build pf_set pf_tap pf_tick pf_follow pf_refresh pf_pitch pf_menu_add pf_view_msg
+    env2_note_on_a env2_voice_start env2_voice_release env2_voice_tick env2_block_tick env2_ui_tick env2_ui_msg
+    padmod_key padmod_tick padmod_msg padmod_note""",
  "b2_live() in the helper that makes the pointer or state it needs (live() / live_state() / block() / mix_live() / "
  "mix_block() / chop_bank() / stretch_bank()); no pointer, no call": """chop_forget chop_poll chop_request chop_retempo
     chop_roll_text kc_draw kc_press ks_chord_notes message tick mix_phones_l mix_phones_r mix_tap seqmod_launch_time

@@ -423,6 +423,7 @@ void master_back(uint8_t *app, int screen, int a, int b)
  * eight-knob screen on that pad, the way open_page lends it the global cell, and answers 0 so stock does nothing
  * more. Anywhere else it answers what stock was about to read.
  */
+int padmod_key(unsigned key);
 unsigned insert_info(uint8_t *app)
 {
     uint8_t *gui = *(uint8_t *volatile *)GUI_PTR;
@@ -440,6 +441,10 @@ unsigned insert_info(uint8_t *app)
             *cell = keep;
             return 0;
         }
+        uint16_t sel = ((uint16_t (*)(uint8_t *))FN(0x080b886cu))(view);
+        int can = app[APP_CAN_MOD] || sel == 0x164u || sel == 0x165u || sel == 0x168u;
+        if (can && padmod_key(0x0cu))
+            return 0;
     }
     return app[APP_CAN_MOD];
 }
@@ -499,9 +504,9 @@ void master_alloc(int *line, int floats)
     if (perm) {                                              /* each part starts clean, whatever a reset left there */
         static const uint32_t clear[] = {DYN_STATE_OFFSET, LFO_OFFSET, S9_OFFSET, CLIP_OFFSET, DYN_TABLE_OFFSET,
                                          DYN_TABLE_OFFSET + 4, DYN_TABLE_OFFSET + 8, DYN_TABLE_OFFSET + 12,
-                                         0x56800u + 0x3e110u, 0x56800u + 0x3f110u, 0x56800u + 0x41d10u, 0x56800u + 0x42110u, 0x56800u + 0x44110u,
+                                         0x56800u + 0x3e110u, 0x56800u + 0x3f110u, 0x56800u + 0x41d10u, 0x56800u + 0x42110u, 0x56800u + 0x43e00u, 0x56800u + 0x44110u,
                                          0x56800u + 0x46110u, 0x56800u + 0x48110u, 0x56800u + 0x49c10u, 0x56800u + 0x48f10u,
-                                         0x56800u + 0x49b10u};   /* + songstrip, tune.h, scales2.c's magic, mix2.c's (mix.h), macro2.c's (macro.h) */
+                                         0x56800u + 0x49b10u, ENV2_OFFSET};   /* + songstrip, tune.h, scales2.c's magic, mix2.c's (mix.h), macro2.c's (macro.h), env2 */
         for (unsigned i = 0; i < sizeof clear / sizeof clear[0]; i++)
             *(volatile uint32_t *)(mem + clear[i]) = 0;      /* seqmod, pianostrip, seqpage, keystrip, arp, mix: built again */
     }

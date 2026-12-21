@@ -56,6 +56,7 @@ void pf_set(uint8_t *roll, int mode);             /* pianofold.c: 0 off, 1 notes
 int mp_back(void);                                /* macropage.c */
 int ks_key(unsigned key);                         /* keystrip.c: BACK / INFO on the Keys screen */
 int song_key(unsigned key);                       /* songstrip.c: BACK / INFO on the Song screen */
+int padmod_key(unsigned key);                     /* padmod.c: BACK closes Pad Mod popup */
 
 #define PRISM_BYTES   0x56800u
 #define STRIP_OFFSET  (PRISM_BYTES + 0x3f110u)    /* master.c: EXTRA_BYTES gives it 0x3000 */
@@ -361,7 +362,7 @@ void ps_key(uint8_t *app, const uint16_t *msg)
         p->close = 1;                             /* the GUI task does it on its next frame; the page stays */
         return;
     }
-    if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && (ks_key(msg[0]) || song_key(msg[0])))
+    if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && (ks_key(msg[0]) || song_key(msg[0]) || (msg[0] == KEY_BACK && padmod_key(KEY_BACK))))
         return;
     if ((msg[0] == KEY_BACK || msg[0] == KEY_INFO) && mp_back())  /* macropage.c: Macros page */
         return;

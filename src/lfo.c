@@ -57,6 +57,9 @@ static const char *const trig_names[3] = {"Free", "Retrig", "Once"};
 
 void stretch_defaults(void *store);   /* stretch.c: the pad's Stretch model */
 void insert_defaults(void *store);   /* insert.c: the pad's insert effect, nine more */
+void env2_register(void *table);     /* env2.c: polyphonic Env 2 */
+void env2_defaults(void *store);
+void env2_tempo(float bpm);
 
 void lfo_register(void *table)
 {
@@ -68,6 +71,7 @@ void lfo_register(void *table)
         fw_register_list(table, P_LFO + 4 * k + 2, label[k][2], trig_names, 3, xml[k][2]);
         fw_register_num(table, P_LFO + 4 * k + 3, TYPE_PCT, label[k][3], 0, 1000, xml[k][3]);
     }
+    env2_register(table);
 }
 
 /* Replaces the last entry of a pad's default settings (bl FUN_08093ef6 @0x0809423c, "0xdc = 0"): ours follow it.
@@ -80,6 +84,7 @@ void lfo_defaults(void *store, int param, int value)
         fw_store_add(store, P_LFO + i, first[i]);
     insert_defaults(store);
     stretch_defaults(store);
+    env2_defaults(store);
 }
 
 /* ---- the tab ---- */
@@ -182,6 +187,7 @@ static float shape(const struct lfo *l, uint32_t phase)
 /* comp.c tells us the tempo every block (the master stage is where it is readable). */
 void lfo_tempo(float bpm)
 {
+    env2_tempo(bpm);
     struct lfo_state *s = lfo_state();
     if (s && bpm > 20.0f)
         s->bpm = bpm;

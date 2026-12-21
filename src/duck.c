@@ -74,6 +74,7 @@ struct duck_state {
 
 /* Replaces the call to the engine's control tick (FUN_08053164). */
 void lfo_tick(uint32_t now);
+void env2_block_tick(uint8_t *engine, uint32_t now);
 void stretch_tick(void);         /* stretch.c: one pad's Stretch setting per block */
 void insert_tick(void);          /* insert.c: one pad's insert settings per block */
 void repeat_tick(uint8_t *engine, const uint32_t *bufs);   /* repeat.c: note repeat's due notes for the coming block */
@@ -148,6 +149,7 @@ int duck_block(uint8_t *engine, void *a, void *b)
     if (b2_live())
         macro_feed(engine, master_block(), step); /* macro2.c: Macro 1 .. 8 into their source objects, the morph (macro.h) */
     lfo_tick(now);
+    env2_block_tick(engine, now);
     insert_tick();
     stretch_tick();
     repeat_tick(engine, (const uint32_t *)a);
@@ -177,12 +179,12 @@ const char *const duck_source_names[24] = {
     (const char *)0x080cea78, /* MODW */ (const char *)0x080cea80, /* MVOL */
     (const char *)0x080cea88, /* MPAN */ (const char *)0x080cea90, /* CC   */
     "ENV",                                       /* envmod.c: the pad's ADSR; ahead of the duck shapes (by request) */
-    "EXP1", "EXP2", "PUMP", "LINR",
+    "EXP1", "ENV2", "PUMP", "LINR",
     "MAC1", "MAC2", "MAC3", "MAC4", "MAC5", "MAC6", "MAC7", "MAC8",     /* macro.h: Macro 1 .. 8 */
 };
 const uint16_t duck_source_codes[24] = {
     0, 0xd, 0xe, 4, 5, 6, 0x19, 0x1a, 0x1c, 0x1d, 0x8000,   /* stock, with key after velocity, lfo2 / lfo3 after the LFO */
     1,                                           /* env1 */
-    0x12, 0x11, 0x10, 0xf,                       /* mod4, mod3, mod2, mod1 */
+    0x12, 2, 0x10, 0xf,                          /* mod4, env2 (replaces EXP2), mod2, mod1 */
     0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1e, 0x1f,   /* Macro 1 .. 8: mod5 .. mod10, macrox, macroy (macro.h) */
 };

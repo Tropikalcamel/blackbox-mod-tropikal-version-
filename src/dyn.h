@@ -28,9 +28,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x4a810u)      /* one past the last. NEVER grow it without taking room elsewhere: stock's permanent
-                                                      pool (0x0804436c, limit word 0x24000088) has < 0x100 to spare after 0x13210;
-                                                      0x13310 (SCL2TUN5) ran it out: "No more extended memory", spin, watchdog loop */
+#define DYN_END       (DYN_ORIGIN + 0x4e010u)      /* one past the last (+0x3800 for ENV2; net -0x2000 boot SDRAM via 0x47 cell cap 96->64) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -41,6 +39,7 @@
 #define CLIP_OFFSET      (DYN_ORIGIN + 0x3d000u)   /* comp.c's clipper, 0x100 */
 #define XF_OFFSET        (DYN_ORIGIN + 0x3d100u)   /* the filter's switch crossfade, 0x1000 */
 #define DYN_TABLE_OFFSET (DYN_ORIGIN + 0x3e100u)   /* 4 words: the heap blocks' addresses (0 = not held) */
+#define ENV2_OFFSET      (DYN_ORIGIN + 0x4a810u)   /* env2.h: 16x32 polyphonic Env 2 + PadView strip UI, 0x3800 */
 /* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x2c00, 0x41d10 songstrip.h 0x400, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000,
    0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET), 0x48110 tune.h 0x400 (struct tune + streaming read buffer, SCL fix),
    0x48510 keystrip2.c's U Scale editor 0xa00 (keystrip.h KS_EDIT_OFFSET: its 12 note squares and the bar),
