@@ -18,4 +18,7 @@ SITES = (
     0x08092E14,   # FUN_08092c58: file command 0x15
 )
 
-PATCHES = [(at, bl(at, WRITER), bl(at, sym["savexml"])) for at in SITES]
+PATCHES = [
+    *[(at, bl(at, WRITER), bl(at, sym["savexml"])) for at in SITES],
+    (0x08096CA8, bl(0x08096CA8, 0x08095EC0), bl(0x08096CA8, sym["savexml_load"])),
+]

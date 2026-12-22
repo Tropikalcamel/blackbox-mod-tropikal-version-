@@ -73,6 +73,8 @@ struct env2_state {
     struct env2_cfg cfg[ENV2_PADS];
     struct env2_voice v[ENV2_PADS][ENV2_VOICES];
     uint8_t btns[5][ENV2_BTN_SZ];  /* 0 = '...', 1..4 = Sync, Loop, Env 2, Env 1 */
+    uint8_t ui_lxr_p2;             /* 0=LXR Page 1 (8 knobs), 1=LXR Page 2 (6 knobs) */
+    uint8_t ui_lxr_on;             /* 1 if last PadView pad was in LXR mode */
 };
 
 /* Bank 1 entry points */

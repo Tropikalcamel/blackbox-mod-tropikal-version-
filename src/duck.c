@@ -157,10 +157,15 @@ int duck_block(uint8_t *engine, void *a, void *b)
 #ifdef CPU_PROF
     uint32_t t1 = CYC;
     int r = fw_process(engine, a, b);
+    if (b2_live())
+        macro_cc_flush_b2(master_block(), (void *)b);
     prof_ctl(t1 - t0, CYC - t1, starts);
     return r;
 #else
-    return fw_process(engine, a, b);
+    int r = fw_process(engine, a, b);
+    if (b2_live())
+        macro_cc_flush_b2(master_block(), (void *)b);
+    return r;
 #endif
 }
 

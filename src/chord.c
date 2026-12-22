@@ -147,7 +147,6 @@ static int shared(unsigned pitch, int except)
 /* SEQ 0n.1: the arp takes Keys keys here, where they leave the Keys page (as note repeat takes its pads): chords and
    Latch then reach it too. seqmod.c -> arp.c (bank 2); 1 = the arp's, nothing sent. */
 int seqmod_arp_keys(int pad, unsigned note, int vel, int a5, int on);
-
 static void key_on(uint8_t *engine, int pad, unsigned note, int a4, int a5)
 {
     if (!seqmod_arp_keys(pad, note, a4, a5, 1))

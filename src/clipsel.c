@@ -25,6 +25,7 @@
  */
 #include <stdint.h>
 #include "stretch.h"
+#include "dyn.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -347,9 +348,12 @@ void sel_bind_end_b2(struct str_bank *bk, uint8_t *knob);
 void sel_bind_beats_b2(struct str_bank *bk, uint8_t *knob);
 void sel_bind_bpm_b2(struct str_bank *bk, uint8_t *knob);
 void sel_zoom_b2(struct str_bank *bk, uint8_t *view, int z);
-void sel_view_tick_b2(struct str_bank *bk, uint8_t *view, uint8_t *flags);
+uint8_t *master_block(void);
+struct lxr_state;
+void sel_view_tick_b2(struct str_bank *bk, uint8_t *mem, struct lxr_state *lst, uint8_t *view, uint8_t *flags);
+void sel_view_draw_b2(uint8_t *mem, struct lxr_state *lst, uint8_t *view, void *ctx);
 void sel_wave_b2(struct str_bank *bk, uint8_t *wave, uint8_t *list);
-int sel_forward_b2(struct str_bank *bk, uint8_t *view, struct msg *m);
+int sel_forward_b2(struct str_bank *bk, uint8_t *mem, struct lxr_state *lst, uint8_t *view, struct msg *m);
 
 typedef int (*accel_fn)(uint8_t *ring);
 typedef void (*text_fn)(void *text, const char *s);
@@ -422,9 +426,17 @@ void sel_zoom(uint8_t *view, int z)
 void sel_view_tick(uint8_t *view, uint8_t *flags)
 {
     if (b2_live())
-        sel_view_tick_b2(stretch_bank(), view, flags);
+        sel_view_tick_b2(stretch_bank(), master_block(), (struct lxr_state *)dyn_block(DYN_LXR), view, flags);
     else
         fw_wave_tick(view, flags);
+}
+
+void sel_view_draw(uint8_t *view, void *ctx)
+{
+    if (b2_live())
+        sel_view_draw_b2(master_block(), (struct lxr_state *)dyn_block(DYN_LXR), view, ctx);
+    else
+        ((void (*)(uint8_t *, void *))FN(0x080a6fdc))(view, ctx);
 }
 
 void sel_wave(uint8_t *wave, uint8_t *list)
@@ -437,7 +449,7 @@ void sel_wave(uint8_t *wave, uint8_t *list)
 
 int sel_forward(uint8_t *view, struct msg *m)           /* slice.c: 1 = handled */
 {
-    return b2_live() ? sel_forward_b2(stretch_bank(), view, m) : 0;
+    return b2_live() ? sel_forward_b2(stretch_bank(), master_block(), (struct lxr_state *)dyn_block(DYN_LXR), view, m) : 0;
 }
 
 /*
@@ -476,8 +488,12 @@ void sel_reset_cell(void *app, void *ref)
 {
     fw_cell_reset(app, ref);
     uint16_t id = *(const uint16_t *)((const uint8_t *)ref + 4);       /* row << 4 | col */
+    unsigned row = (id >> 4) & 0xfu, col = id & 0xfu;
+    uint8_t *mb = master_block();
+    if (mb && row < 4u && col < 4u)
+        DYN_LXR_VOICE(mb)[row * 4u + col] = 0u;
     void *store = fw_cell_store(app, ref);
-    sel_clear(store, (id >> 4) & 0xf, id & 0xf);
+    sel_clear(store, (int)row, (int)col);
     chop_invariant(store);
 }
 

@@ -40,5 +40,6 @@ const struct machine *filt_machine(const uint8_t *pad, uint8_t *mem);  /* its ma
 void filt_read(const struct machine *m, uint8_t *mem, float rate, const float *src, int n_src, int pos, int *newpos,
                float *frac, float *dst, int n);                         /* a machine's reader kernel */
 void filt_block(uint8_t *obj, void *buf, const uint8_t *pad, uint8_t *mem);   /* the per-voice filter */
+void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem);
 
 #endif

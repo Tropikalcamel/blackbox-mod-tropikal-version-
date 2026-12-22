@@ -650,3 +650,120 @@ void filt_read(const struct machine *m, uint8_t *mem, float rate, const float *s
 {
     machine_read(m, mem, rate, src, n_src, pos, newpos, frac, dst, n);
 }
+
+float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
+
+/* Blackbox 24 dB SVF + Res drive + Fidelity for LXR synth pads (called from insert_process_b2 after lxr_render_voice). */
+void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem)
+{
+    if (!obj || !l || n <= 0 || !pad || !store)
+        return;
+    struct fstate *st = (struct fstate *)(obj + 4);
+    struct ostate *o = (struct ostate *)(obj + 0x60);
+    if (st->magic != MAGIC) {
+        uint32_t *w = (uint32_t *)st;
+        for (unsigned i = 0; i < sizeof *st / 4; i++)
+            w[i] = 0;
+        o->z[0][0] = o->z[0][1] = o->z[1][0] = o->z[1][1] = 0.0f;
+        st->next = -1.0e9f;
+        st->magic = MAGIC;
+    }
+    unsigned interp = pad_interp(pad, mem);
+    int crunching = interp >= FIRST_MACHINE && interp < INTERPS;
+    uint32_t id = *(const uint32_t *)(pad + 0x18);
+    unsigned q = (((id >> 8) & 3u) * 4u + (id & 3u)) & 15u;
+    float knob = ((float)fw_setting(store, 0xc8u) + env2_mod_sum_b2(mem, store, q, 0xc8u) * 1000.0f) * 0.001f;
+    if (knob < -1.0f) knob = -1.0f;
+    if (knob > 1.0f)  knob = 1.0f;
+    if (knob == 0.0f && !st->on && !crunching)
+        return;
+
+    float *ch[2] = {l, r};
+    const struct machine *m = machine_for(interp);
+    if (m) {
+        float d = (float)pad_setting(pad, 0xdb, mem) * 0.001f;
+        if (d > 0.0f)
+            adc_drive(ch, n, d > 1.0f ? 1.0f : d);
+        if (m->hold || m->grid < FS) {
+            float hr = m->dac > 0.0f ? m->dac : m->grid;
+            crunch(st, ch, n, hr);
+        } else {
+            for (int k = 0; k < 2; k++)
+                if (ch[k])
+                    for (int i = 0; i < n; i++)
+                        ch[k][i] = quantize12(ch[k][i]);
+        }
+        if (m->clocked) {
+            float *z = s950_state(obj, o, mem);
+            if (z)
+                s950_filter(z, ch, n, s950_filter_count(m->grid, 168));
+        } else if (!m->raw) {
+            out_stage(obj, ch, n, m->out);
+        }
+    } else if (crunching) {
+        crunch(st, ch, n, crunch_rate[interp - FIRST_CRUNCH]);
+    }
+
+    int mode = knob == 0.0f ? 0 : knob > 0.0f ? 2 : 1, was = st->on <= 2 ? (int)st->on : 0;
+    float g = 0.0f, rv = 0.0f, drive = 0.0f;
+    if (mode) {
+        float hz = fw_cutoff_hz(knob < 0.0f ? knob + 1.0f : knob);
+        float res = (float)fw_setting(store, 0x11u) * 0.001f + env2_mod_sum_b2(mem, store, q, 0x11u);
+        if (res < 0.0f) res = 0.0f;
+        if (res > 1.0f) res = 1.0f;
+        float qv = fw_res_q(res);
+        drive = (res - 0.5f) * 2.0f;
+        drive = drive < 0.0f ? 0.0f : drive > 1.0f ? 1.0f : drive * drive;
+        if (hz < 10.0f) hz = 10.0f;
+        if (hz > 0.45f * FS) hz = 0.45f * FS;
+        if (!(qv > 0.1f)) qv = 0.1f;
+        if (qv > 40.0f) qv = 40.0f;
+        g = tan_approx(PI_F * hz / FS);
+        rv = 1.0f / qv;
+    }
+    if (mode == was) {
+        if (!mode)
+            return;
+        st->g += SMOOTH * (g - st->g);
+        st->r += SMOOTH * (rv - st->r);
+        st->drive += SMOOTH * (drive - st->drive);
+        run(st, ch, n, mode == 2);
+        return;
+    }
+    float *xf = mem && n <= XF_FRAMES ? (float *)(mem + XF_OFFSET) : 0;
+    float *dry[2] = {0, 0};
+    if (xf)
+        for (int c = 0; c < 2; c++)
+            if (ch[c]) {
+                dry[c] = xf + c * XF_FRAMES;
+                for (int i = 0; i < n; i++)
+                    dry[c][i] = ch[c][i];
+            }
+    if (was && xf)
+        run(st, ch, n, was == 2);
+    if (mode) {
+        st->g = g;
+        st->r = rv;
+        st->drive = drive;
+        float **in = xf ? dry : ch;
+        for (int c = 0; c < 2; c++) {
+            float x0 = in[c] ? in[c][0] : 0.0f, lp = mode == 1 ? x0 : 0.0f;
+            st->s1[0][c] = st->s1[1][c] = 0.0f;
+            st->s2[0][c] = st->s2[1][c] = lp;
+        }
+        run(st, in, n, mode == 2);
+    }
+    st->on = (uint32_t)mode;
+    if (!xf)
+        return;
+    float step = 1.0f / (float)n;
+    for (int c = 0; c < 2; c++) {
+        if (!ch[c])
+            continue;
+        float t = 0.0f;
+        for (int i = 0; i < n; i++) {
+            t += step;
+            ch[c][i] += t * t * (3.0f - 2.0f * t) * (dry[c][i] - ch[c][i]);
+        }
+    }
+}

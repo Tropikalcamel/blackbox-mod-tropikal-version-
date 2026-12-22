@@ -28,6 +28,12 @@
  * back still trips it: the stamp only moves when the next element starts.
  */
 #include <stdint.h>
+#include "dyn.h"
+#include "macro.h"
+#include "lxr_engine.h"
+
+uint8_t *master_block(void); /* master.c */
+int b2_live(void);           /* cpu.c */
 
 #define FN(addr) ((addr) | 1u)
 
@@ -427,6 +433,11 @@ static void session(void *prn, uint8_t *d)
     open_el(prn, S_CELL);
     params(prn, GLOBAL(d));
     close_el(prn);
+    if (b2_live()) {
+        uint8_t *mb = master_block();
+        macro_save_xml_b2(prn, mb);
+        lxr_save_xml_b2(prn, mb, (struct lxr_state *)dyn_block(DYN_LXR));
+    }
     close_el(prn);
     close_el(prn);
 }
@@ -461,4 +472,12 @@ int savexml(const char *path, void *buf, uint32_t size, uint8_t *data)
     if (prn[2] != (uint32_t)&prn[3])
         fw_free((void *)prn[2]);
     return 1;
+}
+
+/* Called where stock calls FUN_08095ec0(doc, data) after parsing preset.xml (0x08096ca8). */
+void savexml_load(void *doc, void *data)
+{
+    ((void (*)(void *, void *))FN(0x08095ec0))(doc, data);
+    if (b2_live())
+        lxr_load_xml_b2(doc, master_block());
 }

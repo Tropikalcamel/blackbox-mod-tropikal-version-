@@ -22,7 +22,8 @@ PATCHES = [
     hook(0x080A6C86, 0x080A5210, "slice_selected"),
     # stock Slice Pos message (nothing sends it now)
     hook(0x080A6C8E, 0x080A53B8, "slice_pos_moved"),
-    # generic knob-change forward: intercept the private Start/End/Zoom ids
+    # generic knob-change forward: intercept both 0x3c (list/int) and 0x3d (num/pos) forwards
+    hook(0x080A6C10, 0x080AED14, "slice_forward"),
     hook(0x080A6C6C, 0x080AED14, "slice_forward"),
     # Clip selection (src/clipsel.c), engine: setup through a trampoline (one patch for all nine callers; the stub in
     # clipsel_thunk.S replays the push.w {r4-r8, sb, lr} it replaces), setup's two file-length calls, the three
@@ -47,8 +48,9 @@ PATCHES = [
     hook(0x080B0E88, 0x080B0CE0, "sel_accel"),
     # ... and the knob value text: the BPM knob shows tenths ("123.6")
     hook(0x080B06E4, 0x080C3B98, "sel_knob_text"),
-    # ... the Waveform view's per-frame tick (vtable slot 0): a finished detection lands without waiting for a redraw
+    # ... the Waveform view's per-frame tick (vtable slot 0) and draw (vtable slot 1, LXR oscillator waveform)
     (0x080F0004, word(0x080A6F21), word(sym["sel_view_tick"] | 1)),
+    (0x080F0008, word(0x080A6FDD), word(sym["sel_view_draw"] | 1)),
     (0x080F1284, word(0x080B9591), word(sym["chop_view_tick"] | 1)),   # the pad view's tick: the Roll row's cue
     # ... a new sample clears the selection: every place stock resets its own Start / Length (FUN_0809aa94), but the
     # project loader's call for empty pads (0x0809CB78)
@@ -64,9 +66,9 @@ PATCHES = [
     hook(0x080A0B6C, 0x08093ECC, "sel_assign_clear"),   # a sample assigned to a pad that had one (0x90 = 0)
     hook(0x0809D622, 0x08093ECC, "sel_assign_clear"),   # recording done (0x95), after a reset
     hook(0x0809D686, 0x08093ECC, "sel_assign_clear"),   # recording done (0x95) into a pad already in Clip mode
-    # ChopShop (src/chopmode.c, research/slicer/MODE_LIST_RE.md): the Mode list gets a 7th entry (Slicer + flag)
-    (0x0808D0E4, word(0x080EC87C), word(sym["chop_mode_names"])),       # the names: our 7-entry table
-    (0x0808CF0E, bytes.fromhex("0621"), bytes.fromhex("0721")),          # movs r1,#6 -> #7 (the count)
+    # ChopShop + LXR (src/chopmode.c): the Mode list gets 7th (ChopShop) and 8th (LXR) entries
+    (0x0808D0E4, word(0x080EC87C), word(sym["chop_mode_names"])),       # the names: our 8-entry table
+    (0x0808CF0E, bytes.fromhex("0621"), bytes.fromhex("0821")),          # movs r1,#6 -> #8 (the count)
     hook(0x080A1BE6, 0x0809FA50, "chop_set"),           # app msg 0x6e: positions -> stored mode + flag; Chop / Roll run
     hook(0x080A5A5A, 0x080BD74E, "chop_show_wave"),     # the Waveform screen's Mode popup highlight
     hook(0x080B8AA2, 0x080BD74E, "chop_show_pad"),      # the pad view's Mode popup highlight

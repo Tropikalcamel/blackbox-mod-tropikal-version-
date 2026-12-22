@@ -48,6 +48,8 @@ _G = {
     "song_tick song_msg song_note song_key song_row_down",
  "b2_live() directly before env2_mod_sum_b2 call in insert_tick (insert.c) (reviewed 2026-12-21)":
     "insert_tick",
+ "b2_live() / b2_present() directly before Bank 2 calls (LXR + Macro Matrix XML save/load, reviewed 2026-12-22)":
+    "insert_cmd_hook insert_defaults insert_register lxr_load_msg lxr_load_tick lxr_pad_tile savexml savexml_load sel_view_draw",
 }
 ALLOW = {c: why for why, names in _G.items() for c in names.split()}
 

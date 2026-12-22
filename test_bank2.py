@@ -77,8 +77,21 @@ def in_data(o):
 
 check("the boot graphic's tables are found and sit in bank 2", len(data) >= 4 and all(0 < lo < hi <= len(deployed) for lo, hi in data), data)
 leaving, outside, off = {}, {}, 16
+# Mapping symbols ($d / $t) from the ELF so data tables / PCM wavetables are not scanned as Thumb code.
+import bisect
+marks = sorted((int(p[1], 16), p[7][1]) for p in (l.split() for l in subprocess.run(
+    ["arm-none-eabi-readelf", "-s", "out/cave.elf"], capture_output=True, text=True, check=True).stdout.splitlines())
+    if len(p) >= 8 and p[7] in ("$d", "$t") and int(p[1], 16) >= B2)
+mark_addrs = [m[0] for m in marks]
+
+
+def in_pool(o):
+    idx = bisect.bisect_right(mark_addrs, B2 + o) - 1
+    return idx >= 0 and marks[idx][1] == "d"
+
+
 while off < len(deployed) - 4:
-    if in_data(off):
+    if in_data(off) or in_pool(off):
         off += 2
         continue
     h1, h2 = struct.unpack_from("<HH", deployed, off)
@@ -103,20 +116,6 @@ check("the reverb is in bank 2 beside its two callers", B2 <= funcs_all.get("rev
 check("the old pinned jump is gone from the cave", "rev4_step_impl" not in funcs_all and funcs.get(OLD_PIN) != "rev4_step", funcs.get(OLD_PIN))
 # Only the words in the linker's data regions ($d mapping symbols: literal pools, tables): a Thumb-2 instruction can
 # encode as something that looks like a cave address (SEQ 0c.3: `and.w r8, r4, #15` is 0x080ff004).
-marks = sorted((int(p[1], 16), p[7][1]) for p in (l.split() for l in subprocess.run(
-    ["arm-none-eabi-readelf", "-s", "out/cave.elf"], capture_output=True, text=True, check=True).stdout.splitlines())
-    if len(p) >= 8 and p[7] in ("$d", "$t") and int(p[1], 16) >= B2)
-
-
-def in_pool(o):
-    kind = "t"
-    for a, k in marks:
-        if a > B2 + o:
-            break
-        kind = k
-    return kind == "d"
-
-
 lits = [struct.unpack_from("<I", deployed, o)[0] for o in range(16, len(deployed) - 3, 4) if not in_data(o) and in_pool(o)]
 check("bank 2 holds no data pointers into the cave", not [v for v in lits if CAVE_LO <= (v & ~1) < CAVE_HI],
       [hex(v) for v in lits if CAVE_LO <= (v & ~1) < CAVE_HI])

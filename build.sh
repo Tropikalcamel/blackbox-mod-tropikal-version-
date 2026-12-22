@@ -13,7 +13,7 @@ mkdir -p out out/obj
 
 # The files that live in bank 2. Leaf DSP only: nothing the engine reaches before bank 2 has been checked, and
 # nothing holding state that bank 1 needs at boot.
-BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2 chop clipsel2 strip2 keystrip2 seqpage2 arp od_dsp dynmem scales2 mix2 chopmode2 tune2 songstrip2 macro2 macropage2 repeat2 pianofold2 env2_dsp env2_ui padmod2 glide2 allami_data lfo2"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
+BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2 chop clipsel2 strip2 keystrip2 seqpage2 arp od_dsp dynmem scales2 mix2 chopmode2 tune2 songstrip2 macro2 macropage2 repeat2 pianofold2 env2_dsp env2_ui padmod2 glide2 allami_data lfo2 lxr_engine lxr_fx"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
 # BANK 2 IS FOR LEAF DSP ONLY. A function the firmware reaches through a patched call site must stay in bank 1,
 # or a bad bank 2 faults before anything can check it - which is how 3.2.m's first cut would have boot-looped.
 # munchi.o holds munchi_process, munchi_register, munchi_list and fx_screen_msg, all hooks, so it stays in bank 1;
@@ -25,7 +25,8 @@ BANK2_OBJS="out/munchi_dsp.o"
 # One id for both banks in a build, so bank 1 can tell a matching bank 2 from a stale one. It is a hash of the
 # bank 2 sources and the flags, NOT a timestamp: identical code has to give an identical id, or reflashing an
 # older image would need bank 2 reprogrammed even though the payload up there is already right.
-B2_ID=$(for b in $BANK2_SRCS; do cat "src/$b.c"; done | cat - src/munchi_dsp.cpp src/b2head.c src/strip.c src/strip.h src/keystrip.h src/seqpage.h src/seqmod.h src/dyn.h src/scales.h src/tune.h src/keys_scales.inc src/mix.h src/songstrip.h src/font8x12.inc src/macro.h src/repeat.h src/glide.h src/lfo.h | shasum -a 256 | cut -c1-8 | awk '{printf "0x%s", $1}')
+SHA256=$(command -v shasum >/dev/null 2>&1 && echo "shasum -a 256" || echo "sha256sum")
+B2_ID=$(for b in $BANK2_SRCS; do cat "src/$b.c"; done | cat - src/munchi_dsp.cpp src/b2head.c src/strip.c src/strip.h src/keystrip.h src/seqpage.h src/seqmod.h src/dyn.h src/scales.h src/tune.h src/keys_scales.inc src/mix.h src/songstrip.h src/font8x12.inc src/macro.h src/repeat.h src/glide.h src/lfo.h src/lxr_engine.h src/lxr_fx.h | $SHA256 | cut -c1-8 | awk '{printf "0x%s", $1}')
 
 CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestanding -nostdlib -fno-builtin -Wall -Wextra -Werror -DB2_ID=$B2_ID -DB2LOAD_WRITE=${B2LOAD_WRITE:-1}"
 
@@ -63,9 +64,21 @@ arm-none-eabi-g++ $MUNCHI_FLAG -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fp
   -Wno-class-memaccess -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-parameter -isystem src/munchi/sys -c -o out/munchi_dsp.o src/munchi_dsp.cpp
 arm-none-eabi-objcopy --localize-symbol=memset out/munchi_dsp.o   # its own memset, not bank 1's (munchi_dsp.cpp)
 
+# LXR-02 6-voice drum synth DSP (Bank 2 only, zero .bss)
+mkdir -p out/lxr_obj
+LXR_FLAGS="-std=gnu11 -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestanding -nostdlib -fno-builtin -Isrc -Isrc/lxr -Isrc/lxr/shim -I../lxr-source/Core/Inc"
+arm-none-eabi-gcc $LXR_FLAGS -c -o out/obj/lxr_engine.o src/lxr_engine.c
+for f in src/lxr/*.c; do
+  b=$(basename "$f" .c)
+  [ "$b" = "modulationNode" ] && continue
+  arm-none-eabi-gcc $LXR_FLAGS -c -o "out/lxr_obj/$b.o" "$f"
+  BANK2_OBJS="$BANK2_OBJS out/lxr_obj/$b.o"
+done
+
 OBJS=""
 for f in src/*.c; do
   b=$(basename "$f" .c)
+  [ "$b" = "lxr_engine" ] && OBJS="$OBJS out/obj/$b.o" && continue
   arm-none-eabi-gcc $CFLAGS -c -o "out/obj/$b.o" "$f"
   OBJS="$OBJS out/obj/$b.o"
 done

@@ -71,7 +71,7 @@ static void irq_restore(uint32_t pm)
     __asm volatile("msr primask, %0" : : "r"(pm) : "memory");
 }
 
-static const uint32_t slot_bytes[DYN_SLOTS] = {DYN_STRETCH_BYTES, DYN_PRISM_BYTES, DYN_INSERT_BYTES, DYN_RTA_BYTES};
+static const uint32_t slot_bytes[DYN_SLOTS] = {DYN_STRETCH_BYTES, DYN_PRISM_BYTES, DYN_INSERT_BYTES, DYN_RTA_BYTES, DYN_LXR_BYTES};
 
 static volatile struct dyn_state *st(uint8_t *mem)
 {
@@ -83,11 +83,6 @@ static volatile struct dyn_state *st(uint8_t *mem)
         s->magic = DYN_MAGIC;
     }
     return s;
-}
-
-static volatile uint32_t *table(uint8_t *mem)
-{
-    return (volatile uint32_t *)(mem + DYN_TABLE_OFFSET);
 }
 
 static int loading(void)
@@ -143,7 +138,9 @@ int dyn_release(uint8_t *mem)
     }
     bkp_write(&LOAD_MARK, MARK_TAG | (BOOT_COUNT & 0xffffu));
 
-    volatile uint32_t *t = table(mem);
+    for (int i = 0; i < 16; i++)
+        DYN_LXR_VOICE(mem)[i] = 0;
+    *(volatile uint32_t *)(mem + DYN_LXR_CFG_OFFSET) = 0;
     uint32_t held[DYN_SLOTS], any = 0;
     uint32_t pm = irq_off();         /* dyn_poll (GUI task) cannot take a block half way through this */
     s->holdoff = HOLD_BLOCKS;
@@ -152,8 +149,9 @@ int dyn_release(uint8_t *mem)
     s->want = 0;
     s->unmet = 0;
     for (int i = 0; i < DYN_SLOTS; i++) {
-        held[i] = t[i];
-        t[i] = 0;                    /* the audio task and the screens see nothing from now on */
+        volatile uint32_t *slotp = dyn_slot_ptr(mem, (unsigned)i);
+        held[i] = *slotp;
+        *slotp = 0;                  /* the audio task and the screens see nothing from now on */
         any |= held[i];
     }
     irq_restore(pm);
@@ -181,7 +179,7 @@ int dyn_release(uint8_t *mem)
 }
 
 /* Which slots the current settings need (one pad per call, Master FX every call). */
-static uint32_t needs(volatile struct dyn_state *s)
+static uint32_t needs(uint8_t *mem, volatile struct dyn_state *s)
 {
     uint32_t need = 0;
     int mfx = fw_setting(SETTINGS, P_MFX);
@@ -196,6 +194,8 @@ static uint32_t needs(volatile struct dyn_state *s)
         bits |= 1u << DYN_INSERT;
     if (fw_setting(store, P_STRETCH) != 0)
         bits |= 1u << DYN_STRETCH;
+    if (DYN_LXR_VOICE(mem)[q] != 0)
+        bits |= (1u << DYN_LXR) | (1u << DYN_INSERT);
     s->scan = (uint8_t)(q + 1u);
     if (q == 15u)
         s->pad_needs = bits;         /* a whole pass seen: use it */
@@ -238,11 +238,10 @@ void dyn_tick(uint8_t *mem)
     }
     if (s->blocks % SCAN_EVERY)
         return;
-    uint32_t need = needs(s);
-    volatile uint32_t *t = table(mem);
+    uint32_t need = needs(mem, s);
     uint32_t unmet = 0, ask = 0;
     for (int i = 0; i < DYN_SLOTS; i++) {
-        if (!(need & (1u << i)) || t[i])
+        if (!(need & (1u << i)) || *dyn_slot_ptr(mem, (unsigned)i))
             continue;
         uint32_t lo = POOL_LOW, top = POOL_HIGH, bytes = slot_bytes[i];
         if (s->still < STILL_BLOCKS || top <= lo || top - lo < bytes + 0x20u + DYN_RESERVE) {
@@ -270,14 +269,14 @@ void dyn_poll(uint8_t *mem)
     if (!a || a > DYN_SLOTS)
         return;
     unsigned i = a - 1u;
-    volatile uint32_t *t = table(mem);
+    volatile uint32_t *slotp = dyn_slot_ptr(mem, i);
     uint32_t pm = irq_off();
     uint32_t lo = POOL_LOW, top = POOL_HIGH, bytes = slot_bytes[i];
-    if (s->ask == a && !t[i] && !s->holdoff && !loading() && top > lo && top - lo >= bytes + 0x20u + DYN_RESERVE) {
+    if (s->ask == a && !*slotp && !s->holdoff && !loading() && top > lo && top - lo >= bytes + 0x20u + DYN_RESERVE) {
         uint8_t *p = fw_heap_alloc(bytes);   /* straight-line code when it fits: no call, no wait */
         if (p) {
             *(volatile uint32_t *)p = 0;     /* no magic: its owner starts it clean */
-            t[i] = (uint32_t)p;
+            *slotp = (uint32_t)p;
         }
     }
     s->ask = 0;

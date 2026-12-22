@@ -14,6 +14,7 @@
  */
 #include <stdint.h>
 #include "chop.h"
+#include "dyn.h"
 
 #define FN(addr) ((addr) | 1u)
 typedef int (*setting_fn)(const void *store, int param);
@@ -54,6 +55,7 @@ typedef void (*app_post_fn)(uint8_t *queue, void *msg);
 int chop_retempo(int q, int old, int new_code);         /* below: chop.c's, through bank 1 */
 #define MODE_SLICER  2
 #define POS_CHOP     3          /* the list position of ChopShop */
+#define POS_LXR      7          /* the list position of LXR (slot 8) */
 
 /* chop.c is in bank 2 (SEQ 0c.5). Its entry points, for bank 1: run only when b2_live(), handed stretch.c's area.
    Without bank 2: no chop, the Roll row's resting die, and chop_retempo's "nothing to reuse". */
@@ -104,10 +106,10 @@ const char *chop_roll_text(int q, char *buf)
     return b ? chop_roll_text_b2(b, q, buf) : "[:.:]";
 }
 
-/* the stock names (pointers read from the table at 0x080ec87c), ChopShop after Slicer */
-const char *const chop_mode_names[7] = {
+/* the stock names (pointers read from the table at 0x080ec87c), ChopShop after Slicer, LXR in slot 8 */
+const char *const chop_mode_names[8] = {
     (const char *)0x080ce7ac, (const char *)0x080ce7b4, (const char *)0x080ce7bc, "ChopShop",
-    (const char *)0x080ce7c4, (const char *)0x080ce7d0, (const char *)0x080ce7d8,
+    (const char *)0x080ce7c4, (const char *)0x080ce7d0, (const char *)0x080ce7d8, "LXR",
 };
 static const char *const type_names[9] = { "--", "Off", "1/4", "1/2", "Beat", "2 Beats", "Bar", "Find", "Random" };
 static const char *const tempo_names[3] = { "1/2", "x1", "x2" };
@@ -118,8 +120,14 @@ static int is_chop(const void *store)
     return store && fw_setting(store, P_MODE) == MODE_SLICER && fw_setting(store, P_CHOP);
 }
 
-static int pos_of(const void *store, int mode)       /* stored mode -> list position */
+uint8_t *master_block(void);
+struct lxr_state;
+
+static int pos_of_q(const void *store, int mode, int q)  /* stored mode -> list position */
 {
+    uint8_t *mb = master_block();
+    if (mb && q >= 0 && q < 16 && DYN_LXR_VOICE(mb)[q])
+        return POS_LXR;
     if (mode == MODE_SLICER && is_chop(store))
         return POS_CHOP;
     return mode >= 3 ? mode + 1 : mode;
@@ -145,35 +153,42 @@ static void run_type(int q, int chop)                /* P_CHOP -> chop.c: 2..6 B
 
 /* The app's set handler for message 0x6e (BL @0x080a1be6): the Mode list positions, our rows, Out 4's Output.
    Bank 2 (chopmode2.c) since SEQ 0o; without it, only the Mode list's positions (ChopShop is a plain Slicer then). */
-uint8_t *master_block(void);
-int chop_set_b2(struct str_bank *b, uint8_t *app, void *ref, int id, int value, int extra);
-int chop_pages_b2(uint8_t *mem, uint8_t *app, void *ref, void *list, int page);
+int chop_set_b2(struct str_bank *b, uint8_t *mem, struct lxr_state *lst, uint8_t *app, void *ref, int id, int value, int extra);
+int chop_pages_b2(uint8_t *mem, struct lxr_state *lst, uint8_t *app, void *ref, void *list, int page);
 
 int chop_set(uint8_t *app, void *ref, int id, int value, int extra)
 {
     if (b2_live())
-        return chop_set_b2(stretch_bank(), app, ref, id, value, extra);
+        return chop_set_b2(stretch_bank(), master_block(), (struct lxr_state *)dyn_block(DYN_LXR), app, ref, id, value, extra);
     if (id == P_MODE)
-        value = value == POS_CHOP ? MODE_SLICER : value > POS_CHOP ? value - 1 : value;
+        value = value == POS_LXR ? 0 : value == POS_CHOP ? MODE_SLICER : value > POS_CHOP ? value - 1 : value;
     return fw_set_param(app, ref, id, value, extra);
+}
+
+static int cell_q(uint16_t id)
+{
+    int row = (id >> 4) & 0xf, col = id & 0xf;
+    return row < 4 && col < 4 ? row * 4 + col : -1;
 }
 
 /* the Mode popups' highlight: Waveform screen (BL @0x080a5a5a) and the pad view (BL @0x080b8aa2) */
 int chop_show_wave(uint8_t *popup, int mode, int a, int b)
 {
-    return fw_popup_value(popup, pos_of(popup - 0x23fc + 0x2370, mode), a, b);
+    uint8_t *view = popup - 0x23fc;
+    return fw_popup_value(popup, pos_of_q(view + 0x2370, mode, cell_q(*(const uint16_t *)(view + 0x29c))), a, b);
 }
 
 int chop_show_pad(uint8_t *popup, int mode, int a, int b)
 {
-    return fw_popup_value(popup, pos_of(popup - 0xe3bc + 0x7d8, mode), a, b);
+    uint8_t *view = popup - 0xe3bc;
+    return fw_popup_value(popup, pos_of_q(view + 0x7d8, mode, cell_q(*(const uint16_t *)(view + 0xd814))), a, b);
 }
 
 /* the pad view's page builder (BL @0x080b8956): ChopShop's POS page gets Chop, Roll and Tempo at the top; an Out 4
    pad's Output row. Bank 2 (chopmode2.c) since SEQ 0o. */
 int chop_pages(uint8_t *app, void *ref, void *list, int page)
 {
-    return b2_live() ? chop_pages_b2(master_block(), app, ref, list, page) : fw_pages(app, ref, list, page);
+    return b2_live() ? chop_pages_b2(master_block(), (struct lxr_state *)dyn_block(DYN_LXR), app, ref, list, page) : fw_pages(app, ref, list, page);
 }
 
 /* The pad view's per-frame tick (its vtable slot 0, 0x080f1284; Waveform's twin is sel_view_tick): on the POS page,

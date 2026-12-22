@@ -55,6 +55,12 @@ void strip_box_8x12(uint8_t *box, int n)
     }
 }
 
+void strip_text_8x12(int x, int y, const char *s, int col, void *cv)
+{
+    for (int i = 0; s[i]; i++)
+        fw_glyph((uint16_t)(x + i * 8), (uint16_t)y, &font_8x12, (uint8_t)s[i], (uint8_t)col, cv);
+}
+
 void strip_popup_8x12(uint8_t *view, uint8_t *box, const char *const *items, int n, int first_id,
                       int col_w, int row_h, struct rect area)
 {

@@ -9,6 +9,8 @@
  */
 #include <stdint.h>
 #include "stretch.h"
+#include "dyn.h"
+#include "lxr_engine.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -243,6 +245,17 @@ void sel_knob_text_b2(struct str_bank *bk, void *text, const char *s)
         char buf[16];                                   /* the knob's view is not known here: the run's own pad (the
                                                            tick, chopmode.c, checks the view's pad every frame) */
         fw_text_set(text, chop_roll_text_b2(bk, CHOP_ANY_PAD, buf));
+        return;
+    }
+    if (id == (int)P_LXR_VOICE || id == (int)P_LXR_WAVE) {
+        static const char *const models[7] = {"Off", "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat"};
+        static const char *const waves[6]  = {"Sine", "Tri", "Saw", "Rect", "Noise", "PWM"};
+        int v = 0;
+        for (const char *p = s; *p >= '0' && *p <= '9'; p++) v = v * 10 + (*p - '0');
+        if (id == (int)P_LXR_VOICE)
+            fw_text_set(text, models[v < 0 ? 0 : v > 6 ? 6 : v]);
+        else
+            fw_text_set(text, waves[v < 0 ? 0 : v > 5 ? 5 : v]);
         return;
     }
     if (id != 0x3e4) {                                  /* K_BPM */
@@ -567,12 +580,117 @@ static void take_tempo(struct str_bank *bk, uint8_t *view)
  * the knobs' redraw.
  */
 #define fw_wave_tick ((void (*)(uint8_t *, uint8_t *))FN(0x080a6f20))
+#define fw_wave_draw ((void (*)(uint8_t *, void *))FN(0x080a6fdc))
 
-void sel_view_tick_b2(struct str_bank *bk, uint8_t *view, uint8_t *flags)
+static void lxr_refresh_knobs(uint8_t *mem, struct lxr_state *lst, uint8_t *view, int force)
 {
-    if (clip_mode(view))
+    unsigned q = (unsigned)view_q(view) & 15u;
+    int bound = *(int *)(view + VIEW_KNOB_TL + KNOB_PARAM) == (int)P_LXR_VOICE;
+    if (!bound) {
+        bind(view + VIEW_KNOB_TL, "Model:", (int)P_LXR_VOICE, KNOB_TYPE_INT);
+        bind(view + VIEW_KNOB_TR, "Wave:",  (int)P_LXR_WAVE,  KNOB_TYPE_INT);
+        bind(view + VIEW_KNOB_BL, "FM:",    (int)P_LXR_FM_AMT, 8);
+        bind(view + VIEW_KNOB_BR, "Click:", (int)P_LXR_CLICK,  8);
+        fw_knob_range(view + VIEW_KNOB_TL, 1, LXR_NUM_VOICES);
+        fw_knob_range(view + VIEW_KNOB_TR, 0, 5);
+        fw_knob_range(view + VIEW_KNOB_BL, 0, 1000);
+        fw_knob_range(view + VIEW_KNOB_BR, 0, 1000);
+        force = 1;
+    }
+    if (force) {
+        fw_knob_value(view + VIEW_KNOB_TL, lxr_get_param_b2(mem, lst, q, P_LXR_VOICE));
+        fw_knob_value(view + VIEW_KNOB_TR, lxr_get_param_b2(mem, lst, q, P_LXR_WAVE));
+        fw_knob_value(view + VIEW_KNOB_BL, lxr_get_param_b2(mem, lst, q, P_LXR_FM_AMT));
+        fw_knob_value(view + VIEW_KNOB_BR, lxr_get_param_b2(mem, lst, q, P_LXR_CLICK));
+    }
+}
+
+void sel_view_tick_b2(struct str_bank *bk, uint8_t *mem, struct lxr_state *lst, uint8_t *view, uint8_t *flags)
+{
+    unsigned q = (unsigned)view_q(view) & 15u;
+    if (mem && DYN_LXR_VOICE(mem)[q] != 0u)
+        lxr_refresh_knobs(mem, lst, view, 0);
+    else if (clip_mode(view))
         take_tempo(bk, view);
     fw_wave_tick(view, flags);
+}
+
+/* Draw LXR oscillator waveform (Sine, Tri, Saw, Rect, Noise + FM) on the 8-bit canvas. */
+void sel_view_draw_b2(uint8_t *mem, struct lxr_state *lst, uint8_t *view, void *ctx)
+{
+    unsigned q = (unsigned)view_q(view) & 15u;
+    int is_lxr = (mem && DYN_LXR_VOICE(mem)[q] != 0u);
+    if (is_lxr) {
+        static const uint16_t koffs[4] = {VIEW_KNOB_TL, VIEW_KNOB_TR, VIEW_KNOB_BL, VIEW_KNOB_BR};
+        for (int i = 0; i < 4; i++) {
+            uint8_t *k = view + koffs[i];
+            k[0xf4 + 0x53] = 24;   /* combined knob text colour: purple (#ba00ff in Blue LCD) */
+            k[0xf4 + 0x54] = 8;    /* combined knob text size: smaller 6x8 font (stock is 16) */
+        }
+    }
+    fw_wave_draw(view, ctx);
+    if (!ctx || !is_lxr)
+        return;
+    uint8_t *cv = *(uint8_t **)((uint8_t *)ctx + 4);
+    if (!cv)
+        return;
+    uint8_t *buf = *(uint8_t **)cv;
+    uint16_t cw = *(uint16_t *)(cv + 4), ch = *(uint16_t *)(cv + 6);
+    if (!buf || cw < 320 || ch < 240)
+        return;
+    int wav = lxr_get_param_b2(mem, lst, q, P_LXR_WAVE);
+    int fm  = lxr_get_param_b2(mem, lst, q, P_LXR_FM_AMT);
+    int pwm = lxr_get_param_b2(mem, lst, q, P_LXR_PWM);
+    int pw_thr = 24 + (pwm * 208) / 1000;
+    /* Framebuffer row 0 = top of screen. Top knobs sit at y=96..112, bottom knobs at y=220..236:
+       draw cleanly in the open band y=126..208 (mid=167, amp=38). */
+    int mid = 167, amp = 38;
+    int mid_row = mid * cw;
+    for (int x = 8; x < 312; x++)
+        buf[mid_row + x] = 7;
+    int prev_y = mid;
+    uint32_t rng = 0x12345678u;
+    for (int i = 0; i < 304; i++) {
+        int x = 8 + i;
+        int ph = (i * 3 * 256) / 304;
+        if (fm > 0) {
+            int mph = (i * 15 * 256) / 304;
+            int mp = mph & 255;
+            int mq = mp < 128 ? mp : 255 - mp;
+            int mu = mq - 64;
+            int ms = 256 - (mu * mu) / 16;
+            if (mp >= 128) ms = -ms;
+            ph += (ms * fm) / 4000;
+        }
+        int p = ph & 255;
+        int s = 0;
+        if (wav == 0) {
+            int wq = p < 128 ? p : 255 - p;
+            int u = wq - 64;
+            int v = 256 - (u * u) / 16;
+            s = p < 128 ? v : -v;
+        } else if (wav == 1) {
+            s = p < 128 ? (p * 4 - 256) : (768 - p * 4);
+        } else if (wav == 2) {
+            s = 256 - p * 2;
+        } else if (wav == 3) {
+            s = p < 128 ? 220 : -220;
+        } else if (wav == 5) {
+            s = p < pw_thr ? 220 : -220;
+        } else {
+            rng = rng * 1664525u + 1013904223u;
+            s = ((int)((rng >> 23) & 511u)) - 256;
+        }
+        int y = mid - (s * amp) / 256;
+        if (y < 126) y = 126;
+        if (y > 208) y = 208;
+        if (i == 0) prev_y = y;
+        int y0 = prev_y < y ? prev_y : y;
+        int y1 = prev_y > y ? prev_y : y;
+        for (int yy = y0; yy <= y1; yy++)
+            buf[yy * cw + x] = 11;
+        prev_y = y;
+    }
 }
 
 void sel_wave_b2(struct str_bank *bk, uint8_t *wave, uint8_t *list)
@@ -603,8 +721,15 @@ static void post_param(uint8_t *view, const struct msg *like, int param, int val
  * slice.c's forward hook asks this first (the knob-change post @0x080a6c6c): 1 = handled. Start / End go to the
  * store as any knob does (Beats untouched); Beats and BPM are private knobs that write Beats.
  */
-int sel_forward_b2(struct str_bank *bk, uint8_t *view, struct msg *m)
+int sel_forward_b2(struct str_bank *bk, uint8_t *mem, struct lxr_state *lst, uint8_t *view, struct msg *m)
 {
+    if (m->id == MSG_PARAM && (m->a == (int)P_LXR_VOICE || m->a == (int)P_LXR_WAVE || m->a == (int)P_LXR_FM_AMT || m->a == (int)P_LXR_CLICK)) {
+        unsigned q = (unsigned)view_q(view) & 15u;
+        lxr_set_param_b2(mem, lst, q, (unsigned)m->a, m->b);
+        lxr_refresh_knobs(mem, lst, view, 1);
+        view[VIEW_WAVE + WAVE_DIRTY] = 1;
+        return 1;
+    }
     if (m->id != MSG_PARAM || (m->a != P_SEL_START && m->a != P_SEL_END && m->a != K_BEATS && m->a != K_BPM))
         return 0;
     int s, e, beats, bpm10, redetect = 0;

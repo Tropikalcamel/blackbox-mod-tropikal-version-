@@ -50,8 +50,8 @@ int mp_note(uint8_t *view, const uint16_t *msg)
     return m && mp_note_b2(m, view, msg) ? 0 : fw_eq_note(view, msg);
 }
 
-int mp_back(void)
+int mp_back(unsigned key)
 {
     uint8_t *m = live();
-    return m && mp_back_b2(m);
+    return m && mp_back_b2(m, key);
 }

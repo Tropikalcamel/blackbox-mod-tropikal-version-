@@ -230,11 +230,11 @@ class Emu:
         for off in range(0, len(img) - 3, 2):
             a = base + off
             h0, h1 = struct.unpack_from("<HH", img, off)
-            if h0 == 0xF3EF and h1 & 0xF0FF == 0x8010:                 # mrs rd, primask
+            if h0 == 0xF3EF and h1 & 0xF0FF == 0x8010 and ((h1 >> 8) & 0xF) < 13:  # mrs rd, primask
                 def op(a=a, rd=regs[(h1 >> 8) & 0xF]):
                     self.uc.reg_write(rd, self.primask)
                     self.uc.reg_write(UC_ARM_REG_PC, (a + 4) | 1)
-            elif h0 & 0xFFF0 == 0xF380 and h1 == 0x8810:               # msr primask, rn
+            elif h0 & 0xFFF0 == 0xF380 and h1 == 0x8810 and (h0 & 0xF) < 13:  # msr primask, rn
                 def op(a=a, rn=regs[h0 & 0xF]):
                     self.primask = self.uc.reg_read(rn) & 1
                     self.uc.reg_write(UC_ARM_REG_PC, (a + 4) | 1)

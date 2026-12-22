@@ -1,42 +1,26 @@
-BUILD-NOTE — SONG 0l2 (Bank 2 Flash/Cache Fix + B2_DIAG + PadMod Popup Fixes, on top of SONG 0l1)
-Date: 2026-12-16
-Compiler: ARM GCC 15.2.1 (PC build, BANK2_NEW=1)
+# BBox-lxr Build Note — LXR 0g
 
-Images (in E:\bbox mod\BBox-seq-songmac\out\):
-- Normal:  out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+fx2+munchi+master+fault+cave/BLACKBOX.bin (785,259 B, sha256 143fb591b68e8237)
-- Seqmod:  out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+munchi+master+fault+cave/BLACKBOX.bin (785,259 B, sha256 5ff4a3bc4bb2b4dd)
-- Bank 2:  out/BBEXTRA.BIN (154,400 B, B2_ID 0x6e2617d6, sum 0x8b0e8c92)
+**Build ID:** `LXR 0g`, `B2_ID 0x3960998c` (PC build, ARM GCC 15.2.1)
+- `BLACKBOX.bin`: `784,715 B` (SHA256 `8C4F51135E4712C3EEBD73E38B450AB223B0347B2FD17B233FA984B90DF059F5`)
+- `BBEXTRA.BIN`: `307,008 B` (SHA256 `324EAA4D08E14F1E287550A80641BD36F5D7224DD6B7C5E1F69A8B78DE89A023`)
 
-Sizes (PC build, GCC 15.2.1):
-- Bank 1 (.cave): 56,563 / 56,712 B (149 B free; +4 B vs SONG 0l1's 56,559 B)
-- Bank 2: .b2head 16 B + .bank2 154,356 B = 154,372 B (BBEXTRA.BIN 154,400 B; +192 B vs SONG 0l1's 154,208 B)
-- SDRAM: DYN_END 0x4e010 (unchanged from SONG 0l1; 0 B added)
+## What Changed (since LXR 0f)
+1. **Blackbox 24 dB Filter + Fidelity on LXR pads:**
+   - Added `filt_lxr_block()` in Bank 2 (`src/filter_dsp.c`), called right after `lxr_render_voice()` in `insert_process_b2()` (`src/insert_dsp.c`).
+   - Page 0 `Filter:` (`0xc8`) & `Res:` (`0x11`) (+ `ENV2 / LFO2 / LFO3 / MAC1..8`) now drive Blackbox's full 24 dB dual-SVF + Res drive + zero-pop crossfade + Fidelity (`SP1200 / S950 / 16k..2k`) on all 6 LXR voices (including full Snare body + noise + transient).
+   - LXR's internal `FLT:` (`P_LXR_FLT`) now defaults to `Off` (`6`) so it doesn't double-filter or attenuate by -10 dB unless explicitly enabled on LXR Page 2.
+2. **LXR-02 Drive & RingMod in Per-Pad `FX` tab (`Insert:`):**
+   - Extended `Insert:` to `Off | Phaser | Flanger | Gate | Transnt | LXR Drv | RingMod`.
+   - **`LXR Drv`** (`src/lxr_fx.c`, Bank 2): `Model:` (`Tube` ECC83 / `Fold` wavefolder / `Clip` RAT op-amp + 1N914 diode), `Drive:`, `Colour:`, `Tone:`, `Output:`, `Mix:` (shared `0x1be`, with `ENV2/LFO/Macro` mod). Includes 10 Hz DC blocker on Tube/Fold.
+   - **`RingMod`** (`src/lxr_fx.c`, Bank 2): `Wave:` (`Sine / Tri / Saw / Rect / Noise`), `Freq:` (20 Hz–4 kHz exponential, with `ENV2/LFO/Macro` mod), `Mix:` (shared `0x1be`).
+   - **0 extra SDRAM** (states unioned with `line[2][INS_LINE]` in `struct ins_state`), **7 new pad-store entries** (`109 / 112`).
 
-Save format:
-- Unchanged (stock preset.xml <modsource> entries; no sidecar changes).
-
-What changed:
-1. Bank 2 loader & verify fix (Option A — fixes "+2!" / Bank 2 rejected on unit):
-   - Fixed barrier() order ("dsb; isb", was reversed "isb; dsb").
-   - Masked IRQs (PRIMASK) strictly around the 8-word 256-bit flash write burst in flash_word().
-   - Invalidated D-cache over Bank 2 before erase/program and after program (dcache_inv), and added dsb immediately after DCIMVAC in b2_paired() and claimed().
-   - Added B2_DIAG at 0x388003d4 (backup SRAM): if Bank 2 fails to pair, Tools shows the failure code right after "!+N" (or "!.e"/"!.E"):
-       u = open/header/owned/unlock fail    r = flash erase error
-       w = body flash word write error      W = header word 0 write error
-       h = b2_ok() header/id/len mismatch   s = b2_paired() checksum mismatch
-       e = SNECCERR (1-bit ECC)             E = DBECCERR (2-bit ECC)
-2. PadMod 8x12 Popup fixes (Option 1 — all in Bank 2 except small padmod_note pass-through fix):
-   - Fixed Keys-after-PadMod infinite draw loop (widget list cycle on shared ks->box): PadMod tags box ID as PM_BOX_ID (0x823) and never zeroes ks->magic/ks->view; keystrip2 safely detaches and rebuilds only k->box when returning to Keys.
-   - Fixed MSG_MOD_SET (0x71) swapped halfwords in post_mod() (low 16 = signed val, high 16 = field_id).
-   - Fixed row tap handling: sets Menu::msg MENU_NO_HIDE flag (+0x1304 = 1) so taps reach padmod2_msg without hiding the popup.
-   - Moved MSG_KNOB (0x32) handling to padmod2_note (vtable 13) so knobs move slot/Source/Amount and are consumed (underlying pad knobs do not turn); closes popup on screen leave (0xd4) as well as 0xd3.
-
-What to check on the unit:
-1. Flash BOTH BLACKBOX.bin and BBEXTRA.BIN from SONG 0l2:
-   - After auto-flash & reboot, Tools should show "SONG 0l2" with NO "!" (Bank 2 live).
-   - If "!" still appears, note the exact code on Tools (e.g. "!+2w", "!+2r", "!+2e", "!+2s").
-2. Visit Keys screen first, then open any PadView page (e.g. Main Page 0, LFO Page 3, Env 2):
-   - Press INFO: centered 8x12 PadMod popup opens over knobs (no crash).
-   - Tap rows 1..3 and turn TL/TR (slot), BL (Source, all 24 incl. ENV2 & MAC1..MAC8), BR (Amount -100%..+100%); confirm underlying pad knobs do not move.
-   - Return directly to Keys while PadMod is open (or after closing): confirm Keys draws cleanly with no freeze/loop and ARP/Latch/U Scale/Chords still work.
-3. Save and reload preset; confirm <modsource> values persist cleanly.
+## What to Check on the Unit
+1. **BB 24 dB Filter on LXR pads:**
+   - Test `Main -> Filter:` (left = LP, right = HP, 0% = clean bypass) and `Res:` (clean below 50%, growl/drive above 50%) on Drum 1, Snare, Cymbal, and HiHat.
+   - Test `Conf -> Fidelity:` (`SP1200`, `S950`, `8k`, etc.) on an LXR pad.
+   - Test `ENV2` / `LFO2` / `MAC1` modulating `Filter:` on an LXR pad.
+2. **Per-Pad FX — `LXR Drv` & `RingMod` (test on both Sample and LXR pads):**
+   - `LXR Drv`: check `Tube`, `Fold`, `Clip` models; sweep `Drive`, `Colour`, `Tone`, `Output`, `Mix`; verify silence stays quiet (no DC pop when switching).
+   - `RingMod`: check `Sine / Tri / Saw / Rect / Noise`, sweep `Freq` and `Mix`.
+   - Save project -> reload -> verify `Insert`, `LXR Drv` / `RingMod` knobs, and LXR pad settings all restore cleanly.

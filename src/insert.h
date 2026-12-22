@@ -4,8 +4,9 @@
 #include <stdint.h>
 
 #include "transient.h"
+#include "lxr_fx.h"
 
-enum { INS_OFF, INS_PHASER, INS_FLANGER, INS_GATE, INS_TRANS, INS_TYPES };
+enum { INS_OFF, INS_PHASER, INS_FLANGER, INS_GATE, INS_TRANS, INS_LXR_DRV, INS_RINGMOD, INS_TYPES };
 enum { PH_PEBBLE, PH_NINETY, PH_VIBE, PH_DEEP, PH_STEPS, PH_MODELS };
 enum { FL_ELECTRA, FL_JET, FL_TAPE, FL_METAL, FL_MODELS };
 
@@ -40,11 +41,26 @@ struct ins_state {
     float loop[2];                           /* what feeds back */
     float tone[2];                           /* the wet path's low-pass */
     struct ts_state ts;                      /* Transient: its followers and gain */
-    float line[2][INS_LINE];
+    union {
+        float line[2][INS_LINE];
+        struct lxr_drv_state ldrv;           /* LXR-02 Drive (Tube / Fold / Clip) */
+        struct lxr_rm_state lrm;             /* LXR-02 RingMod */
+    };
+};
+
+struct ins_bank {
+    uint32_t magic, scan;
+    struct ins_set set[16];
+    struct ins_state st[16];
 };
 
 /* One block, in place. r may be 0 (a mono mix). */
 void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r, int n);
 int b2_live(void);               /* cpu.c: is flash bank 2, where ins_render lives, the matching payload */
+
+struct lxr_state;
+void insert_tick_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst);
+void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, uint8_t *pad, void *buf, int cls);
+void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8_t *cmd);
 
 #endif

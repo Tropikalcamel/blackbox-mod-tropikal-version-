@@ -44,14 +44,21 @@ PATCHES = [
     # `ldrb.w r3, [r4, #stage]`.
     (0x080599EC, bytes.fromhex("94f86035"), bl(0x080599EC, sym["insert_buf_a"])),
     (0x08059A7C, bytes.fromhex("94f86035"), bl(0x08059A7C, sym["insert_run_a"])),
-    # ... and the early return when no voice is sounding, so a pad carrying the live input still renders.
+    # ... and the early return when no voice is sounding, so a pad carrying the live input or LXR still renders.
     # Same instruction, same byte, pad in r4, in both pad processes.
+    (0x080596E6, bytes.fromhex("00f04381"), bw(0x080596E6, sym["insert_empty_a"])),
+    hook(0x080596FE, 0x0804F4D4, "insert_cmd_a"),
     (0x08059966, bytes.fromhex("94f82830"), bl(0x08059966, sym["insert_live_a"])),
     (0x08067FD4, bytes.fromhex("94f82830"), bl(0x08067FD4, sym["insert_live_b"])),
     (0x08068830, bytes.fromhex("94f88c3b"), bl(0x08068830, sym["insert_buf_b"])),
     (0x0806889C, bytes.fromhex("94f88c3b"), bl(0x0806889C, sym["insert_run_b"])),
     # INFO on a pad parameter screen: on the Insert row, open its knob page (replaces ldrb.w r3, [r3, #0xcc6])
     (0x080A2FD6, bytes.fromhex("93f8c63c"), bl(0x080A2FD6, sym["insert_info_thunk"])),
+    # LXR Synth empty-pad load path (src/insert.c, src/lxr_engine.c): Screen 4 Synth button, INFO routing, Pads/Mixer/Header tiles
+    (0x080F1558, word(0x080BF891), word(sym["lxr_load_tick"] | 1)),
+    (0x080F1588, word(0x080BEEB9), word(sym["lxr_load_msg"] | 1)),
+    hook(0x080A3006, 0x08046070, "lxr_pad_empty"),
+    *[hook(at, 0x0809AD74, "lxr_pad_tile") for at in (0x080A5526, 0x080B3F3E, 0x080B4934, 0x080B5B88, 0x080B89BC)],
     # Tools Main page: Master FX takes Comp Thresh's row (Thresh is on the Compressor knob page now)
     # ... and sits ABOVE Compressor, the order the audio runs in: Master FX, Compressor (its page has the clipper)
     # Colour themes (src/theme.c): "Theme:" at the end of Tools Main, the palette applied before each GUI frame,

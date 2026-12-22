@@ -54,6 +54,42 @@
     live_hook insert_live_a
     live_hook insert_live_b
 
+/* @0x080596e6: class A empty-pad early return (beq.w 0x08059970 when [r4, #0x20] == 0).
+   Let an empty pad with LXR or Live Input continue into the command loop (@0x080596ea) so it receives
+   Level/Pan/Sends/Mute and note-on commands (0x11 / 0x42) from Pad, Keys, Sequencer, Arp, and MIDI In. */
+    .global insert_empty_a
+    .thumb_func
+    .type insert_empty_a, %function
+insert_empty_a:
+    cbnz    r0, 1f
+    push    {r0, r1, r2, r3, r12, lr}
+    mov     r0, r4
+    bl      insert_live
+    cmp     r0, #0
+    pop     {r0, r1, r2, r3, r12, lr}
+    bne     1f
+    ldr     pc, =0x08059971
+1:  ldr     pc, =0x080596eb
+
+/* @0x080596fe: class A command pop (bl FUN_0804f4d4(queue, idx, cmd)).
+   On LXR pads, intercepts note-on commands (0x11 sequencer/MIDI, 0x42 pad/Keys), triggers LXR directly
+   in the audio task, and clears cmd[0] so stock does not spawn a sample voice on top. */
+    .global insert_cmd_a
+    .thumb_func
+    .type insert_cmd_a, %function
+insert_cmd_a:
+    push    {r2, lr}
+    ldr     r3, =0x0804f4d5
+    blx     r3
+    pop     {r2, lr}
+    cbz     r0, 1f
+    push    {r0, r1, r2, r3, r12, lr}
+    mov     r0, r4
+    mov     r1, r2
+    bl      insert_cmd_hook
+    pop     {r0, r1, r2, r3, r12, lr}
+1:  bx      lr
+
 /* @0x08059a7c: class A, after the voice loop. [sp, #0x1c] = a separate buffer is in use, [sp, #0x18] = the buffer. */
     .global insert_run_a
     .thumb_func
@@ -64,6 +100,7 @@ insert_run_a:
     cbz     r1, 1f
     mov     r0, r4
     ldr     r1, [sp, #24 + 0x18]
+    movs    r2, #0
     bl      insert_process
 1:  pop     {r0, r1, r2, r3, r12, lr}
     ldrb.w  r3, [r4, #STAGE_A]
@@ -79,6 +116,7 @@ insert_run_b:
     cmp     r1, sl
     beq     1f
     mov     r0, r4
+    movs    r2, #1
     bl      insert_process
 1:  pop     {r0, r1, r2, r3, r12, lr}
     ldrb.w  r3, [r4, #STAGE_B]

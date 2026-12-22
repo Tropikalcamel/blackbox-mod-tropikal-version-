@@ -293,6 +293,16 @@ void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r
         s->primed = 1;
         return;
     }
+    if (p->type == INS_LXR_DRV) {
+        lxr_drv_block(&s->ldrv, p->model, p->rate, p->depth, p->manual, p->fb, p->mix, l, r, n);
+        s->primed = 1;
+        return;
+    }
+    if (p->type == INS_RINGMOD) {
+        lxr_rm_block(&s->lrm, p->model, p->rate, p->mix, l, r, n);
+        s->primed = 1;
+        return;
+    }
     if (!s->primed) {
         s->depth = p->depth;
         s->manual = p->manual;
@@ -327,3 +337,252 @@ void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r
         flanger(s, &fl_models[p->model < FL_MODELS ? p->model : 0], ch, n, lfo, dry, wet);
     s->primed = 1;
 }
+
+#ifdef __arm__
+#include "dyn.h"
+#include "macro.h"
+#include "lxr_engine.h"
+void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem);
+
+#define FN(addr) ((addr) | 1u)
+typedef int (*b2_setting_fn)(const void *store, unsigned param);
+typedef int (*b2_buf_int_fn)(void *buf);
+typedef int (*b2_buf_chans_fn)(void *buf, float **left, float **right);
+#define fw_setting    ((b2_setting_fn)FN(0x08093e9c))
+#define fw_buf_frames ((b2_buf_int_fn)FN(0x0804d8e8))
+#define fw_buf_chans  ((b2_buf_chans_fn)FN(0x0804d944))
+
+#define P_INS        0x1b6u
+#define P_INS_PH     0x1b7u
+#define P_INS_FL     0x1b8u
+#define P_INS_RATE   0x1b9u
+#define P_INS_MIX    0x1beu
+#define P_INS_GATE   0x1c2u
+#define P_INS_IN     0x1c7u
+#define P_INS_TR     0x170u
+#define ENGINE_PTR   (*(const volatile uint32_t *)(0x2400a9c0u + 0x9a74u))
+#define INPUT_BUS_AT (0x128e0u + 0x1583cu)
+#define APP_PADS     (0x24020088u + 0x1840u)
+#define APP_MUTED(q) (*(const volatile uint8_t *)(0x24020088u + 0x8a88u + ((q) >> 2) * 0x78u + ((q) & 3u) * 0x18u + 0xdu))
+
+struct b2_fw_buf {
+    int32_t cap, len;
+    float *l, *r;
+    uint8_t silent, stereo;
+};
+
+#include "env2.h"
+float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
+
+static unsigned b2_pad_index(const uint8_t *pad)
+{
+    uint32_t id = *(const uint32_t *)(pad + 0x18);
+    return ((id >> 8) & 3u) * 4u + (id & 3u);
+}
+
+static float b2_knob(const void *store, unsigned param)
+{
+    int v = fw_setting(store, param);
+    return (float)(v < 0 ? 0 : v > 1000 ? 1000 : v) * 0.001f;
+}
+
+static inline float b2_clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
+static int b2_samples_at(const float *p, int n)
+{
+    uint32_t a = (uint32_t)p, end = a + 4u * (uint32_t)n;
+    return !(a & 3u) && ((a >= 0x20000000u && end <= 0x20020000u) || (a >= 0x24000000u && end <= 0x24080000u)
+                         || (a >= 0xc0000000u && end <= 0xc4000000u));
+}
+
+static void b2_add_input(const struct ins_set *p, float *l, float *r, int n)
+{
+    uint32_t engine = ENGINE_PTR;
+    if ((engine & 3u) || engine < 0x24000000u || engine >= 0x24080000u - INPUT_BUS_AT - sizeof(struct b2_fw_buf))
+        return;
+    const volatile struct b2_fw_buf *bus = (const volatile struct b2_fw_buf *)(engine + INPUT_BUS_AT);
+    int bn = bus->len ? bus->len : bus->cap;
+    const float *il = bus->l, *ir = bus->stereo ? bus->r : il;
+    if (bus->silent || bn <= 0 || bn > 1024 || !b2_samples_at(il, bn) || !b2_samples_at(ir, bn))
+        return;
+    if (bn < n)
+        n = bn;
+    const float *a = p->input == IN_RIGHT ? ir : il;
+    const float *b2 = p->input == IN_LEFT ? il : ir;
+    for (int i = 0; i < n; i++) {
+        l[i] += a[i];
+        if (r)
+            r[i] += b2[i];
+    }
+}
+
+void insert_tick_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst)
+{
+    unsigned q = b->scan++ & 15u;
+    const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
+    struct ins_set *p = &b->set[q];
+    unsigned type = (unsigned)fw_setting(store, P_INS);
+    if (type >= INS_TYPES)
+        type = INS_OFF;
+    unsigned in = (unsigned)fw_setting(store, P_INS_IN);
+    int muted = APP_MUTED(q);
+    if (in >= IN_SOURCES || muted)
+        in = IN_OFF;
+    p->input = (uint8_t)in;
+    if (lst && mb)
+        lxr_sync_pad_b2(mb, lst, q, store, muted);
+    if (type == INS_OFF) {
+        p->type = INS_OFF;
+        b->st[q].type = INS_OFF;
+        return;
+    }
+    unsigned model = 0, models = 1;
+    if (type == INS_PHASER) {
+        model = (unsigned)fw_setting(store, P_INS_PH);
+        models = PH_MODELS;
+    } else if (type == INS_FLANGER) {
+        model = (unsigned)fw_setting(store, P_INS_FL);
+        models = FL_MODELS;
+    } else if (type == INS_LXR_DRV) {
+        model = (unsigned)fw_setting(store, P_INS_LD_MODEL);
+        models = LXR_DRV_MODELS;
+    } else if (type == INS_RINGMOD) {
+        model = (unsigned)fw_setting(store, P_INS_RM_WAVE);
+        models = LXR_RM_WAVES;
+    }
+    p->model = (uint8_t)(model < models ? model : 0);
+    if (type == INS_TRANS) {
+        int m = fw_setting(store, P_INS_TR);
+        p->ts.model = (uint32_t)(m >= 0 && m < TS_MODELS ? m : TS_DIFFER);
+        int a = fw_setting(store, P_INS_TR + 1), su = fw_setting(store, P_INS_TR + 2);
+        p->ts.attack = (float)(a < -1000 ? -1000 : a > 1000 ? 1000 : a) * 0.001f;
+        p->ts.sustain = (float)(su < -1000 ? -1000 : su > 1000 ? 1000 : su) * 0.001f;
+        p->ts.speed = b2_knob(store, P_INS_TR + 3);
+        p->ts.length = b2_knob(store, P_INS_TR + 4);
+        int o = fw_setting(store, P_INS_TR + 5);
+        o = o < -12000 ? -12000 : o > 12000 ? 12000 : o;
+        p->ts.output = 0.5f + (float)o * (1.0f / 24082.4f);
+        p->ts.mix = b2_knob(store, P_INS_TR + 6);
+        p->type = (uint8_t)type;
+        return;
+    }
+    p->mix = b2_knob(store, P_INS_MIX);
+    if (type != INS_GATE)
+        p->mix = b2_clamp01(p->mix + env2_mod_sum_b2(mb, store, q, P_INS_MIX));
+    if (type == INS_GATE) {
+        p->mix = 1.0f;
+        p->thresh = b2_knob(store, P_INS_GATE);
+        p->attack = b2_knob(store, P_INS_GATE + 1);
+        p->hold = b2_knob(store, P_INS_GATE + 2);
+        p->release = b2_knob(store, P_INS_GATE + 3);
+        p->floor = b2_knob(store, P_INS_GATE + 4);
+    } else if (type == INS_LXR_DRV) {
+        p->rate   = b2_clamp01(b2_knob(store, P_INS_LD_DRIVE) + env2_mod_sum_b2(mb, store, q, P_INS_LD_DRIVE));
+        p->depth  = b2_knob(store, P_INS_LD_COLOR);
+        p->manual = b2_knob(store, P_INS_LD_TONE);
+        p->fb     = b2_knob(store, P_INS_LD_OUT);
+    } else if (type == INS_RINGMOD) {
+        p->rate   = b2_clamp01(b2_knob(store, P_INS_RM_FREQ) + env2_mod_sum_b2(mb, store, q, P_INS_RM_FREQ));
+    } else {
+        p->rate = b2_knob(store, P_INS_RATE);
+        p->depth = b2_clamp01(b2_knob(store, P_INS_RATE + 1) + env2_mod_sum_b2(mb, store, q, P_INS_RATE + 1));
+        p->manual = b2_knob(store, P_INS_RATE + 2);
+        p->fb = b2_knob(store, P_INS_RATE + 3);
+        p->spread = b2_knob(store, P_INS_RATE + 4);
+    }
+    p->type = (uint8_t)type;
+}
+
+void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8_t *cmd)
+{
+    if (!mb || !lst || !pad || !cmd)
+        return;
+    uint8_t op = cmd[0];
+    /* Class A note-on/off opcodes in FUN_080596b0 (0x0805971c jump table):
+     *   0x02 = Keys / Pads tap / Play button Note-On (shared queue -> check pad_id @ +0x08)
+     *   0x03 = Keys / Pads Note-Off (shared queue -> check pad_id @ +0x08)
+     *   0x05 = MIDI In chromatic Note-On, 0x06 = MIDI Note-Off
+     *   0x11 = Sequencer / Arp Note-On (shared queue -> check pad_id @ +0x08)
+     *   0x18 = MIDI / Pad trigger (root note 60, vel @ +0x10)
+     *   0x8b = One-shot pad trigger (root note 60, vel 100) */
+    int is_off = (op == 0x03u || op == 0x06u);
+    if (!is_off && op != 0x02u && op != 0x05u && op != 0x11u && op != 0x18u && op != 0x8bu)
+        return;
+    if ((op == 0x02u || op == 0x03u || op == 0x11u) && *(const uint32_t *)(cmd + 0x08) != *(const uint32_t *)(pad + 0x18))
+        return;
+    /* Stock @0x0805a7e4 / 0x0805a7b8: MIDI In Note-On/Off (0x05/0x06) only fire when [pad + 0xf4] != 0 */
+    if ((op == 0x05u || op == 0x06u) && *(const uint32_t *)(pad + 0xf4) == 0u)
+        return;
+    unsigned q = b2_pad_index(pad);
+    if (q >= 16u)
+        return;
+    unsigned voice = DYN_LXR_VOICE(mb)[q];
+    if (voice == 0u || voice > LXR_NUM_VOICES)
+        return;
+    struct env2_state *e2 = (struct env2_state *)(mb + ENV2_OFFSET);
+    if (is_off) {
+        if (e2->magic == ENV2_MAGIC)
+            env2_voice_release_b2(e2, q, 0);
+        cmd[0] = 0u;
+        return;
+    }
+    unsigned note = 60u, vel = 100u;
+    if (op == 0x02u || op == 0x05u || op == 0x11u) {
+        note = *(const uint32_t *)(cmd + 0x0c);
+        vel  = *(const uint32_t *)(cmd + 0x10);
+        if (note == 0u) note = 60u;
+        if (vel == 0u)  vel  = 100u;
+    } else if (op == 0x18u) {
+        vel = *(const uint32_t *)(cmd + 0x10);
+        if (vel == 0u) vel = 100u;
+    }
+    if (note > 127u) note = 127u;
+    if (vel > 127u)  vel  = 127u;
+    lxr_trigger(lst, (int)voice - 1, (uint8_t)note, (uint8_t)vel);
+    if (e2->magic == ENV2_MAGIC)
+        env2_voice_start_b2(e2, q, 0);
+    cmd[0] = 0u; /* consumed by LXR: prevent stock from spawning a sample voice */
+}
+
+void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, uint8_t *pad, void *buf, int cls)
+{
+    unsigned q = b2_pad_index(pad);
+    if (mb)
+        macro_fx_apply_b2(mb, pad, q, cls);
+    if (!b || !buf)
+        return;
+    const struct ins_set *p = &b->set[q];
+    const struct lxr_head *h = (const struct lxr_head *)lst;
+    int lxr_on = h && h->magic == LXR_MAGIC && ((h->active_mask >> q) & 1u);
+    if (p->type == INS_OFF && p->input == IN_OFF && !lxr_on)
+        return;
+    float *li = 0, *ri = 0;
+    int ni = fw_buf_frames(buf);
+    fw_buf_chans(buf, &li, &ri);
+    if (p->input != IN_OFF && li && ni > 0)
+        b2_add_input(p, li, ri, ni);
+    if (lxr_on && li && ni > 0 && mb) {
+        unsigned v = DYN_LXR_VOICE(mb)[q];
+        if (v >= 1u && v <= LXR_NUM_VOICES) {
+            struct env2_state *e2 = (struct env2_state *)(mb + ENV2_OFFSET);
+            if (e2->magic == ENV2_MAGIC)
+                env2_voice_tick_b2(e2, q, 0, (uint32_t)ni);
+            const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
+            lxr_sync_pad_b2(mb, lst, q, store, 0);
+            lxr_render_voice(lst, (int)v - 1, li, ri, ni);
+            filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb);
+        }
+    }
+    if (p->type == INS_OFF)
+        return;
+    struct ins_state *s = &b->st[q];
+    if (s->type != p->type || s->model != p->model) {
+        for (unsigned i = 0; i < sizeof *s / 4u; i++)
+            ((volatile uint32_t *)s)[i] = 0;
+        s->type = p->type;
+        s->model = p->model;
+    }
+    if (li && ni > 0)
+        ins_render(s, p, li, ri, ni);
+}
+#endif
