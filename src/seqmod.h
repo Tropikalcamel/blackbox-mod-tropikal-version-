@@ -6,6 +6,7 @@
 #ifndef SEQMOD_H
 #define SEQMOD_H
 #include <stdint.h>
+#include "gen_engine.h"
 
 #define LAUNCH_BAR    0          /* stock: the next multiple of Quant Size */
 #define LAUNCH_STEP   1          /* the lane's next step on its own grid */
@@ -123,6 +124,9 @@ struct arp_state {
     uint32_t used;               /* runs taken (a quick "none" for the note player's every block) */
     struct arp_run run[ARP_RUNS];
     struct arp_live live;
+    uint8_t gen_live;            /* GEN 1e (genlive.c): audio, any GEN is live this block (the note player lets sequences through) */
+    uint8_t _g[3];
+    struct gen_out gen_scratch;  /* GEN 1e: gen_eval's output while a live GEN plays (audio task only, 1026 B) */
 };
 typedef volatile struct arp_state arp_state_t;
 _Static_assert(sizeof(struct arp_state) <= ARP_BYTES, "the arp's state fits its 0x2000 in the permanent block");
@@ -290,6 +294,10 @@ void arp_tick(seqmod_state_t *s, arp_state_t *a, uint8_t *seq, uint8_t *clock, i
 void arp_replace(arp_state_t *a, uint8_t *seq, int64_t now);   /* 0n.3: from arp_tick (global for its test) */
 int arp_keys_note(arp_state_t *a, uint32_t pad, unsigned note, int vel, int a5, int on);
 void arp_live_tick(arp_state_t *a, uint8_t *engine, int frames);
+/* genlive.c, bank 2 (GEN 1e): live GEN playback */
+void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, const int64_t *win);
+int gen_replace(seqmod_state_t *s, uint8_t *mem, const uint8_t *seq);   /* GD 1a: not for a Drum sequence */
+void gen_live_scan(arp_state_t *a, uint8_t *mem);
 
 /* Is the sequence's arp on (its lane record, seqmod_msg)? */
 static inline int seqmod_arp_in(seqmod_state_t *s, const void *seq)

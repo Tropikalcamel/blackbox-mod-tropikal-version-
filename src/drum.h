@@ -88,6 +88,7 @@ static inline struct drum_state *drum_block(seqmod_state_t *s)
 _Static_assert(sizeof(struct drum_state) <= DRUM_BYTES, "the drum block is 0x100 bytes");
 
 /* bank 2, b2_live() only */
+int  drum_is(seqmod_state_t *s, const uint8_t *seq);   /* 1 = a Drum sequence (GEN stays silent on it, genlive.c) */
 int  drum_skip(seqmod_state_t *s, const uint8_t *seq, unsigned chan);      /* 1 = a drum lane's note: stock's note-on is skipped */
 void drum_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, const int64_t *win);   /* the steps due in [win[0], win[1]) */
 int  drum_len(const void *store, unsigned lane);     /* the lane's own length in a pattern's store, 0 = none */

@@ -460,6 +460,13 @@ static void button2(int x, int y, int w, int h, const char *a, const char *b, vo
     small(b, x + w / 2 - len(b) * 3, y + h / 2 - 9, C_TEXT, cv);
 }
 
+static void live_button(int x, int y, int w, int h, int on, void *cv)    /* GEN 1e: the LIVE toggle, the 4th slot of the note row */
+{
+    box(x, y, w, h, on ? C_BLUE : C_BAR, cv);
+    small("LIVE", x + w / 2 - 12, y + h / 2 + 1, on ? C_BG : C_TEXT, cv);
+    small(on ? "On" : "Off", x + w / 2 - (on ? 6 : 9), y + h / 2 - 9, on ? C_BG : C_TEXT, cv);
+}
+
 static int bake_pat(const struct gen_page *pg)
 {
     return pg->bake_to <= 3 ? pg->bake_to : pg->layer;
@@ -502,6 +509,7 @@ static void draw_setup(struct gen_page *pg, struct gen_knobs *g, void *cv)
         note_name(*nv[i], t);
         slider(i * 80, SU_NOTE_Y, nl[i], t, *nv[i], 127, nc_[i], cv);
     }
+    live_button(244, SU_NOTE_Y + 4, 72, 28, (g->used & GEN_LIVE) != 0, cv);
     num(t, (int)(g->dum.seed % 1000u));
     slider(0, SU_SEED_Y, "DUM SEED", t, (int)(g->dum.seed % 1000u), 999, C_TEAL, cv);
     num(t, (int)(g->tak.seed % 1000u));
@@ -928,6 +936,8 @@ static void gp_down(uint8_t *w, const int32_t *pt)
             if (x < 240) {
                 pg->drag = (uint8_t)(2 + x / 80);
                 fader_at(pg, g, 0, x / 80, x);
+            } else {
+                g->used ^= GEN_LIVE;                    /* GEN 1e: LIVE on / off (this pattern's GEN plays from the audio block) */
             }
         } else if (y >= SU_SEED_Y && y < SU_SEED_Y + ROW_H) {
             pg->row = 1;
@@ -1119,6 +1129,7 @@ int gen_open_b2(uint8_t *mem, uint8_t *view)
     follow(pg, view);
     if (!pg->seq || !gen_get(mem, pg->seq))
         return 0;                                       /* not a sequence cell (a Pads roll): stock's EDIT */
+    gen_get(mem, pg->seq)->used |= GEN_LIVE;            /* GEN 1g: a sequence on GEN plays it (BACK to the roll ends it) */
     pg->open = 1;
     pg->stale = pg->dirty = 1;
     return 1;
@@ -1134,6 +1145,9 @@ int gen_back_b2(uint8_t *mem)
         pg->dirty = 1;
         return 1;
     }
+    struct gen_knobs *g = gen_find(mem, pg->seq);
+    if (g)
+        g->used &= (uint8_t)~GEN_LIVE;                  /* back on the roll: its own notes sound (a Bake's too) */
     pg->open = 0;
     return 1;
 }

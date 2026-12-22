@@ -70,7 +70,7 @@ int drum_len(const void *store, unsigned lane)
     return v > DRUM_MAX_LEN ? 0 : (int)v;
 }
 
-static int is_drum(seqmod_state_t *s, const uint8_t *seq)
+int drum_is(seqmod_state_t *s, const uint8_t *seq)
 {
     int i = seqmod_lane_in(s, seq, 0);
     return i >= 0 && s->last[i].drum && (*(const uint32_t *)(seq + SEQ_CODE) >> 16 & 0x1f) == 1;
@@ -78,7 +78,7 @@ static int is_drum(seqmod_state_t *s, const uint8_t *seq)
 
 int drum_skip(seqmod_state_t *s, const uint8_t *seq, unsigned chan)
 {
-    return chan - DRUM_CHAN < DRUM_LANES && is_drum(s, seq);
+    return chan - DRUM_CHAN < DRUM_LANES && drum_is(s, seq);
 }
 
 /* does a note with this PLAY value sound on the lane's pass-th time round? */
@@ -124,7 +124,7 @@ void drum_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint
 {
     const uint8_t *pat = *(uint8_t *const *)(seq + SEQ_PLAYING);
     int64_t t0 = win[0], t1 = win[1];
-    if (!pat || t1 <= t0 || t1 - t0 > 2 * BAR_TICKS || !is_drum(s, seq))
+    if (!pat || t1 <= t0 || t1 - t0 > 2 * BAR_TICKS || !drum_is(s, seq))
         return;
     int64_t base;
     seqmod_fw_step_ticks(&base, seq);                   /* stock's step: where the events sit */

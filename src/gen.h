@@ -1,4 +1,4 @@
-/* GEN 1c: comment touched on purpose so B2_ID changes and the loader gets fresh tries (the 1a payload spent its 2 on the unit). */
+/* GEN 1g: comment touched on purpose so B2_ID changes and the loader gets fresh tries (the 1a payload spent its 2 on the unit). */
 /*
  * GEN state: per-sequence rhythm knobs. Lives in the tail of seqmod.c's 0x1000 SDRAM block (no layout change):
  * seqmod_state uses 0xd18 (ARM GCC 15.2.1, measured), GEN takes the last GEN_BYTES. Keyed by sequence cell
@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #define GEN_CELLS     20                       /* 4 rows x 5 columns: pattern A (this block) */
+#define GEN_LIVE      4u                       /* gen_knobs.used bit 2 */
 #define GEN_ALL       80                       /* x 4 patterns: index = pattern x 20 + row x 5 + col */
 #define GEN_MAGIC     0x47454e31u              /* "GEN1" */
 #define GEN_BYTES     0x2d4u                   /* 4 + 20 x 36 */
@@ -39,7 +40,8 @@ struct gen_knobs {
     uint8_t  coupling:4;   /* GEN_CPL_*, 0..6 (one byte with grouping, frees 3 B for the bake notes) */
     uint8_t  grouping:4;   /* 0..2 */
     uint8_t  dyn;          /* 0..100 */
-    uint8_t  used;         /* 1 = this cell has GEN data (saved) */
+    uint8_t  used;         /* bit 0 = this cell has GEN data (saved), bit 1 GEN_LEFT_OPEN (genpage2.c), bit 2 GEN_LIVE (plays from the
+                              audio block, genlive.c; saved as lv), bit 3 reserved (REPLACE: LIVE replaces now) */
     uint8_t  scale;        /* Roi 2026-12-18: GEN's own, per sequence; the scale list's index (0 .. 105), as Keys' 0x89 */
     uint8_t  root;         /* 0 = A, as Keys' root (0x8a) */
     uint8_t  dum_note, tak_note, clp_note;   /* Bake pitches, MIDI 0..127 (defaults 36/38/39) */
@@ -61,6 +63,7 @@ _Static_assert(sizeof(struct gen_block2) == GEN2_BYTES, "gen_block2 size");
 /* bank 2, b2_live() only */
 int gen_cell_index(const void *seq);                              /* 0..79 (pattern x 20 + row x 5 + col), or -1 */
 struct gen_knobs *gen_find(uint8_t *mem, const void *seq);        /* used entry, or 0 */
+struct gen_knobs *gen_entry(uint8_t *mem, int i);                 /* entry i (0..79) as it is, or 0 (genlive.c) */
 struct gen_knobs *gen_get(uint8_t *mem, const void *seq);         /* entry, made used with defaults if new */
 void gen_defaults(struct gen_knobs *g);
 void gen_drop(uint8_t *mem, const void *seq);                     /* stock reset the cell to defaults: no GEN */

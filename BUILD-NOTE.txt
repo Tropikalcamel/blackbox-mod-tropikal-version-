@@ -1,13 +1,10 @@
-BUILD-NOTE: DRUM 0e (tested on the unit by Roi)
-Date: 2026-12-22. Tree: E:\bbox mod\BBox-seq-drum, branch seqmod-drum, on 5207f06 (DRUM 0c). Package: E:\bbox mod\flash-drum-0e.
-
-DRUM 0e = DRUM 0d (tested, working) + CLR. Built on GEN 1d, without GEN 1g's live GEN. PC build, GCC 15.2.1.
-Flash BOTH BLACKBOX.bin (784459 B, sha256 afb139657b2daed6) and BBEXTRA.BIN (200512 B, new bank 2 id 0xc8dccb98). Check: Tools shows no "!", version DRUM 0e.
-New: CLR at the top, where "Pad 1" was. It opens a small box: Pad n (the picked pad) or All.
- Only notes go, and only in the pattern you see. The pads' lengths stay. All also clears notes on pads 9 to 16, which the drum view does not show.
- A tap beside the box, CLR again or BACK shuts it.
-Check 1: CLR, Pad n: only that pad is empty. Do it while it plays too: no hanging notes.
-Check 2: CLR, All: the pattern is empty, the other patterns A-D are not.
-Check 3: after a CLR, UNDO on the SEQS page: the notes are back.
-Check 4: Clear on a KEYS roll still reads Sel and Seq and works as before.
-Known: stock's UNDO holds one step, so it brings back the last clear only.
+BUILD-NOTE: GD 1a = DRUM 0e + GEN 1g merged (tested on the unit by Roi 2026-12-22: "all is working well")
+Date: 2026-12-22. Tree: E:\bbox mod\BBox-seq-dg, branch seqmod-drum-gen (merge of seqmod-drum 3248011 and seqmod-gen-live d7eeb4b, base 69f98ff). Package: E:\bbox mod\flash-gd-1a.
+Both sides' features: Drum mode (DRUM 0e) and live GEN (GEN 1g). PC build, GCC 15.2.1. Numbers: see HANDOFF-GD-merge.md.
+New in the merge: GEN is silent on a sequence that is switched to DRUM (its own pads sound, the GEN notes do not), and the sequence's notes are not skipped for GEN.
+Check 1: Drum sequence plays its pads as in DRUM 0e (polymeter, CLR, tap-in).
+Check 2: GEN sequence (LIVE on, EDIT) plays GEN as in GEN 1g.
+Check 3: GEN LIVE on a sequence, then switch it to DRUM: only the drum pads sound. Back to PADS: GEN plays again.
+Check 4: a Drum sequence on one pad row and a GEN on another at once: both play; stop / mute: no hanging notes.
+Check 5: save and reload: drum, drumlen and lv come back.
+Check 6: version reads GD 1a, Tools shows no "!".

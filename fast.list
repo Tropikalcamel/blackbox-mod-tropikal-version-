@@ -32,3 +32,5 @@ test_drum.py
 test_drummode.py
 test_pianoslice.py
 test_drumapp.py
+test_gen_live.py
+test_gen_live_entry.py
