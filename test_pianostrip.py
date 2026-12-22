@@ -151,6 +151,10 @@ for i, mode in ((0x7E7, 1), (0x7E8, 2), (0x7E6, 0)):
 tap(ID, 15000)
 msg(2, 0x27, 15100)
 check("EDIT opened: the strip's menus close", e.r8(MENU + 0x30) == 1 and e.r8(BTN + 0x96) == 0)
+# GEN 1d: EDIT reads GEN and opens the GEN page (genpage2.c), not stock's menu; BACK closes the page (gen_back_b2).
+GEN_OPEN = SDRAM + PRISM + 0x3F110 + 0x2940 + 72     # struct gen_page.open (genpage.h)
+check("EDIT opened the GEN page (GEN 1d)", e.r8(GEN_OPEN) == 1, e.r8(GEN_OPEN))
+e.uc.mem_write(GEN_OPEN, b"\x00")                      # the page closed again, as BACK does: the rest is the strip's
 e.uc.mem_write(R + 0xB2B4, b"\x01\x01")
 tick()
 check("the fold set elsewhere (key strip): the Fold label follows (its state 2)", e.r8(FOLD) == 2)

@@ -360,6 +360,7 @@ seqmod 0x0809450c bl song_sec_defaults
 seqmod 0x08094886 bl comp_defaults
 seqmod 0x08095cb6 bl seqmod_ratchet_load_thunk
 seqmod 0x08097028 bl macro_xml_load_hook
+seqmod 0x08096db4 bl seqmod_gen_load_thunk
 seqmod 0x08098456 bl ks_clr_gate
 seqmod 0x08098e72 bl munchi_list
 seqmod 0x0809a69c word duck_source_codes
@@ -521,3 +522,7 @@ seqmod 0x080f1758 word song_tick
 seqmod 0x080f1788 word song_msg
 seqmod 0x080f178c word song_note
 seqmod 0x080f19a8 word splash_draw
+normal 0x080c0880 word ps_gen_label
+normal 0x080f168c word ps_note
+seqmod 0x080c0880 word ps_gen_label
+seqmod 0x080f168c word ps_note

@@ -31,6 +31,7 @@
  * built first. No block: no strip, the page is stock. GUI task, except ps_key (app task: reads, and sets one byte
  * for the GUI task).
  */
+#include "genpage.h"
 #include <stdint.h>
 #include "strip.h"
 
@@ -50,68 +51,18 @@ typedef void (*key_fn)(uint8_t *app, const uint16_t *msg);
 #define fw_roll_move  ((touch_fn)FN(0x080bb570))
 #define fw_roll_up    ((touch_fn)FN(0x080bc580))
 #define fw_key        ((key_fn)FN(0x080a2e60))
+#define fw_roll_note  ((msg_fn)FN(0x080c130c))  /* the roll view's notifications, vtable 0x080f1658 slot 13 */
 
 uint8_t *master_block(void);                      /* master.c */
+int b2_live(void);                                /* cpu.c */
+void ps_tick_b2(uint8_t *mem, uint8_t *roll);     /* pianostrip2.c */
 void pf_set(uint8_t *roll, int mode);             /* pianofold.c: 0 off, 1 notes, 2 scale */
 int mp_back(unsigned key);                           /* macropage.c */
 int ks_key(unsigned key);                         /* keystrip.c: BACK / INFO on the Keys screen */
 int song_key(unsigned key);                       /* songstrip.c: BACK / INFO on the Song screen */
 int padmod_key(unsigned key);                     /* padmod.c: BACK closes Pad Mod popup */
 
-#define PRISM_BYTES   0x56800u
-#define STRIP_OFFSET  (PRISM_BYTES + 0x3f110u)    /* master.c: EXTRA_BYTES gives it 0x3000 */
-#define MAGIC         0x50535432u                 /* "PST2" */
-
-#define VIEW_ROLL     0x38
-#define VIEW_SEQ      0xb494                      /* the sequence: its number in the low byte */
-#define VIEW_MENU     0xbc10                      /* EDIT's menu */
-#define VIEW_EDIT     0xb8bc                      /* the EDIT button */
-#define ROLL_FOLD     0xb2b4
-#define ROLL_SCALE    0xb2b5
-#define KEY_BACK      0x07                        /* the unit (SEQ 0l): 7 is BACK, 0x0c INFO */
-#define KEY_INFO      0x0c
-
-#define PAGE_W        320
-#define SEEN_MS       150                         /* the page counts as on screen this long after its last frame */
-
-enum { B_FOLD, B_COPY, B_CLEAR, B_DOUBLE, BUTTONS };
-enum { M_FOLD, M_CLEAR, MENUS };
-#define ID_FIRST      0x7e2                       /* pianofold.c has 0x7e0 / 0x7e1 */
-#define ID_FOLD_OFF   (ID_FIRST + BUTTONS)        /* 0x7e6 .. 0x7e8: Off, Notes, Scale */
-#define ID_CLR_SEL    (ID_FOLD_OFF + 3)           /* 0x7e9 */
-#define ID_CLR_SEQ    (ID_CLR_SEL + 1)            /* 0x7ea */
-#define ID_LAST       ID_CLR_SEQ
-
-#define E_COPY        0x29                        /* the EDIT menu's ids, as the view handles them */
-#define E_CUT         0x28
-#define E_PASTE       0x2a
-#define E_CLEAR_SEQ   0x25
-#define E_CLEAR_SEL   0x199
-#define E_DOUBLE      0x186
-#define E_IMPORT      0x12
-#define E_EDIT        0x27                        /* the EDIT button */
-#define E_UNDO        0x11e                       /* the main page's UNDO */
-#define MSG_TARGET    0x080cfba4u                 /* the + 4 word of every click message the pages post */
-
-struct strip {
-    uint32_t magic;
-    uint8_t *view;
-    uint32_t pad0, pad1;
-    uint32_t seen;                                /* the page's last frame */
-    int32_t y;                                    /* the strip's y now */
-    uint8_t copied;                               /* the button reads Paste */
-    uint8_t fold;                                 /* the fold the Fold label shows */
-    uint8_t close;                                /* BACK asked (app task): close the boxes, show it all */
-    uint8_t eat;                                  /* a roll touch that closed a box: its move / up are not the roll's */
-    strip_btn btn[BUTTONS];
-    strip_menu menu[MENUS];
-    struct tap tap[BUTTONS];
-};
-_Static_assert(sizeof(struct strip) <= 0x2c00, "master.c's EXTRA_BYTES gives the strip 0x2c00 (0x400 to songstrip)");
-_Static_assert(__builtin_offsetof(struct strip, copied) == 24 && __builtin_offsetof(struct strip, btn) == 28,
-               "test_pianostrip.py reads these where they have always been");
-
-static const char *const fold_names[3] = {"Fold", "Fold N", "Fold S"};
+#include "pianostrip.h"
 
 static struct strip *block(void)
 {
@@ -148,11 +99,6 @@ static void undo(uint8_t *view)
     fw_post(view, m);
 }
 
-static int fold_of(const uint8_t *roll)
-{
-    return !roll[ROLL_FOLD] ? 0 : roll[ROLL_SCALE] ? 2 : 1;
-}
-
 static int any_open(const struct strip *p)
 {
     return strip_box_open(p->menu[M_FOLD]) || strip_box_open(p->menu[M_CLEAR]);
@@ -183,23 +129,6 @@ static void place(struct strip *p, int32_t y)
     strip_place(p->btn, BUTTONS, 0, y);
 }
 
-static void build(struct strip *p, uint8_t *view)
-{
-    static const char *const names[BUTTONS] = {"Fold", "Copy", "Clear", "Double"};
-    static const char *const fold_items[3] = {"Off", "Notes", "Scale"};
-    static const char *const clear_items[2] = {"Sel", "Seq"};
-    struct rect above = {0, STRIP_H, PAGE_W, 182 - STRIP_H};   /* the roll's area above the strip */
-    strip_buttons(view, p->btn, BUTTONS, ID_FIRST, names);     /* at the end of the list: under menus and panels */
-    place(p, 0);
-    strip_box(view, p->menu[M_FOLD], fold_items, 3, ID_FOLD_OFF, above);
-    strip_box(view, p->menu[M_CLEAR], clear_items, 2, ID_CLR_SEL, above);
-    for (int i = 0; i < BUTTONS; i++)
-        p->tap[i] = (struct tap){0, 0};
-    p->copied = p->fold = p->close = p->eat = 0;
-    p->view = view;
-    p->magic = MAGIC;
-}
-
 /* The roll's rect, from the view constructor and FUN_080c0480 (bl FUN_080bb388): its bottom 32 px go to the strip. */
 void ps_roll_rect(uint8_t *roll, const struct rect *r)
 {
@@ -215,42 +144,13 @@ void ps_roll_rect(uint8_t *roll, const struct rect *r)
     fw_roll_rect(roll, &s);
 }
 
-/* From pf_tick, every frame the roll is on screen: build once, then keep the boxes, labels and pressed looks right. */
+/* From pf_tick, every frame the roll is on screen. The body (build once, keep the boxes, labels and pressed looks
+   right, the GEN page) is pianostrip2.c's: bank 2 not live, no strip is built and the page is stock's. */
 void ps_tick(uint8_t *roll)
 {
-    uint8_t *view = roll - VIEW_ROLL;
-    struct strip *p = block();
-    if (!p)
-        return;
-    uint32_t now = strip_now();
-    if (p->magic != MAGIC || p->view != view) {
-        build(p, view);
-        p->seen = now;
-        ps_roll_rect(roll, (const struct rect *)(roll + 4));   /* the current layout, with the strip */
-        return;
-    }
-    if (now - p->seen > SEEN_MS)                  /* back on the page: no box left from the last visit */
-        close_menus(p);
-    p->seen = now;
-    if (p->close) {                               /* BACK */
-        p->close = 0;
-        close_menus(p);
-        close_edit(view);
-    }
-    for (int m = 0; m < MENUS; m++) {
-        uint8_t *b = menu_btn(p, m);
-        if (!strip_box_open(p->menu[m])) {
-            if (b[BTN_PRESSED])
-                strip_pressed(b, 0);
-        } else {
-            p->menu[m][W_DIRTY] = 1;              /* drawn again over the roll's own redraws (the playhead) */
-        }
-    }
-    int f = fold_of(roll);                        /* the key strip's double-tap changes it too */
-    if (f != p->fold) {
-        p->fold = (uint8_t)f;
-        strip_label(p->btn[B_FOLD], fold_names[f]);
-    }
+    uint8_t *mem = master_block();                /* 0: no block, no strip */
+    if (mem && b2_live())
+        ps_tick_b2(mem, roll);
 }
 
 static void toggle(struct strip *p, uint8_t *view, int m)
@@ -269,8 +169,11 @@ int ps_msg(uint8_t *view, const uint16_t *msg)
     if (!p)
         return 0;
     unsigned type = msg[0], id = msg[6];
-    if (type == 2 && id == E_EDIT)
+    if (type == 2 && id == E_EDIT) {
         close_menus(p);                           /* EDIT opens its menu: ours close; stock goes on */
+        if (b2_live() && gen_open_b2(master_block(), view))
+            return 1;                             /* GEN: the page, not stock's menu */
+    }
     if (id < ID_FIRST || id > ID_LAST || (type != 1 && type != 2))
         return 0;
     uint32_t now = strip_now();
@@ -357,6 +260,8 @@ int ps_roll_up(uint8_t *roll, const void *pt, int a, int b)
 /* The app's key handler (bl FUN_080a2e60 @0x080a23cc). App task. */
 void ps_key(uint8_t *app, const uint16_t *msg)
 {
+    if (msg[0] == KEY_BACK && b2_live() && gen_back_b2(master_block()))
+        return;                                   /* the GEN page closes */
     struct strip *p = msg[0] == KEY_BACK ? on_screen(strip_now()) : 0;
     if (p && (any_open(p) || !p->view[VIEW_MENU + W_HIDDEN])) {
         p->close = 1;                             /* the GUI task does it on its next frame; the page stays */
@@ -368,3 +273,12 @@ void ps_key(uint8_t *app, const uint16_t *msg)
         return;
     fw_key(app, msg);
 }
+
+/* The roll view's notifications (vtable 0x080f1658 slot 13, stock FUN_080c130c): the knobs go to the GEN page while
+   it is up. */
+int ps_note(uint8_t *view, const uint16_t *msg)
+{
+    return b2_live() && gen_note_b2(master_block(), view, msg) ? 0 : fw_roll_note(view, msg);
+}
+
+const char ps_gen_label[] = "GEN";                /* the EDIT button's label (patches/master.py, literal 0x080c0880) */

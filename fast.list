@@ -15,3 +15,16 @@ test_bank2.py
 test_b2load.py
 test_scales.py
 test_scl_parse.py
+test_macro_matrix.py
+test_macro_matrix_save.py
+test_seqfix.py
+test_seqmod.py
+test_ratchetui.py
+test_cond.py
+test_arprec.py
+test_gen_save.py
+test_gen_engine.py
+test_genpage.py
+test_sdram_layout.py
+test_pianostrip_nob2.py
+test_pianostrip.py

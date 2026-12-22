@@ -30,6 +30,7 @@
 #include <stdint.h>
 #include "vhs.h"
 #include "dyn.h"
+#include "gen.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -507,7 +508,7 @@ void master_alloc(int *line, int floats)
                                          DYN_TABLE_OFFSET + 4, DYN_TABLE_OFFSET + 8, DYN_TABLE_OFFSET + 12,
                                          0x56800u + 0x3e110u, 0x56800u + 0x3f110u, 0x56800u + 0x41d10u, 0x56800u + 0x42110u, 0x56800u + 0x43e00u, 0x56800u + 0x44110u,
                                          0x56800u + 0x46110u, 0x56800u + 0x48110u, 0x56800u + 0x49c10u, 0x56800u + 0x48f10u,
-                                         0x56800u + 0x49b10u, ENV2_OFFSET};   /* + songstrip, tune.h, scales2.c's magic, mix2.c's (mix.h), macro2.c's (macro.h), env2 */
+                                         0x56800u + 0x49b10u, ENV2_OFFSET, GEN_OFFSET, GEN2_OFFSET};   /* + songstrip, tune.h, scales2.c's magic, mix2.c's (mix.h), macro2.c's (macro.h), env2, GEN patterns A and B-D (gen.h) */
         for (unsigned i = 0; i < sizeof clear / sizeof clear[0]; i++)
             *(volatile uint32_t *)(mem + clear[i]) = 0;      /* seqmod, pianostrip, seqpage, keystrip, arp, mix: built again */
     }

@@ -54,6 +54,7 @@
  */
 #include <stdint.h>
 #include "seqmod.h"
+#include "gen.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -100,6 +101,7 @@ typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int z
 #define COUNT_MAX     256u       /* Step Count's registered range is 1 .. 256 */
 
 uint8_t *master_block(void);                 /* master.c: the boot-time SDRAM block, or 0 */
+int b2_live(void);                           /* cpu.c */
 
 #define PRISM_BYTES   0x56800u               /* master.c */
 #define SEQMOD_OFFSET (PRISM_BYTES + 0x3e110u)
@@ -290,6 +292,8 @@ void seqmod_defaults(void *store, int param, int value)
     if (pattern_a(store))                        /* the arp is the sequence's: pattern A's store only (not B - D) */
         for (int i = 0; i < ARP_SETTINGS; i++)
             fw_store_add(store, arp_param[i], arp_def[i]);
+    if (b2_live())                               /* GEN: a cell back to defaults has no GEN knobs (gen.c) */
+        gen_drop(master_block(), store);
 }
 
 /*
@@ -495,6 +499,22 @@ uint64_t seqmod_ui_set(uint8_t *store0, unsigned param, int value, const uint8_t
  */
 #define APP           ((uint8_t *)0x24020088u)
 #define SEQ_CELLS     0x1c00u
+
+/* GEN (gen.c, bank 2): the cell loader's wrap (seqmod_gen_load_thunk) hands each loaded sequence and its <cell>. */
+void seqmod_gen_load(const void *seq, const void *element)
+{
+    if (b2_live())
+        gen_load(master_block(), seq, element);
+}
+
+void seqmod_gen_save(void *prn, const void *seq)      /* savexml.c, after a cell's </sequence> */
+{
+    if (b2_live())
+        gen_save(master_block(), prn, seq);
+}
+
+_Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES - GEN_BYTES, "GEN takes the tail of seqmod's block");
+_Static_assert(GEN_OFFSET == SEQMOD_OFFSET + SEQMOD_BYTES - GEN_BYTES, "gen.h and seqmod.c agree on the block");
 
 void seqmod_migrate(void)
 {

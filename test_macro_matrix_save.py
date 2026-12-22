@@ -71,6 +71,16 @@ def read_cc_last(mac, slot):
 
 # 1. Load base preset, populate slots, save under cmd 0x20 (Save)
 set_cmd(0x22)
+# The load hook must be patched in at 0x08097028 (build 0n5 saved <macromatrix> but had no hook: nothing came back).
+_hw = struct.unpack("<HH", bytes(e.uc.mem_read(0x08097028, 4)))
+_s, _i = (_hw[0] >> 10) & 1, _hw[0] & 0x3FF
+_j1, _j2, _i2 = (_hw[1] >> 13) & 1, (_hw[1] >> 11) & 1, _hw[1] & 0x7FF
+_off = ((_s << 24) | ((~(_j1 ^ _s) & 1) << 23) | ((~(_j2 ^ _s) & 1) << 22) | (_i << 12) | (_i2 << 1))
+_off -= (1 << 25) if _s else 0
+_tgt = (0x08097028 + 4 + _off) & ~1
+check("load hook: BL at 0x08097028 targets macro_xml_load_hook",
+      (_hw[0] & 0xF800) == 0xF000 and (_hw[1] & 0xD000) == 0xD000 and _tgt == (e.sym["macro_xml_load_hook"] & ~1),
+      f"halfwords {_hw[0]:#06x} {_hw[1]:#06x}, target {_tgt:#x}")
 check("base preset loads", r.load(OLD) == 1)
 e.w32(MM, 0x4D4D4154)
 write_slot(0, 0, 1, 74, 1000)     # M1 S0: SEQ 1 CC 74 +100%

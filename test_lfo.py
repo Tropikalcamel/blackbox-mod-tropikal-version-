@@ -240,7 +240,7 @@ check(f"at 60 BPM the same cycle takes twice as long (quarter point after 12000 
 tempo(120.0)
 
 voice = e.sym["duck_voice_start_a"]
-restart(wave2=0, rate2=8, trig2=1)            # Saw, Retrig
+restart(wave2=0, rate2=10, trig2=1)            # Saw, Retrig
 tick(250, 40)
 before = val(9, 0)
 voice_start("duck_voice_start_a", 0x08058548, 0x0201)
@@ -250,14 +250,14 @@ voice_start("duck_voice_start_a", 0x08058548, 0x0000)
 tick(250, 10)
 moved = val(9, 0)
 check("...a note on another pad does not", moved > -0.8, moved)
-restart(wave2=0, rate2=8, trig2=0)            # Free
+restart(wave2=0, rate2=10, trig2=0)            # Free
 tick(250, 8)
 before = val(9, 0)
 voice_start("duck_voice_start_a", 0x08058548, 0x0201)
 tick(1)
 check("Free: notes do not restart it", abs(val(9, 0) - before) < 0.01, (before, val(9, 0)))
 
-restart(wave2=0, rate2=8, trig2=2)            # Once
+restart(wave2=0, rate2=10, trig2=2)            # Once
 voice_start("duck_voice_start_a", 0x08058548, 0x0201)
 tick(1)
 start = val(9, 0)
@@ -269,7 +269,7 @@ tick(250, 100)
 check(f"Once: runs one cycle from the note ({start:+.2f} .. {half:+.2f} ..) and holds its end ({end1:+.2f}, later {val(9, 0):+.2f})",
       start < -0.98 and abs(half) < 0.05 and end1 > 0.98 and val(9, 0) == end1, (start, half, end1, val(9, 0)))
 
-restart(wave2=0, rate2=8, trig2=1, off2=250)  # Offset 25 %
+restart(wave2=0, rate2=10, trig2=1, off2=250)  # Offset 25 %
 voice_start("duck_voice_start_a", 0x08058548, 0x0201)
 tick(1)
 check(f"Offset 25 %: a retriggered Saw starts a quarter of the way up ({val(9, 0):+.2f})", abs(val(9, 0) + 0.5) < 0.02, val(9, 0))
@@ -287,7 +287,7 @@ check("every wave stays inside its range: -1..1, and 0..1 for Tri+ / Sine+ / Sqr
       all((lo >= (-0.001 if n in uni else -1.001)) and hi <= 1.001 and hi - lo > (0.5 if n in ("Random", "Drift") else 0.9) for n, (lo, hi, _) in ranges.items()),
       {n: (round(lo, 2), round(hi, 2)) for n, (lo, hi, _) in ranges.items()})
 check(f"Random steps (few values: {ranges['Random'][2]}), Drift glides (many: {ranges['Drift'][2]})", ranges["Random"][2] < 60 and ranges["Drift"][2] > 200, ranges)
-restart(wave2=9, rate2=8, trig2=1)
+restart(wave2=9, rate2=10, trig2=1)
 voice_start("duck_voice_start_a", 0x08058548, 0x0201)
 tick(1)
 a = val(9, 0)
@@ -304,7 +304,7 @@ check(f"Rate 32 bar: after 16 s (a quarter of the 64 s cycle at 120 BPM) the sin
 check("pads with nothing routed are not worked on", f32(L(3, 0) + 4) == 0.0 and e.r32(L(3, 0) + 8) == 0)
 
 # ---- the routing, end to end
-restart(wave2=7, rate2=8, trig2=1)            # Sqr+: 1 for the first half, 0 for the second
+restart(wave2=7, rate2=10, trig2=1)            # Sqr+: 1 for the first half, 0 for the second
 voice_start("duck_voice_start_a", 0x08058548, 0x0201)
 tick(1)
 

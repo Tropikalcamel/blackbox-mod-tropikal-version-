@@ -35,6 +35,7 @@ _G = {
  "Master FX: each of vhs / tapescam / prism returns first without b2_live() or without dyn_block memory": "master_fx",
  "Munchi: munchi.cpp:493 returns first for the bank-2 algorithms unless b2_live()": "munchi_process",
  "asm thunk: bl b2_live, cbz, then dyn_release": "dyn_request_thunk",
+ "LFO move (lfo.c): lfo_tick returns first without b2_live() (reviewed 2026-12-17)": "lfo_tick",
  "glide: b2_live() in the stand-in itself, which tail-calls glide2_*; the else path clears the slide": "glide_pre glide_start",
  "lfo: b2_live() in the stand-in itself (lfo.c -> lfo2.c)": "lfo_tick",
  "the boot splash asks b2_present() before it draws the bank-2 image": "splash_draw",
@@ -50,6 +51,11 @@ _G = {
     "insert_tick",
  "b2_live() directly before macro_save_xml_b2 (savexml.c) and macro_load_xml_b2 (macro.c) (reviewed 2026-12-22)":
     "savexml macro_xml_load_hook",
+ "GEN page (pianostrip.c): b2_live() && gen_*_b2(...) in each stand-in": "ps_key ps_msg ps_note",
+ "pianostrip.c ps_tick: `mem && b2_live()` before ps_tick_b2 (the strip is built in bank 2; not live = stock page, no strip) (reviewed 2026-12-22)":
+    "ps_tick",
+ "GEN (seqmod.c): `if (b2_live()) gen_*(master_block(), ...)` in the stand-in itself; gen.c returns first on mem == 0 "
+ "(reviewed 2026-12-18)": "seqmod_gen_load seqmod_gen_save seqmod_defaults",
 }
 ALLOW = {c: why for why, names in _G.items() for c in names.split()}
 

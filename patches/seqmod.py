@@ -195,6 +195,13 @@ PATCHES += [
     (0x0809FDFA, bl(0x0809FDFA, 0x0804C59C), bl(0x0809FDFA, sym["song_sec_send"])),
 ]
 
+# GEN (src/gen.c): the project loader's call to the sequence cell loader FUN_08095bfc (r0 = <cell>, r1 = the cell's
+# pattern store A .. D) comes through seqmod_gen_load_thunk, which runs it, then reads the cell's <gen> child. The other
+# call (0x08096f92) loads song sections (+0x1180): no GEN there, left as stock.
+PATCHES += [
+    (0x08096DB4, bl(0x08096DB4, 0x08095BFC), bl(0x08096DB4, sym["seqmod_gen_load_thunk"])),
+]
+
 # Glide rows on the pad Conf tab, right after Poly Mode (0xa0): patches/filter.py's lists, two more slots each
 # (zero in stock, ids in glide.h). Applied after `filter`, so `old` is filter.py's final.
 P_GLIDE, P_GLIDETIME = 0x16C, 0x16E

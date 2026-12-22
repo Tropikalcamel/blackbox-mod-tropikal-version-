@@ -45,6 +45,12 @@ static const char *const names[] = {
 };
 _Static_assert(sizeof names / sizeof names[0] == SCALE_SLOTS, "a name for each");
 
+/* the GEN page's Scale box (genpage2.c): slot i's name */
+const char *scale_name_b2(unsigned i)
+{
+    return i < SCALE_SLOTS ? names[i] : "";
+}
+
 /* stock's setting registry: 28 bytes a setting, the list's names at + 8 and their count at + 0xc */
 #define REGISTRY (*(uint8_t *volatile *)0x2401f4fcu)
 

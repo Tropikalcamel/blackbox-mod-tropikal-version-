@@ -54,5 +54,6 @@ const uint8_t *scale_entry(unsigned id);  /* ... or slot 0 (Chromatic), stock's 
 void scales_register(void *table);     /* comp.c's registration hook: P_USERSCALE */
 void scales_defaults(void *store);
 /* bank 2 (scales2.c) */
-void scales_poll(uint8_t *mem);           /* GUI task, every frame: build once, then follow P_USERSCALE */
+void scales_poll(uint8_t *mem);
+const char *scale_name_b2(unsigned i);   /* slot i's name, all 106 (genpage2.c) */           /* GUI task, every frame: build once, then follow P_USERSCALE */
 #endif
