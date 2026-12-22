@@ -29,6 +29,9 @@ def check(name, ok, detail=""):
     fails += 0 if ok else 1
 
 
+src = open("test_drum.py", encoding="utf-8").read()
+exec(src[src.index("def pageoffs"):src.index('IMG = "out/solo')])
+OFFS = pageoffs("beat", "now", "tap", "wrote", "wrote_k")
 APP, V, MSG, REF, PT = 0x24020088, 0x24040000, 0x24079000, 0x24079100, 0x24079200
 P_DRUM, P_LEN, P_LEN2, MODE = 0x17A, 0x19A, 0x19C, 0xB7
 TICKS, PANEL, EVENT_ON = 0x2401F1A4, V + 0x10D30, V + 0xB8B2
@@ -44,6 +47,9 @@ e.stub(0x0804C59C, lambda: eng.append(("param", e.arg(1), e.arg(2), e.arg(3))))
 e.stub(0x0804C7E8, lambda: eng.append(("del", e.arg(1), e.arg(2), e.arg(3))))
 e.stub(0x0804C798, lambda: eng.append(("add", e.arg(1), e.r32(e.arg(2) + 0xC), stack(0))))
 e.stub(0x080B5758)                                 # the app -> view queue
+pads = []
+e.stub(0x0804C61C, lambda: pads.append(("on", e.arg(1), e.arg(2), e.arg(3))))
+e.stub(0x0804C5D4, lambda: pads.append(("off", e.arg(1), e.arg(2))))
 
 
 def seq_xml(row, col, sub, params="", events=""):
@@ -207,7 +213,47 @@ step(3)
 check("... a note at step 52", (51, 5, 100, 0, 0) in notes(), notes())
 touch(10, 176)
 touch(10, 50)
+r.call(e.r32((e.r32(PAGE) & 0xFFFFFFFF) + 24) & ~1, PAGE)
 check("back on pad 1, page 1", (e.r8(LANE), e.r8(LANE + 1)) == (0, 0))
+
+# ---- the small boxes are the pads ----
+pads.clear()
+lift = lambda: r.call(e.r32((e.r32(PAGE) & 0xFFFFFFFF) + 24) & ~1, PAGE)
+before = notes()
+touch(39 * 5 + 10, 50)
+check("stopped, box 6 pressed: pad 6 sounds as a touch on the PADS screen does (row 1, col 1)", pads == [("on", 0x101, 0, 0)] and e.r8(LANE) == 5, pads)
+lift()
+check("... until the finger is up", pads[1:] == [("off", 0x101, 0)], pads)
+pads.clear()
+O = dict(zip(("beat", "now", "tap", "wrote", "wrote_k"), OFFS))
+beat = [e.r32(PAGE + O["beat"])]
+
+
+def runs(k):
+    beat[0] += 1
+    e.w32(PAGE + O["beat"], beat[0])
+    e.w32(PAGE + O["now"], k)
+    tick()
+
+
+runs(3)
+touch(10, 50)
+lift()
+check("playing: the audio task gets the tap (lane 1), no pad message that stock would record", e.r8(PAGE + O["tap"]) == 1 and pads == [], pads)
+e.uc.mem_write(PAGE + O["tap"], bytes(1))
+e.w32(PAGE + O["wrote_k"], 27)                     # the audio task's answer while recording: transport step 27
+e.uc.mem_write(PAGE + O["wrote"], bytes([1]))
+runs(28)
+check("the recorded hit: step 27 mod 10 = 8 on pad 1, once", notes() == sorted(before + [(7, 0, 100, 0, 0)]) and e.r8(PAGE + O["wrote"]) == 0, notes())
+e.uc.mem_write(PAGE + O["wrote"], bytes([1]))
+runs(28)
+check("the same step hit again: still one note", notes() == sorted(before + [(7, 0, 100, 0, 0)]))
+tick(300)
+touch(10, 50)
+check("stopped again: the pad message", pads == [("on", 0, 0, 0)], pads)
+lift()
+step(7)
+check("(taken off again)", notes() == before, notes())
 
 # ---- knobs ----
 pad = 0x24020088 + 0x1840
@@ -324,6 +370,45 @@ check("... and back at the Root it follows the pad again (0)", pitches(0) == [0,
 button(0xCC)
 tick()
 check("all of it left the other notes alone", notes() == b4, notes())
+
+# ---- CLR ----
+BOX = MEM + 0x56800 + 0x3F110 + 28 + 4 * 0xB4 + 0x1310
+shut = lambda: e.r8(BOX + 0x30)
+UNDO = APP + 0xE868                                # stock's buffer, set up as the app's start does (FUN_0809a028)
+for sub in range(4):
+    u, items, hands = UNDO + 0x2C * sub, 0xC0200000 + 0x1000 * sub, 0xC0210000 + 0x1000 * sub
+    e.w32(u + 4, items)
+    e.uc.mem_write(u + 0xA, struct.pack("<HH", 0, 64))
+    e.uc.mem_write(u + 0x18, struct.pack("<5I", hands, 0, 0, 0, e.r32(store(0, 0, sub) + 0x28) & 0xFFFFFFFF))
+full, lens = raw(), (get(store(0, 0), P_LEN), get(store(0, 0), P_LEN2))
+eng.clear()
+button(0x27)
+tick()
+check("CLR: the box is open", shut() == 0)
+touch(150, 150)
+check("a tap beside it shuts it and does nothing else", shut() == 1 and raw() == full)
+button(0x27)
+tick()
+button(0x7E9)
+tick()
+check("Pad 1: only pad 1's notes go, the engine is told, the box is shut, the lengths stay",
+      [x[2] for x in raw()] == [x[2] for x in full if x[2] != 0x100] and [x[0] for x in eng] == ["del"] * 2 and shut() == 1
+      and (get(store(0, 0), P_LEN), get(store(0, 0), P_LEN2)) == lens, (raw(), eng))
+e.uc.mem_write(REF, struct.pack("<IHH", 0x080CFBA4, 0x100, 0))
+r.call(0x080988D4, APP, REF)                       # stock's UNDO on the SEQS page
+check("UNDO on the SEQS page brings them back", notes() == b4, notes())
+button(0x27)
+tick()
+button(0x7EA)
+tick()
+check("All: the pattern is empty, pads 9 to 16 too", raw() == [], raw())
+button(0x27)
+tick()
+button(0x7EA)                                      # nothing left to clear
+r.call(0x080988D4, APP, REF)
+check("All on an empty pattern does not spoil the UNDO", notes() == b4, notes())
+tick()
+tick()
 
 # ---- Event: a knob turned in the bar changes the note ----
 button(0xCC)

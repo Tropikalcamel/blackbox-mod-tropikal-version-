@@ -371,6 +371,11 @@ if __name__ == "__main__":
             e.w32(off("lit_ms"), 30860 + i)
             frame(30860 + i)
             shot(f"preview/drum-10-time{i + 1}-{tag}.png", theme)
+        g["tap"](0x27, 30900)                                 # CLR: its box
+        frame(30910)
+        shot(f"preview/drum-13-clr-{tag}.png", theme)
+        g["tap"](0x27, 30920)
+        frame(30930)
         # a Slicer pad: the lane's slice, then one step's in Event
         e.w32(off("now"), 0)
         e.uc.mem_write(off("lit"), bytes([1]))

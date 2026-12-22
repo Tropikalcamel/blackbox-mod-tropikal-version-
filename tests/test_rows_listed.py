@@ -27,6 +27,9 @@ HIDDEN_BY_NAME = {
     "out4pads": "on no page: mix.h; the Mixer's Out 4 pad mask",
     "ratiopat": "RFmt: only saved and loaded (seqmod.c:252)",
     "ratchetui": "REP: a readout on the Event editor, not a row (seqmod.c:259)",
+    "drum": "Drum mode's flag: the mode list shows it (drum.h P_DRUM)",
+    "drumlen": "the drum view sets it: the lengths of pads 1-4 (drumpage2.c)",
+    "drumlenb": "... and of pads 5-8",
 }
 # Not on a page TABLE because the screen that shows them builds its rows itself (knob pages, the SEQS page, the Keys
 # strip, the piano roll / ChopShop screens). One regex per owner, each checked against that owner's source file.

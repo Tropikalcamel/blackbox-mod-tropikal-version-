@@ -1,15 +1,13 @@
-BUILD-NOTE: DRUM 0c
-Date: 2026-12-22. Tree: E:\bbox mod\BBox-seq-drum, branch seqmod-drum, base 69f98ff (GEN 1d). Package: E:\bbox mod\flash-drum-0c.
+BUILD-NOTE: DRUM 0e (tested on the unit by Roi)
+Date: 2026-12-22. Tree: E:\bbox mod\BBox-seq-drum, branch seqmod-drum, on 5207f06 (DRUM 0c). Package: E:\bbox mod\flash-drum-0e.
 
-DRUM 0c = DRUM 0b + the slice of a Slicer pad. Built on GEN 1d, without GEN 1e's LIVE. Not tested on the unit. PC build, GCC 15.2.1.
-Flash BOTH BLACKBOX.bin (784467 B, sha256 baa98abcc5c425a3) and BBEXTRA.BIN (199456 B, new bank 2 id 0xd24691b1). Check: Tools shows no "!", version DRUM 0c.
-New on a Slicer pad: the first knob reads SLICE instead of ROOT. PAD = the slice the pad plays when you hit it. 1/16 .. = that slice (slice 1 = C2).
- Event off: the knob moves the slice of ALL the pad's notes, and new steps take it. MIX = the notes have different slices; they then move together.
- Event on: tap a step, the first knob sets only that step: SLICE on a Slicer pad, NOTE on any other pad (ROOT = the pad's own root).
-The time marker is off the small boxes, only in the circles.
-Check 1: a Slicer pad with notes: turn SLICE, play: is it the slice you expect? Compare slice 1, a middle one and the last with the pad's slices on the KEYS roll.
-Check 2: Event on, give three steps three different slices, play. Event off: the knob reads MIX and moves all three.
-Check 3: a Sample pad: ROOT works as in 0b. Event on: NOTE on one step changes only that step's pitch.
-Check 4: save, switch off, reload: the slices are back.
-Check 5: a slice you set plays the same whatever Scale the sequence has.
-Known: hardware pads do not pick the pad yet, REC is stock's. Copy Seq was not checked for DRUM.
+DRUM 0e = DRUM 0d (tested, working) + CLR. Built on GEN 1d, without GEN 1g's live GEN. PC build, GCC 15.2.1.
+Flash BOTH BLACKBOX.bin (784459 B, sha256 afb139657b2daed6) and BBEXTRA.BIN (200512 B, new bank 2 id 0xc8dccb98). Check: Tools shows no "!", version DRUM 0e.
+New: CLR at the top, where "Pad 1" was. It opens a small box: Pad n (the picked pad) or All.
+ Only notes go, and only in the pattern you see. The pads' lengths stay. All also clears notes on pads 9 to 16, which the drum view does not show.
+ A tap beside the box, CLR again or BACK shuts it.
+Check 1: CLR, Pad n: only that pad is empty. Do it while it plays too: no hanging notes.
+Check 2: CLR, All: the pattern is empty, the other patterns A-D are not.
+Check 3: after a CLR, UNDO on the SEQS page: the notes are back.
+Check 4: Clear on a KEYS roll still reads Sel and Seq and works as before.
+Known: stock's UNDO holds one step, so it brings back the last clear only.

@@ -15,6 +15,8 @@
  *   REP       as ratchet.c: the length and the gate split, hits 2 .. N in the shared table (32 for all; full = lost)
  *   PLAY      1 .. 99: stock's roll (rand() % 100 <= value); A:B: the lane's own passes are counted, not the sequence's
  *   mute      the sequence's own flag (+ 0x58), which stock's player tests before a note
+ * A small box of the drum view tapped while its pattern plays sounds from here too, a step long, at once. When the
+ * sequence records it goes on the nearest step: if that is the one to come, it is not played again when it comes.
  * Not done: the pitch modulation; stored starts inside a step play on the step.
  */
 #include <stdint.h>
@@ -32,6 +34,8 @@ typedef int (*setting_fn)(const void *store, int param);
 #define SEQ_CODE      0x18       /* type << 16 | row << 8 | col */
 #define SEQ_ON        0x58       /* 0 = muted: stock's player drops the note (0x0805d274) */
 #define SEQ_PLAYING   0xc20
+#define SEQ_RECORDING 0x51       /* stock's recorder writes notes when both are set (0x0805c83e) */
+#define SEQ_REC_ARMED 0x5f
 #define SEQ_STEPMODE  0x5e       /* Step Mode on (stock's default): events sit at step x 960 whatever the Step Len, and the
                                     player scales start and length by step / 960 (0x0805d244, 0x0805d496); off: real ticks */
 #define PAT_STEPS     0x04
@@ -141,6 +145,23 @@ void drum_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint
             end = grid_t(++at, base, n, d);
         pg->now = (int32_t)(at - 1);
         pg->beat++;
+        if (pg->skip && (uint32_t)(pg->skip_k - (int32_t)(k - 1)) > 1u)
+            pg->skip = 0;                               /* past, or the transport is somewhere else now */
+        unsigned hit = pg->tap;
+        if (hit) {
+            int64_t from = grid_t(at - 1, base, n, d);
+            int32_t step = (int32_t)(end - from);
+            pg->tap = 0;
+            ratchet_play(seq, clock, a3, a5, pg->tap_pitch, (uint16_t)(DRUM_CHAN + hit - 1u), 100u, t0, step < 1 ? 1 : step);
+            if (seq[SEQ_RECORDING] && seq[SEQ_REC_ARMED]) {
+                int32_t to = (int32_t)(t0 - from > step / 2 ? at : at - 1);
+                pg->wrote_k = to;
+                pg->skip_k = to;
+                pg->skip = (uint8_t)hit;
+                __asm volatile("dmb" ::: "memory");
+                pg->wrote = (uint8_t)hit;
+            }
+        }
     }
     if (t < t0 || t >= t1 || !seq[SEQ_ON])
         return;                                         /* most windows: no step starts here */
@@ -169,6 +190,8 @@ void drum_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint
             unsigned lane = e->chan - DRUM_CHAN;
             if (e->type != 1 || lane >= DRUM_LANES)
                 continue;
+            if (pg->skip == lane + 1 && pg->skip_k == (int32_t)k && pg->code == (code | slot << 24))
+                continue;                               /* just played by hand */
             int64_t pass = floor_div(k, len[lane]);
             if ((int64_t)(e->start / unit) != k - pass * len[lane] || !plays(e->cond, pass))
                 continue;

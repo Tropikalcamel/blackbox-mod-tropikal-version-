@@ -2,8 +2,9 @@
  * The drum view (batch 7). Bank 2: the piano roll's per-frame tick (pianostrip2.c) comes
  * here first. A sequence in Drum mode (PADS + P_DRUM, drum.h) gets this page where the Pads roll is: a child widget of
  * the roll view under stock's header row, so A - D, the mode button (it reads DRUM) and Event stay stock's own, with
- * their lists drawn over us. Drum is not part of GEN: where the header has GEN it reads the selected pad's number, and
- * a tap there does nothing (pianostrip2.c ps_msg_b2).
+ * their lists drawn over us. Drum is not part of GEN: where the header has GEN it reads CLR:
+ * a small box with this pad's number and All (the roll strip's Clear box, which is not in use here: pianostrip2.c). The
+ * cell goes to stock's UNDO buffer first, so UNDO on the SEQS page brings the notes back. Lengths stay.
  * Event: stock's button and stock's bar (VEL, REP, PLAY; 16 px at the bottom, FUN_080aac28), bound to the selected
  * step's note with stock's own function, so its knobs edit that note as on the roll.
  *
@@ -14,7 +15,9 @@
  * Touch: a circle toggles its step and selects it; a second tap on it within 400 ms takes that back and makes it the
  * lane's end instead (any circle, the dimmed ones past the end too: that is how a lane gets longer). So that a double
  * tap loses nothing, a note is only taken off once the 400 ms are over (it shows off at once); a new one goes in at once. With Event on a tap
- * only selects. A thumbnail picks the pad, a page tick the page.
+ * only selects. A small box is the pad: it picks it and plays it
+ * (what the lane plays: its slice, or the pad's own note). While the shown pattern plays and records, the hit goes on the
+ * nearest step of that pad's own length. A page tick turns the page.
  * Knobs (Event off): Root, Level, Tune are the pad's own stock settings, sent as stock's lists send them (0x6e); Rotate
  * moves the lane's notes inside its length, the end wrapping to the start. On a Slicer pad Root does nothing for the
  * slices, so the first knob is Slice: it moves the slice of every note on the lane together, and new steps take it.
@@ -64,6 +67,8 @@ typedef void (*eng_add_fn)(uint8_t *engine, uint32_t seq, const void *event, uin
 typedef void (*eng_del_fn)(uint8_t *engine, uint32_t seq, uint32_t id, unsigned layer);
 typedef void (*app_post_fn)(uint8_t *queue, const void *msg);
 typedef int (*view_post_fn)(uint8_t *view, const void *msg);
+typedef void (*backup_fn)(uint8_t *app, const void *ref);
+#define fw_backup      ((backup_fn)FN(0x08098254))       /* the cell -> the buffer the SEQS page's UNDO restores (seqmode.c) */
 typedef void (*store_set_fn)(void *store, int param, int value);
 #define fw_list_insert ((list_fn)FN(0x08063b28))
 #define fw_list_remove ((list_del_fn)FN(0x08063c08))
@@ -73,6 +78,9 @@ typedef void (*store_set_fn)(void *store, int param, int value);
 #define fw_view_post   ((view_post_fn)FN(0x080aed14))
 #define fw_store_set   ((store_set_fn)FN(0x08093ecc))
 #define ENGINE         ((uint8_t *)0x2400a9c0u)
+typedef void (*pad_note_fn)(uint8_t *engine, uint32_t pad, int note, int vel, int a5);
+#define fw_pad_on      ((pad_note_fn)FN(0x0804c61c))     /* what a touch on the PADS screen sends (0x080a0a44); vel 0 = the slider's */
+#define fw_pad_off     ((pad_note_fn)FN(0x0804c5d4))
 #define APP_QUEUE      0x30
 #define APP_ENG_ARG    0x8cbc
 #define APP_DIRTY      0x8cc4
@@ -363,7 +371,7 @@ static void lane_span(const struct drum_page *pg, int *lo, int *hi)
 /* the time marker, on the overlay */
 static void draw_now(const struct drum_page *pg, void *cv)
 {
-    if (pg->pos < 0 || !pg->view[VIEW_MODE_LIST + W_HIDDEN] || !pg->view[VIEW_PAT_LIST + W_HIDDEN])
+    if (pg->pos < 0 || pg->clr || !pg->view[VIEW_MODE_LIST + W_HIDDEN] || !pg->view[VIEW_PAT_LIST + W_HIDDEN])
         return;                                          /* stopped, or one of stock's lists is over us */
     unsigned s = (unsigned)pg->pos % pg->len[pg->lane], k = s & 15u;
     if (s >> 4 != pg->page)
@@ -497,24 +505,29 @@ static void changed(const struct pat *p)
 static unsigned shown_id(const struct drum_page *pg) { return pg->view[VIEW_SEQ] | 0x100u; }
 
 /* the lane's step k: on = a note goes in if it has none (the pad's root, a step long, velocity 100); off = its notes go */
-static void step_set(const struct drum_page *pg, unsigned id, unsigned k, int on)
+static void step_set_on(const struct drum_page *pg, unsigned lane, unsigned id, unsigned k, int on)
 {
     struct pat p = edited(id);
     struct ev_list *l = list_of(&p);
     int had = 0;
     for (int i = (int)l->count - 1; i >= 0; i--) {
         const struct event *e = &(*l->pool)[l->handles[i] & 0x3fff];
-        if (lane_of(e) != pg->lane || e->start / (uint32_t)p.unit != k)
+        if (lane_of(e) != (int)lane || e->start / (uint32_t)p.unit != k)
             continue;
         had = 1;
         if (!on)
             drop(&p, e->id);                             /* from the end: what is left to look at has not moved */
     }
     if (on && !had) {
-        struct event e = {1, 0, (uint16_t)(DRUM_CHAN | pg->lane), k * (uint32_t)p.unit, (uint32_t)p.unit, 0, pg->note[pg->lane], 100, 0, 0};
+        struct event e = {1, 0, (uint16_t)(DRUM_CHAN | lane), k * (uint32_t)p.unit, (uint32_t)p.unit, 0, pg->note[lane], 100, 0, 0};
         add(&p, &e);
     }
     changed(&p);
+}
+
+static void step_set(const struct drum_page *pg, unsigned id, unsigned k, int on)
+{
+    step_set_on(pg, pg->lane, id, k, on);
 }
 
 /* the lane's own length in the edited pattern */
@@ -592,10 +605,38 @@ static void pick(struct drum_page *pg, unsigned lane)
     pg->lane = (uint8_t)lane;
 }
 
+static uint32_t pad_code(unsigned lane) { return (lane >> 2) << 8 | (lane & 3); }
+
+static void let_go(struct drum_page *pg)
+{
+    if (pg->held)
+        fw_pad_off(ENGINE, pad_code(pg->held - 1u), pg->held_pitch, 0, 0);
+    pg->held = 0;
+}
+
+/* the box of a lane hit: by the audio task while the pattern plays, else as a touch on the PADS screen */
+static void play(struct drum_page *pg, unsigned lane)
+{
+    let_go(pg);
+    if (pg->pos >= 0) {
+        pg->tap_pitch = pg->note[lane];
+        __asm volatile("dmb" ::: "memory");
+        pg->tap = (uint8_t)(lane + 1);
+        return;
+    }
+    pg->held_pitch = pg->note[lane];
+    pg->held = (uint8_t)(lane + 1);
+    fw_pad_on(ENGINE, pad_code(lane), pg->held_pitch, 0, 0);
+}
+
 static void dp_down(uint8_t *w, const int32_t *pt)
 {
     struct drum_page *pg = (struct drum_page *)(void *)w;
     int x = pt[0], y = pt[1];
+    if (pg->clr) {                                       /* a tap beside the CLR box only shuts it */
+        pg->clr = 0;
+        return;
+    }
     if (x < 0 || x >= 320)
         return;
     if (y < 32 && !pg->event) {                          /* the strip: a drag turns it */
@@ -610,6 +651,7 @@ static void dp_down(uint8_t *w, const int32_t *pt)
     }
     if (y >= 33 && y < 75) {                             /* the thumbnails */
         pick(pg, (unsigned)(x / 40));
+        play(pg, pg->lane);
         return;
     }
     if (y < 94 || y >= 171)
@@ -738,7 +780,9 @@ static void dp_move(uint8_t *w, const int32_t *pt)
 
 static void dp_up(uint8_t *w)
 {
-    ((struct drum_page *)(void *)w)->drag = 0;
+    struct drum_page *pg = (struct drum_page *)(void *)w;
+    pg->drag = 0;
+    let_go(pg);
 }
 
 /* ---- the widget ---- */
@@ -792,8 +836,8 @@ static void show(struct drum_page *pg, uint8_t *view, int on)
         }
         bit++;
     }
-    if (!on)
-        strip_label(view + VIEW_EDIT, "GEN");             /* ps_gen_label (pianostrip.c) */
+    strip_label(view + VIEW_EDIT, on ? "CLR" : "GEN");     /* GEN: ps_gen_label (pianostrip.c) */
+    pg->clr = 0;
     me[W_HIDDEN] = !on;
     pg->shown = (uint8_t)on;
     pg->sum = 0;
@@ -804,6 +848,43 @@ int drum_page_up(uint8_t *mem)
 {
     const struct drum_state *dr = (const struct drum_state *)(mem + DRUM_OFFSET);
     return dr->magic == DRUM_MAGIC && dr->page.shown;
+}
+
+int drum_page_clr(uint8_t *mem, int set)
+{
+    struct drum_page *pg = &((struct drum_state *)(mem + DRUM_OFFSET))->page;
+    if (!drum_page_up(mem))
+        return 0;
+    if (set >= 0)
+        pg->clr = set != 0;
+    return pg->clr;
+}
+
+unsigned drum_page_lane(uint8_t *mem) { return ((struct drum_state *)(mem + DRUM_OFFSET))->page.lane; }
+
+void drum_page_clear(uint8_t *mem, int all)
+{
+    struct drum_page *pg = &((struct drum_state *)(mem + DRUM_OFFSET))->page;
+    settle(pg);
+    struct pat p = edited(shown_id(pg));
+    struct ev_list *l = list_of(&p);
+    int any = 0;
+    for (int pass = 0; pass < 2; pass++)                 /* look first: nothing to clear leaves UNDO's buffer alone */
+        for (int i = (int)l->count - 1; i >= 0; i--) {
+            const struct event *e = &(*l->pool)[l->handles[i] & 0x3fff];
+            if (all ? e->type != 1 : lane_of(e) != pg->lane)
+                continue;
+            if (pass) {
+                drop(&p, e->id);
+            } else if (!any) {
+                struct ref ref = {0, (uint16_t)p.id, 0};
+                any = 1;
+                fw_backup(APP, &ref);
+            }
+        }
+    pg->rot = 0;
+    if (any)
+        changed(&p);
 }
 
 /* a knob on the roll view, {0x32, tag, 0, knob, counts}: 1 = ours. With Event down only the first is (the step's note),
@@ -862,8 +943,10 @@ int drum_page_tick(uint8_t *mem, uint8_t *view)
         pg->view = view;
         pg->shown = 0;
     }
-    if (!want)
+    if (!want) {
         settle(pg);
+        let_go(pg);
+    }
     if (want != pg->shown)
         show(pg, view, want);
     if (!want)
@@ -872,14 +955,20 @@ int drum_page_tick(uint8_t *mem, uint8_t *view)
         settle(pg);
     if (pg->lit && strip_now() - pg->lit_ms >= LIT_MS)
         pg->lit = 0;
+    unsigned hit = pg->wrote;
+    if (hit) {                                           /* a box tapped while recording: on its step */
+        int len_ = pg->len[hit - 1u], k = pg->wrote_k % (len_ ? len_ : 16);
+        pg->wrote = 0;
+        settle(pg);
+        step_set_on(pg, hit - 1u, id | 0x100u, (unsigned)(k < 0 ? 0 : k), 1);
+        if (hit - 1u == pg->lane)
+            pg->step = (uint8_t)k;
+    }
     const struct event *sel = 0;
     pg->event = view[VIEW_EVENT_ON] != 0;
     uint32_t sum = look(pg, id | 0x100u, &sel);
     if (sum != pg->sum) {
-        char t[8];
         pg->sum = sum;
-        num(put(t, "Pad "), pg->lane + 1u, 1);
-        strip_label(view + VIEW_EDIT, t);
         if (pg->event && sel)
             fw_bind(view + VIEW_PANEL, sel);
         else
@@ -896,6 +985,8 @@ int drum_page_tick(uint8_t *mem, uint8_t *view)
         pg->seen_ms = now;
     }
     int pos = beat && now - pg->seen_ms < 200 ? pg->now : -1;
+    if (pos < 0)
+        pg->tap = 0;                                     /* stopped before it was taken: not at the next Play */
     if (pos != pg->pos) {
         uint8_t *g = GUI_PTR;
         pg->pos = pos;

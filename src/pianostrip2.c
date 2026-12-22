@@ -85,7 +85,32 @@ static void roll_rect(struct strip *p, uint8_t *roll, const struct rect *r)
 }
 
 void gen_tick_b2(uint8_t *mem, uint8_t *view);   /* genpage2.c */
-int drum_page_tick(uint8_t *mem, uint8_t *view); /* drumpage2.c */
+int drum_page_tick(uint8_t *mem, uint8_t *view); /* drumpage2.c, as the next four */
+int drum_page_up(uint8_t *mem);
+int drum_page_clr(uint8_t *mem, int set);
+unsigned drum_page_lane(uint8_t *mem);
+void drum_page_clear(uint8_t *mem, int all);
+
+/* The Clear box has two owners: the strip's Clear (Sel / Seq) and the drum view's CLR (Pad n / All), whose strip is
+   hidden. Its two labels are set as it opens. */
+static void clear_labels(struct strip *p, const char *a, const char *b)
+{
+    strip_label(p->menu[M_CLEAR] + 0x34, a);
+    strip_label(p->menu[M_CLEAR] + 0x34 + 0xa0, b);
+}
+
+/* the drum view's CLR box as asked (drum_page.clr) */
+static void drum_clr(struct strip *p, uint8_t *mem, uint8_t *view)
+{
+    int want = drum_page_clr(mem, -1);
+    if (want == strip_box_open(p->menu[M_CLEAR]))
+        return;
+    if (want) {
+        char t[6] = {'P', 'a', 'd', ' ', (char)('1' + drum_page_lane(mem)), 0};
+        clear_labels(p, t, "All");
+    }
+    strip_box_show(p->menu[M_CLEAR], view + VIEW_EDIT, want);
+}
 
 void ps_tick_b2(uint8_t *mem, uint8_t *roll)
 {
@@ -98,7 +123,9 @@ void ps_tick_b2(uint8_t *mem, uint8_t *roll)
         roll_rect(p, roll, (const struct rect *)(roll + 4));   /* the current layout, with the strip */
         return;
     }
-    if (now - p->seen > SEEN_MS)                  /* back on the page: no box left from the last visit */
+    if (now - p->seen > SEEN_MS || p->close)      /* back on the page: no box left from the last visit; or BACK */
+        drum_page_clr(mem, 0);
+    if (now - p->seen > SEEN_MS)
         close_menus(p);
     p->seen = now;
     if (p->close) {                               /* BACK */
@@ -120,15 +147,19 @@ void ps_tick_b2(uint8_t *mem, uint8_t *roll)
         p->fold = (uint8_t)f;
         strip_label(p->btn[B_FOLD], fold_names[f]);
     }
-    if (drum_page_tick(mem, view))                /* batch 7: a Drum sequence shows its own view (drumpage2.c), no GEN */
+    int was = drum_page_up(mem);
+    if (drum_page_tick(mem, view)) {              /* batch 7: a Drum sequence shows its own view (drumpage2.c), no GEN */
+        drum_clr(p, mem, view);
         return;
+    }
+    if (was)                                      /* Drum left with its box open: not to be the strip's Clear */
+        strip_box_show(p->menu[M_CLEAR], view + VIEW_EDIT, 0);
     gen_tick_b2(mem, view);                       /* the GEN page (genpage2.c) */
 }
 
 /* ---- the buttons and boxes (batch 7: moved from pianostrip.c for room in bank 1) ---- */
 
 void pf_set_b2(uint8_t *roll, int mode);          /* pianofold2.c: 0 off, 1 notes, 2 scale */
-int drum_page_up(uint8_t *mem);                   /* drumpage2.c */
 
 /* a message of our own: word by word, a zeroed array would call the cave's memset */
 static void clear12(uint16_t *m)
@@ -161,8 +192,11 @@ static void toggle(struct strip *p, uint8_t *view, int m)
     int open = !strip_box_open(p->menu[m]);
     close_menus(p);
     close_edit(view);                             /* EDIT's menu closed, EDIT up */
-    if (open)
+    if (open) {
+        if (m == M_CLEAR)
+            clear_labels(p, "Sel", "Seq");
         strip_box_show(p->menu[m], menu_btn(p, m), 1);
+    }
 }
 
 /* From pf_view_msg, before stock: 1 = the strip's (handled), 0 = stock's. */
@@ -172,8 +206,22 @@ int ps_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     if (!mem || p->magic != MAGIC || p->view != view)
         return 0;                                 /* the strip of this view, if it is built */
     unsigned type = msg[0], id = msg[6];
-    if ((type == 1 || type == 2) && id == E_EDIT && drum_page_up(mem))
-        return 1;                                 /* batch 7: in Drum it only shows the pad's number */
+    if ((type == 1 || type == 2) && drum_page_up(mem)) {   /* batch 7: the drum view's CLR and its box */
+        if (id == E_EDIT) {
+            if (type == 2) {
+                close_edit(view);
+                drum_page_clr(mem, !drum_page_clr(mem, -1));
+            }
+            return 1;
+        }
+        if (id == ID_CLR_SEL || id == ID_CLR_SEQ) {
+            if (type == 2) {
+                drum_page_clear(mem, id == ID_CLR_SEQ);
+                drum_page_clr(mem, 0);
+            }
+            return 1;
+        }
+    }
     if (type == 2 && id == E_EDIT) {
         close_menus(p);                           /* EDIT opens its menu: ours close; stock goes on */
         if (gen_open_b2(mem, view))

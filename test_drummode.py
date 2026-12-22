@@ -121,16 +121,34 @@ P[P_DRUM] = 1
 g["tick"]()
 now = dict(kids())
 label = lambda: e.cstr(V + 0xB8BC + 0x65)
-check("Drum: the page is up (0, 0, 320, 182), the roll and the strip hidden, GEN's button reads Pad 1",
+check("Drum: the page is up (0, 0, 320, 182), the roll and the strip hidden, GEN's button reads CLR",
       now.get(PAGE) == 0 and struct.unpack("<4i", e.uc.mem_read(PAGE + 4, 16)) == (0, 0, 320, 182) and e.r8(ROLL + HID) == 1
-      and all(now[g["BTN"] + i * 0xB4] for i in range(4)) and label() == "Pad 1", (now.get(PAGE), label()))
+      and all(now[g["BTN"] + i * 0xB4] for i in range(4)) and label() == "CLR", (now.get(PAGE), label()))
 check("... it is the last child: stock's lists open over it", kids()[-1][0] == PAGE)
 g["tick"]()
 check("... one page, however many frames", [k for k, _ in kids()].count(PAGE) == 1)
 GENP = g["STRIP"] + 0x2940                        # struct gen_page: magic, widget[13], view, seq, seen, kids, open
+e.w32(g["TICKS"], 39990)                       # a frame just before: the page has been on screen
+g["tick"]()
 g["tap"](0x27, 40000)
 g["tick"]()
-check("a tap on Pad 1 opens nothing (no GEN page, no EDIT menu)", e.r8(GENP + 72) == 0 and e.r8(V + 0xBC10 + HID) == 1)
+CLR = g["MENU"] + 0x1310                         # the strip's Clear box, lent
+item = lambda i: e.cstr(CLR + 0x34 + 0xA0 * i + 0x65)
+check("a tap on CLR: its box, Pad 1 and All, over the page; no GEN page, no EDIT menu", e.r8(CLR + HID) == 0 and (item(0), item(1)) == ("Pad 1", "All")
+      and e.r8(GENP + 72) == 0 and e.r8(V + 0xBC10 + HID) == 1 and kids()[-1][0] == PAGE, (item(0), item(1)))
+g["tap"](0x27, 40060)
+g["tick"]()
+check("... again: shut, the button up", e.r8(CLR + HID) == 1 and e.r8(V + 0xB8BC + 0x96) == 0)
+g["tap"](0x27, 40120)
+g["tick"]()
+P[P_DRUM] = 0                                    # Drum left with the box open
+g["tick"]()
+check("Drum left with the box open: it does not stay as the strip's Clear", e.r8(CLR + HID) == 1)
+g["tap"](g["ID"] + 2, 42000)
+check("... whose own box reads Sel and Seq", e.r8(CLR + HID) == 0 and (item(0), item(1)) == ("Sel", "Seq"), (item(0), item(1)))
+g["tap"](g["ID"] + 2, 43000)
+P[P_DRUM] = 1
+g["tick"]()
 # Event: stock's bar on the selected step's note
 PANEL = V + 0x10D30
 POOL, HANDS, PO = 0x2407B400, 0x2407B000, 0x2407B200

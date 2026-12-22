@@ -43,7 +43,7 @@ e.w32(0x38800F74, BLOCK ^ 0x5052534D)
 STATE = BLOCK + 0x56800 + 0x3E110
 HITS_USED = STATE + 776 + 32 * 56
 DRUM_FLAG = STATE + 0xD18                      # seqmod_state.drum (offsetof, GCC 15.2.1; seqmod.c asserts the tail stays clear of GEN)
-PAGE_OFFS = pageoffs("code", "beat", "now")
+PAGE_OFFS = pageoffs("code", "beat", "now", "tap", "tap_pitch", "wrote", "wrote_k")
 P_DRUM, P_LEN, P_LEN2 = 0x17A, 0x19A, 0x19C
 STORES, ITEMS = 0x24021C88, 0x24050000         # the app's pattern stores (row x 0x370, col x 0xb0, pattern x 0x2c)
 ROW, COL = 1, 2
@@ -184,7 +184,7 @@ check("... a 960 note lasts one step x Duty", offs[3] - grid(3) == int((grid(4) 
 
 # ---- the time marker's source: the shown pattern's step, whatever plays in it ----
 PG = BLOCK + ((0x56800 + 0x37800 + 0x1000 - (4 + 60 * 36)) & ~7) - 0x100 + 8
-CODE, BEAT, NOW = (PG + o for o in PAGE_OFFS)
+CODE, BEAT, NOW, TAP, TAP_PITCH, WROTE, WROTE_K = (PG + o for o in PAGE_OFFS)
 build([(0, 0, 120, 100)], ratio=(7, 4))
 lanes([(0, 5)])
 e.w32(CODE, 1 << 16 | ROW << 8 | COL)
@@ -200,6 +200,52 @@ check("... it goes on while the sequence is muted", e.r32(BEAT) == b + 1)
 e.w32(CODE, 1 << 16 | ROW << 8 | COL | 1 << 24)
 tick(2050, 2100)
 check("... and not for another pattern than the one shown", e.r32(BEAT) == b + 1)
+
+# ---- a small box tapped while the pattern plays ----
+def tapped(at, rec, events=(), ratio=(1, 1), end=240 * 12, w=20, ln=5):
+    """windows of w ticks; pad 1's box (slice pitch 40) tapped before the window at `at`; -> (hits, written step)"""
+    build(list(events), ratio=ratio)
+    lanes([(0, ln)])
+    e.w32(CODE, 1 << 16 | ROW << 8 | COL)
+    e.uc.mem_write(WROTE, bytes(1))
+    e.uc.mem_write(SEQ + 0x51, bytes([rec]))
+    e.uc.mem_write(SEQ + 0x5F, bytes([rec]))
+    played.clear()
+    hand = None
+    for t in range(0, end, w):
+        if t == at:
+            e.uc.mem_write(TAP_PITCH, bytes([40]))
+            e.uc.mem_write(TAP, bytes([1]))
+            n = len(played)
+        tick(t, t + w)
+        if t == at:
+            hand = played[n:]
+            if e.r8(WROTE):                       # the page writes it at once, as it does on its next frame
+                k = e.r32(WROTE_K)
+                build([*events, (240 * (k % ln), 0, 240, 100, 40)], ratio=ratio)
+                lanes([(0, ln)])
+                e.uc.mem_write(SEQ + 0x51, bytes([rec]))
+                e.uc.mem_write(SEQ + 0x5F, bytes([rec]))
+    return hand, [(p[2], p[3]) for p in played], (e.r32(WROTE_K) if e.r8(WROTE) else None)
+
+
+e.uc.mem_write(SEQ + 0x58, b"\x01")
+hand, hits, wrote = tapped(500, 0)
+check("a box tapped while it plays: the pad sounds in that very block, with the lane's slice, and once",
+      hand == [(0x100, 100, 500, 40)] and hits == [(500, 40)] and wrote is None and e.r8(TAP) == 0, (hand, hits, wrote))
+hand, hits, wrote = tapped(560, 1)
+check("recording, a little after step 3 (480): written on step 3, played from the next pass on", wrote == 2
+      and hits == [(560, 40), (240 * 7, 40)], (hits, wrote))
+hand, hits, wrote = tapped(640, 1)
+check("recording, just before step 4 (720): written on step 4, and step 4 is not played a second time",
+      wrote == 3 and hits == [(640, 40), (240 * 8, 40)], (hits, wrote))
+hand, hits, wrote = tapped(1300, 1)
+check("on a later pass (length 5): the transport's step 5 is this pad's step 1", wrote == 5 and hits == [(1300, 40), (2400, 40)], (hits, wrote))
+hand, hits, wrote = tapped(340, 1, ratio=(7, 4), end=1400)
+check("at 7:4 (137.14 a step): 340 is nearest step 3 (274) or 4 (411)? 340 - 274 = 66 < 68: step 3", wrote == 2, (hits, wrote))
+e.uc.mem_write(SEQ + 0x51, bytes(1))
+e.uc.mem_write(SEQ + 0x5F, bytes(1))
+build([(0, 0, 120, 100)])
 
 # ---- mute, Drum off, another pattern's lengths ----
 e.uc.mem_write(SEQ + 0x58, bytes(1))

@@ -62,6 +62,15 @@ struct drum_page {                                   /* drumpage2.c, GUI task */
     uint32_t lit_ms;
     uint32_t seen_beat, seen_ms;
     int32_t pos;                                     /* the step the marker is drawn at, -1 = none */
+    /* a small box tapped while the shown pattern plays: the audio task plays it (so stock's recorder, which takes
+       every pad message, does not write it too) and, when the sequence records, says which step it belongs on */
+    volatile uint8_t tap, tap_pitch;                 /* page: lane + 1, taken by the audio task (0) */
+    volatile uint8_t wrote;                          /* audio: lane + 1 of a hit to write, taken by the page (0) */
+    uint8_t held, held_pitch;                        /* page: lane + 1 of a pad sounding by the app's own pad message */
+    uint8_t skip;                                    /* audio: lane + 1 whose step skip_k was just played by hand */
+    volatile int32_t wrote_k;                        /* the transport step of that hit */
+    int32_t skip_k;
+    uint8_t clr;                                     /* the CLR box is asked open (pianostrip2.c shows it) */
     uint32_t note_of;                                /* the sequence and pattern note[] is for */
     uint8_t note[DRUM_LANES];                        /* the pitch a new step gets: the lane's last, 0 = the pad's own */
 };
@@ -84,6 +93,9 @@ void drum_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint
 int  drum_len(const void *store, unsigned lane);     /* the lane's own length in a pattern's store, 0 = none */
 int  drum_page_tick(uint8_t *mem, uint8_t *view);    /* every roll frame (pianostrip2.c); 1 = the drum view is up */
 int  drum_page_up(uint8_t *mem);
+int  drum_page_clr(uint8_t *mem, int set);           /* set 0 / 1: the CLR box closed / open, -1: only asked; the answer: is it */
+unsigned drum_page_lane(uint8_t *mem);
+void drum_page_clear(uint8_t *mem, int all);         /* the shown pattern's notes: the picked pad's, or every pad's */
 int  drum_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg);   /* 1 = the knob is ours */
 
 #endif
