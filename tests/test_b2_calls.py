@@ -29,7 +29,7 @@ _G = {
  "b2_live() in the helper that makes the pointer or state it needs (live() / live_state() / block() / mix_live() / "
  "mix_block() / chop_bank() / stretch_bank()); no pointer, no call": """chop_forget chop_poll chop_request chop_retempo
     chop_roll_text kc_draw kc_press ks_chord_notes message tick mix_phones_l mix_phones_r mix_tap seqmod_launch_time
-    seqmod_pattern_time seqmod_snap_time seqmod_step_enter seqmod_ratchet_note seqmod_ratchet_tick solo_dots solo_tick
+    seqmod_pattern_time seqmod_snap_time seqmod_step_enter seqmod_ratchet_note seqmod_ratchet_tick seqmod_arp_on solo_dots solo_tick
     sp_list_cell sp_list_msg sp_list_note sp_msg sp_note sp_rows sp_tabs sp_tick sp_title""",
  "the filter machine: pad_machine() is b2_live()-gated and its result gates every filt_read": """read_hq read_normal clip_read""",
  "Master FX: each of vhs / tapescam / prism returns first without b2_live() or without dyn_block memory": "master_fx",

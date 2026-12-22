@@ -155,6 +155,24 @@ res2, xml2, _, _ = r.save(e.sym["savexml"])
 _no_env2 = lambda b: re.sub(rb'\s*<modsource [^>]*src="env2"[^>]*/>', b"", b)
 check("saving again writes the same file (Env 2 modsource rows aside)", res2 == 1 and _no_env2(xml2) == _no_env2(xml))
 
+# GEN 1e: the live bits (gen_knobs.used bits 2 and 3) are saved as lv and come back; a cell without them writes no lv
+e.uc.mem_write(entry_at(0, 0) + 30, bytes([1 | 1 << 2]))
+e.uc.mem_write(entry_at(2, 3) + 30, bytes([1 | 3 << 2]))
+res_lv, xml_lv, _, _ = r.save(e.sym["savexml"])
+lv00 = re.search(rb'<cell row="0" column="0" layer="1" seqsublayer="0"[^>]*>.*?</cell>', xml_lv, re.S)
+lv23 = re.search(rb'<cell row="2" column="3" layer="1" seqsublayer="0"[^>]*>.*?</cell>', xml_lv, re.S)
+lv11 = re.search(rb'<cell row="1" column="1" layer="1" seqsublayer="1"[^>]*>.*?</cell>', xml_lv, re.S)
+check("GEN live: LIVE writes lv=\"1\", LIVE + REPLACE lv=\"3\", a cell with neither writes no lv",
+      res_lv == 1 and b' lv="1"' in lv00.group(0) and b' lv="3"' in lv23.group(0) and b" lv=" not in lv11.group(0))
+check("GEN live: the project loads and the live bits come back (used = 5 and 13), the data bit set after them",
+      r.load(xml_lv) == 1 and bytes(e.uc.mem_read(entry_at(0, 0) + 30, 1)) == bytes([5])
+      and bytes(e.uc.mem_read(entry_at(2, 3) + 30, 1)) == bytes([13])
+      and bytes(e.uc.mem_read(entry_at(1, 1, 1) + 30, 1)) == bytes([1]))
+check("GEN live: an old project (no lv) loads with live off",
+      r.load(xml) == 1 and bytes(e.uc.mem_read(entry_at(0, 0) + 30, 1)) == bytes([1]))
+check("GEN live: lv out of range is live off", r.load(project([(0, 0, 0, '<gen dd="5" lv="7"/>')])) == 1
+      and bytes(e.uc.mem_read(entry_at(0, 0) + 30, 1)) == bytes([1]))
+
 BAD = project([(0, 0, 0, '<gen dd="5000" ds="-1" dr="99" cp="7" dy="101" gp="3" cm="1001" gr="1001" tp="x" sc="106" rt="12"/>')])
 check("a project with out-of-range GEN values loads", r.load(BAD) == 1)
 k = knobs(0, 0)

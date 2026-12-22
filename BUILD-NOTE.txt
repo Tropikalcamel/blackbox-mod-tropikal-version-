@@ -1,32 +1,11 @@
-BUILD-NOTE — SONG 0n5 + Macro Matrix XML Save/Load (Option A)
-Date: 2026-12-22
-Compiler: ARM GCC 15.2.1 (PC build, BANK2_NEW=1)
+BUILD-NOTE: GEN 1g, live GEN playback (unit-tested OK by Roi 2026-12-22: "all is working"; several GENs at once still being tested)
+Compiler: ARM GCC 15.2.1 (PC build). Branch seqmod-gen-live, base 69f98ff (GEN 1d). Package: E:\bbox mod\flash-gen-1g.
 
-Images (in E:\bbox mod\BBox-seq-merge\out\):
-- Seqmod:  out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+munchi+master+fault+cave/BLACKBOX.bin (785,307 B, sha256 734adede5ae2e010)
-- Bank 2:  out/BBEXTRA.BIN (174,080 B, B2_ID 0x6430f6c8)
+Images:
+- BLACKBOX.bin (seqmod set): 785,171 B, sha256 5b43a5a1ddda7439
+- BBEXTRA.BIN: 192,128 B, B2_ID 0xb5fd114a (tested). A rebuild of the committed tree gives the same code with id 0xb231c6a0: the tested build read src/genlive.c with CRLF line endings, the commit has LF; only the 4 id bytes differ.
 
-Sizes (PC build, GCC 15.2.1):
-- Bank 1 (.cave): 56,611 / 56,712 B (101 B free; +72 B vs SONG 0n5's 56,539 B)
-- Bank 2: .b2head 16 B + .bank2 174,052 B = 174,068 B (BBEXTRA.BIN 174,080 B; +384 B vs SONG 0n5's 173,696 B)
-- SDRAM: DYN_END 0x4e010 (unchanged; 0 B added)
+Sizes (PC build): bank 1 .cave 56,475 / 56,712 B (237 free; 1d: 381). Bank 2 .bank2 192,108 B + .b2head 16. DYN_END unchanged. Arp block 0x1738 -> 0x1b40 of 0x2000.
 
-Save format:
-- <macromatrix><mslot m=".." s=".." d=".." n=".." a=".."/></macromatrix> inside <session> in preset.xml (omitted when all slots are Off). Stock 3.1.9 loads cleanly and drops <macromatrix> if re-saved.
-
-What changed:
-1. Macro Matrix XML load (Option A):
-   - Hooked FUN_08096ad8 at 0x08097028 (FirstChildElement(doc_el, "session") after all <cell>s) -> macro_xml_load_hook (Bank 1 stand-in) -> macro_load_xml_b2 (Bank 2).
-   - Command-gated load via PresetMgr+0x14: runs on cmd 0x22 (Load Preset) / 0 (test); skips 0x23 (Pack) and 0x24 (Clean) so live matrix is never overwritten.
-   - Clears all 64 slots, resets cc_last to -1, moves fx_active_mask into fx_dirty_mask, then parses and clamps <mslot> entries.
-2. Command-gated save (savexml.c):
-   - Emits <macromatrix> only on cmd 0x20 (Save), 0x21 (Save As), or 0 (test); skips 0x15 (New Preset), 0x22 (legacy migration), 0x23 (Pack), 0x24 (Clean).
-3. Regression tests:
-   - Added test_macro_matrix_save.py (20/20 PASS); updated patch_targets.txt (521/521 PASS) and tests/test_b2_calls.py (1/1 PASS).
-
-What to check on the unit:
-1. Copy BOTH BLACKBOX.bin and BBEXTRA.BIN to the SD card root and flash:
-   - Confirm Tools shows no "!" (Bank 2 paired).
-2. On Macros page -> INFO (Macro Matrix popup), assign a SEQ MIDI CC slot and an FX1/FX2 pad send slot (including a negative FX amount).
-3. Save preset -> load another preset (confirm matrix clears and FX sends restore) -> reload saved preset (confirm all matrix slots return and work for MIDI CC + FX1/FX2).
-4. Create a New Preset while a matrix is active: confirm the new preset starts with an empty matrix.
+What it does: a sequence on GEN plays GEN from the audio block when its sequence plays. EDIT opens GEN and turns it on (the roll's own notes of that sequence are silent, no note-off booked for them); BACK to the roll turns it off; leaving the roll with GEN up keeps it; SETUP > LIVE toggles by hand. Saved as lv in <gen> (stock ignores it; projects from 1d or older load with LIVE off). Bake unchanged.
+Tests: fast set 34/34 (new: test_gen_live.py, test_gen_live_entry.py = stock's caller and player for real; lv in test_gen_save.py; EDIT / BACK in test_genpage.py). Full check.sh: only the failures already listed in HANDOFF-GEN-merge.md (numpy / no log on this PC), plus none new.

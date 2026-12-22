@@ -346,15 +346,18 @@ int seqmod_step_enter(uint8_t *seq, int idx, int64_t t, int count, uint8_t *ctx)
  * Ratchets (ratchet.c, bank 2). From seqmod_ratchet_on_thunk, when stock's note player has just played a note and
  * has its note-on time: the note's other hits are booked. frame = the note player's sp.
  */
-void seqmod_ratchet_note(uint8_t *seq, uint32_t voice, uint8_t *frame)
+int seqmod_ratchet_note(uint8_t *seq, uint32_t voice, uint8_t *frame)
 {
     seqmod_state_t *s = live_state();
     if (!s)
-        return;
+        return 0;
+    if (gen_replace(master_block(), seq))        /* GEN 1e: the note was skipped, nothing is booked for it (1 = skip the off) */
+        return 1;
     if (seqmod_arp_in(s, seq))                   /* SEQ 0n: the arp holds the note (arp.c) */
         arp_note(s, arp_state(master_block()), seq, voice, frame);
     else
         ratchet_note(s, seq, voice, frame);
+    return 0;
 }
 
 /* SEQ 0n.1, live keys: from chord.c's Keys note-on / note-off (app task): 1 = the arp takes the key, nothing sent */
@@ -367,8 +370,10 @@ int seqmod_arp_keys(int pad, unsigned note, int vel, int a5, int on)
 void seqmod_arp_live(uint8_t *engine, const uint32_t *bufs)
 {
     uint8_t *mem = master_block();               /* no block (as repeat_tick): nothing, not even the buffers read */
-    if (mem && engine && bufs && b2_live())
+    if (mem && engine && bufs && b2_live()) {
+        gen_live_scan(arp_state(mem), mem);      /* GEN 1e: is any GEN live (the note player's early-out) */
         arp_live_tick(arp_state(mem), engine, (int)bufs[0xb]);
+    }
 }
 
 /* SEQ 0n, from seqmod_arp_noteon_thunk (the note player's note-on @0x0805d3ce): 1 = the sequence's arp is on, the
@@ -376,7 +381,7 @@ void seqmod_arp_live(uint8_t *engine, const uint32_t *bufs)
 int seqmod_arp_on(uint8_t *seq)
 {
     seqmod_state_t *s = live_state();
-    return s && seqmod_arp_in(s, seq);
+    return s && (gen_replace(master_block(), seq) || seqmod_arp_in(s, seq));   /* GEN 1e: live GEN replaces the notes */
 }
 
 /* From seqmod_ratchet_tick_thunk, at the note player's entry (its own arguments): the hits due in this block play.
@@ -388,11 +393,18 @@ void seqmod_ratchet_tick(uint8_t *seq, uint8_t *clock, int32_t a3, int32_t a4, u
     seqmod_state_t *s = live_state();
     if (!s)
         return;
-    arp_state_t *a = arp_state(master_block());   /* SEQ 0n: the arp's steps first, then every hit due (theirs too) */
-    if (!s->hits_used && !(a && (a->used || a->live.replace)))   /* 0n.3: replace runs in arp_tick too */
+    uint8_t *mem = master_block();
+    arp_state_t *a = arp_state(mem);              /* SEQ 0n: the arp's steps first, then every hit due (theirs too) */
+    if (!s->hits_used && !(a && (a->used || a->live.replace || a->gen_live)))   /* 0n.3: replace runs in arp_tick too */
         return;
     int64_t now = *(const int64_t *)clock + a3 + a4, limit;
     groove_s2t(&limit, clock, (uint32_t)now, (int32_t)(now >> 32));
+    if (a && a->gen_live) {                      /* GEN 1e: the window [start, end) of this segment, straight ticks */
+        int64_t win[2], from = *(const int64_t *)clock + a3;
+        groove_s2t(&win[0], clock, (uint32_t)from, (int32_t)(from >> 32));
+        win[1] = limit;
+        gen_tick(s, mem, seq, clock, a3, a5, win);
+    }
     arp_tick(s, a, seq, clock, a3, a5, limit);
     if (s->hits_used)
         ratchet_tick(s, seq, clock, a3, a5, limit);

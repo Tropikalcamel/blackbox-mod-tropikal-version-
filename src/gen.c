@@ -12,7 +12,7 @@
  * so the last project's knobs do not stay on.
  *
  * Attribute names: dd/ds/dr/dp/dx = Dum density/spread/rotation/Drive/seed, td/ts/tr/tp/tx = Tak (tp = Life),
- * gr grid, cm clap macro, cp coupling, dy dyn, gp grouping, dn/tn/cn bake notes. Meter and length come from Ratio and Step Count at bake.
+ * gr grid, cm clap macro, cp coupling, dy dyn, gp grouping, dn/tn/cn bake notes, lv live bits (GEN 1e: 0..3, bit 0 LIVE; written when non-zero; missing = 0). Meter and length come from Ratio and Step Count at bake.
  */
 #include <stdint.h>
 #include "gen.h"
@@ -62,6 +62,11 @@ static struct gen_knobs *entry(uint8_t *mem, int i)
         b->magic = GEN2_MAGIC;
     }
     return &b->cell[i - GEN_CELLS];
+}
+
+struct gen_knobs *gen_entry(uint8_t *mem, int i)
+{
+    return entry(mem, i);
 }
 
 int gen_cell_index(const void *seq)
@@ -183,6 +188,8 @@ void gen_save(uint8_t *mem, void *prn, const void *seq)
     attr_int(prn, "dn", g->dum_note);
     attr_int(prn, "tn", g->tak_note);
     attr_int(prn, "cn", g->clp_note);
+    if (g->used & 12u)                                   /* GEN live (bit 2, REPLACE bit 3): stock ignores it */
+        attr_int(prn, "lv", (g->used >> 2) & 3);
     fw_close_el(prn, 0);
 }
 
@@ -228,5 +235,5 @@ void gen_load(uint8_t *mem, const void *seq, const void *element)
     g->dum_note     = (uint8_t)rd(el, "dn", 36, 0, 127);
     g->tak_note     = (uint8_t)rd(el, "tn", 38, 0, 127);
     g->clp_note     = (uint8_t)rd(el, "cn", 39, 0, 127);
-    g->used = 1;
+    g->used = (uint8_t)(1u | (unsigned)rd(el, "lv", 0, 0, 3) << 2);   /* the live bits after the data bit; no lv (a file from 1d or older) = live off */
 }

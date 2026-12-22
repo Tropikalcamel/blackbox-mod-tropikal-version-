@@ -312,6 +312,7 @@ USE = re.compile(r"\b(?:mem|m)\s*\+\s*([A-Z_][A-Z0-9_]*_OFFSET)\b")
 regions = {}                                          # macro -> (offset, size, what, file)
 for base in cfiles:
     text = open(os.path.join(SRC, base + ".c"), encoding="utf-8", errors="replace").read()
+    text = text.replace("(arp_state_t *)(", "(struct arp_state *)(")          # seqmod.h's typedef of struct arp_state (genlive.c, GEN 1g)
     uses = set(USE.findall(text))
     if not uses:
         continue

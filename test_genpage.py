@@ -99,7 +99,7 @@ check("GEN tapped: stock's EDIT menu stays shut", e.r8(V + 0xBC10 + 0x30) == 1)
 frame(30150)
 check("next frame: the page shows, every other child hidden",
       e.r8(SHOWN) == 1 and e.r8(WIDGET + 0x30) == 0 and all(e.r8(c + 0x30) == 1 for c in before))
-check("the cell got GEN defaults (used)", e.r8(CELL0 + 30) == 1)
+check("the cell got GEN defaults (used = data + LIVE: a sequence on GEN plays it, GEN 1g)", e.r8(CELL0 + 30) == 5, e.r8(CELL0 + 30))
 check("...in the project's Keys scale and root (its own from here on)", (e.r8(CELL0 + 31), e.r8(CELL0 + 32)) == (23, 3),
       (e.r8(CELL0 + 31), e.r8(CELL0 + 32)))
 dens0 = e.r16(CELL0)
@@ -314,6 +314,7 @@ touch(280, 31, 30298)                                # a tap shuts it
 knob(0, 1, 30299)
 check("...a tap shuts the pop-up (knobs go back to the row)", len([c for c in nd["set"] if c[0] == 0x166]) == 1, nd)
 check("BACK: taken from stock, the page asks to close", key(0x07, 30300) == [] and e.r8(OPEN) == 0)
+check("BACK ends live playback (LIVE bit clear, data bit kept): the roll's own notes sound again", e.r8(CELL0 + 30) == 1, e.r8(CELL0 + 30))
 frame(30320)
 check("next frame: the page hidden, the roll's children back",
       e.r8(SHOWN) == 0 and e.r8(WIDGET + 0x30) == 1 and all(e.r8(c + 0x30) == 0 for c in before))

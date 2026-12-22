@@ -28,3 +28,5 @@ test_genpage.py
 test_sdram_layout.py
 test_pianostrip_nob2.py
 test_pianostrip.py
+test_gen_live.py
+test_gen_live_entry.py

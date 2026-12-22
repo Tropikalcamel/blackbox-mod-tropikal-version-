@@ -5,7 +5,7 @@ import struct
 import subprocess
 
 FIELDS = ["live.del", "live.del_w", "live.del_r", "live.replace", "live.rep_has", "live.rep_seq", "live.rep_prev",
-          "live.run.n", "live.arp", "live.keys_cell"]
+          "live.run.n", "live.arp", "live.keys_cell", "gen_live", "gen_scratch"]
 
 
 def offsets():

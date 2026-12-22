@@ -225,7 +225,8 @@ seqmod_ratchet_tick_thunk:
  * The note player, just after a note-on (@0x0805d40a): `bl 0x08069c44` (the note-on's sequencer time into
  * [sp + 0x28]) becomes `bl seqmod_ratchet_on_thunk`, which makes that call and then hands seqmod_ratchet_note the
  * sequence (r5), the voice (sb) and the player's frame (its sp = this sp + 8). r0 - r3, ip and lr are set again by
- * the player before they are read.
+ * the player before they are read. GEN 1e: seqmod_ratchet_note answers 1 for a note skipped for a live GEN: the thunk then
+ * goes on at 0x0805d45a, past the player's note-off booking (the skipped note books no off that could cut a GEN note).
  */
     .global seqmod_ratchet_on_thunk
     .thumb_func
@@ -238,7 +239,12 @@ seqmod_ratchet_on_thunk:
     mov     r1, r9
     add     r2, sp, #8
     bl      seqmod_ratchet_note
-    pop     {r4, pc}
+    cmp     r0, #0
+    pop     {r4, lr}
+    bne     1f
+    bx      lr
+1:  ldr     ip, =0x0805d45b                 @ GEN 1e: a note skipped for a live GEN books no note-off: on past the booking
+    bx      ip
     .ltorg
 
 /*
