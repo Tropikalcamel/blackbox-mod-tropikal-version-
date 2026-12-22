@@ -47,13 +47,15 @@ def _boot_init(self, image, *a, **k):
 emu.Emu.__init__ = _boot_init
 
 PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
-if PAGE not in ("keys", "roll", "gen", "matrix"):
-    sys.exit("--page keys | roll | gen")
+if PAGE not in ("keys", "roll", "gen", "drum", "matrix"):
+    sys.exit("--page keys | roll | gen | drum")
 
 
 def setup(test, cut):
     """a test's own setup of a page (stock's real view, ours on it), run up to its first check of what a tap does"""
     src = open(test, encoding="utf-8").read()
+    if PAGE == "drum":                           # the mode list's hooks are in the sequencer build only
+        src = src.replace("+seqfix+fx2+", "+seqfix+seqmod+fx2+")
     gl = {"__name__": "preview"}
     with contextlib.redirect_stdout(io.StringIO()):
         exec(compile(src[:src.index(cut)], test, "exec"), gl)
@@ -69,7 +71,7 @@ if PAGE == "keys":
     img = open(g["IMG"], "rb").read()
     e.call(0x080AB614, GUI + 0x280 + 0x3C, count=50_000_000)     # the root's title bar, built by its own constructor
     TITLE_TEXT = "Keys"
-elif PAGE in ("roll", "gen"):
+elif PAGE in ("roll", "gen", "drum"):
     # stock's piano roll view with the strip on it, as test_pianostrip.py builds it (constructor, first frame)
     g = setup("test_pianostrip.py", 'check("a later frame does not build again"')
     e, VIEW, GUI = g["e"], g["V"], 0x24100000
@@ -278,6 +280,123 @@ if __name__ == "__main__":
         sys.exit(0)
     use_font(font)
     tag = theme.replace(" ", "").lower() + ("" if font == "stock" else "-" + font)
+    if PAGE == "drum":
+        # The drum view (drumpage2.c, bank 2: run with BANK2_NEW=1) on sequence 1. Real: the roll view, its header, its
+        # mode button and list (stock's refresh and pop-up, through our hooks), the registry with the 4th name, the
+        # drawing. Stand-ins: the app's stores (PARAMS, by cell), the pads' names, the pattern's notes.
+        REG_CTX = struct.unpack_from("<I", img, 0x08097820 - 0x08040000)[0]
+        e.call(0x0808C158, REG_CTX, count=200_000_000)
+        APPB, SEQC, PADC = 0x24020088, 0x24021C88, 0x24020088 + 0x1840
+        PADS = [("Kick.wav", 0, 0), ("Snare.wav", 0, 0), ("Clap.wav", -1500, 0), ("HatClosed.wav", -3000, 0),
+                ("HatOpen.wav", -4500, 0), ("Rim.wav", 0, 0), ("TomLow.wav", 0, -2000), ("Cowbell.wav", -6000, 1500)]
+        SEQP = {0xB7: 0, 0x17A: 0, 0xC0: 0, 0x86: 16, 0x85: 10, 0x88: 0, 0x166: 1, 0x16B: 1}
+        pads, SLICER = {}, {}
+        def cell():                                           # FUN_08097ce8: sequences only
+            rid, layer = e.r16(e.arg(1) + 4), e.arg(2)
+            e.ret(SEQC + (rid >> 4 & 15) * 0x370 + (rid & 15) * 0xB0 + layer * 0x2C)
+        def padcell():                                        # FUN_08098d0c: pads only
+            rid = e.r16(e.arg(1) + 4)
+            a = APPB + 0x1840 + (rid >> 4 & 15) * 0xF0 + (rid & 15) * 0x30
+            pads[a] = (rid >> 4 & 15) * 4 + (rid & 15)
+            e.ret(a)
+        e.stub(0x08098D0C); e.stubs[0x08098D0C] = padcell
+        def setting():
+            a, p = e.arg(0), e.arg(1)
+            if a in pads:
+                n, lev, pit = PADS[pads[a] % 8]
+                return e.ret({0x8B: SLICER.get(pads[a], 0), 0xD0: 60, 0x04: lev, 0x5C: pit}.get(p, 0) & 0xFFFFFFFF)
+            e.ret(SEQP.get(p, 0))
+        def name():
+            e.uc.mem_write(e.arg(2), PADS[e.r16(e.arg(1) + 4) & 15 | (e.r16(e.arg(1) + 4) >> 4 & 15) * 4][0].encode() + bytes(1))
+            e.ret(1)
+        e.stub(0x08097CE8); e.stubs[0x08097CE8] = cell
+        e.stub(0x08093E9C); e.stubs[0x08093E9C] = setting
+        e.stub(0x0809AD74); e.stubs[0x0809AD74] = name
+        e.stubs.pop(0x080996B0, None)                         # stock's header info, with our mode read in it
+        LANES = [(0, 4, 8, 10, 12), (4, 12), (4, 12, 15), tuple(range(0, 16, 2)), (6, 14), (3, 7, 11), (9, 10), (2, 5, 13)]
+        ev = sorted((s * 240, i) for i, l in enumerate(LANES) for s in l)
+        HAND, PO, PL = 0x2407B000, 0x2407B200, 0x2407B400
+        for j, (st, i) in enumerate(ev):
+            e.uc.mem_write(PL + 0x18 * j, struct.pack("<BBHIIIHHHH", 1, 0, 0x100 | i, st, 240, j, 0, 100, 0, 0))
+            e.uc.mem_write(HAND + 2 * j, struct.pack("<H", j))
+        e.w32(PO, PL)
+        e.uc.mem_write(SEQC + 0x18, struct.pack("<5I", HAND, len(ev), 0, 0, PO))
+        e.uc.mem_write(VIEW + 0xB490, struct.pack("<IHH", 0x080CFBA4, 0x100, 0))
+        def frame(t):
+            e.w32(g["TICKS"], t)
+            g["tick"]()
+        def refresh():                                        # stock's 0x66, as the set handler posts it
+            e.uc.mem_write(g["MSG"], struct.pack("<HHIHHiii", 0x66, 0, 0x080CFBA4, 0x100, 0, 1, 0, 0))
+            e.call(struct.unpack_from("<I", img, 0x080F168C - 0x08040000)[0], VIEW, g["MSG"], count=50_000_000)
+        refresh()
+        frame(30000)
+        shot(f"preview/drum-1-pads-{tag}.png", theme)
+        g["tap"](0xE6, 30100)                                 # the mode button: stock's list, with DRUM
+        frame(30200)
+        shot(f"preview/drum-2-list-{tag}.png", theme)
+        g["tap"](0xE6, 30300)
+        SEQP[0x17A] = 1                                       # DRUM picked (drum_mode_set: test_drum.py)
+        refresh()
+        frame(30400)
+        shot(f"preview/drum-3-view-{tag}.png", theme)
+        g["tap"](0xE6, 30500)
+        frame(30600)
+        shot(f"preview/drum-4-view-list-{tag}.png", theme)
+        g["tap"](0xE6, 30700)
+        PG0 = 0xC0000000 + ((0x56800 + 0x37800 + 0x1000 - (4 + 60 * 36)) & ~7) - 0x100 + 8
+        e.uc.mem_write(PG0 + 13 * 4 + 12 + 64 + 8 + 1, bytes([0, 0, 4]))     # pad 1, step 5
+        g["tap"](0xCC, 30710)                                 # Event: stock's button, stock's bar
+        frame(30720)
+        shot(f"preview/drum-7-event-{tag}.png", theme)
+        e.uc.mem_write(PG0 + 13 * 4 + 12 + 64 + 8 + 1, bytes([0, 0, 5]))     # step 6: empty
+        frame(30730)
+        shot(f"preview/drum-8-event-empty-{tag}.png", theme)
+        g["tap"](0xCC, 30740)
+        frame(30750)
+        PG = 0xC0000000 + ((0x56800 + 0x37800 + 0x1000 - (4 + 60 * 36)) & ~7) - 0x100 + 8          # struct drum_state.page
+        e.uc.mem_write(PG + 13 * 4 + 12 + 64 + 8 + 1, bytes([3, 0, 6]))      # lane 4, page 1, step 7
+        frame(30800)
+        shot(f"preview/drum-5-hat-{tag}.png", theme)
+        SEQP[0x19A], SEQP[0x19C] = 5 | 7 << 7 | 12 << 14, 10 << 7 | 3 << 21       # lengths of their own: pads 1, 2, 3, 6, 8
+        e.uc.mem_write(PG + 13 * 4 + 12 + 64 + 8 + 1, bytes([0, 0, 2]))
+        frame(30850)
+        shot(f"preview/drum-9-lengths-{tag}.png", theme)
+        GB = 0xC0000000 + ((0x56800 + 0x37800 + 0x1000 - (4 + 60 * 36)) & ~7) - 0x100 + 8
+        off = lambda n: GB + g_off[n]
+        g_off = dict(zip(("beat", "now", "lit", "lit_ms"), map(int, os.environ.get("DRUM_OFFS", "168,172,161,176").split(","))))
+        for i, k in enumerate((16 * 5 + 4, 16 * 5 + 2)):      # the time marker on a note, then on an empty step
+            e.w32(off("beat"), i + 1)
+            e.w32(off("now"), k if i else 80 + 4)
+            e.uc.mem_write(off("lit"), bytes([2 * i]))
+            e.w32(off("lit_ms"), 30860 + i)
+            frame(30860 + i)
+            shot(f"preview/drum-10-time{i + 1}-{tag}.png", theme)
+        # a Slicer pad: the lane's slice, then one step's in Event
+        e.w32(off("now"), 0)
+        e.uc.mem_write(off("lit"), bytes([1]))
+        SLICER[1] = 2
+        e.w32(APPB + 0x1840 + 0x30 + 0x2C, 16)
+        PADS[1] = ("Amen.wav", 0, 0)
+        ids = [j for j, (st, i) in enumerate(ev) if i == 1]
+        for j in ids:
+            e.uc.mem_write(PL + 0x18 * j + 0x10, struct.pack("<H", 36 + 4))
+        e.uc.mem_write(PG + 13 * 4 + 12 + 64 + 8 + 1, bytes([1, 0, 4]))
+        e.w32(off("lit_ms"), 31100)
+        frame(31100)
+        shot(f"preview/drum-11-slice-{tag}.png", theme)
+        SEQP[0x19A] = SEQP[0x19C] = 0
+        g["tap"](0xCC, 32000)
+        e.uc.mem_write(PL + 0x18 * ids[1] + 0x10, struct.pack("<H", 36 + 11))
+        e.uc.mem_write(PG + 13 * 4 + 12 + 64 + 8 + 1, bytes([1, 0, 12]))
+        frame(32100)
+        shot(f"preview/drum-12-slice-step-{tag}.png", theme)
+        g["tap"](0xCC, 32200)
+        frame(32300)
+        SEQP[0x86] = 24
+        e.uc.mem_write(PG + 13 * 4 + 12 + 64 + 8 + 1, bytes([0, 1, 17]))
+        frame(30900)
+        shot(f"preview/drum-6-page2-{tag}.png", theme)
+        sys.exit(0)
     if PAGE == "gen":
         # GEN page (genpage2.c, bank 2: run with BANK2_NEW=1): the roll shows sequence 1 (cell 0x00, row 0 col 0);
         # the app's cell params stand in: pattern A edited, Step Count 16, Ratio 1:1

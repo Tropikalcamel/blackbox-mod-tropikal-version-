@@ -1138,8 +1138,12 @@ int gen_back_b2(uint8_t *mem)
     return 1;
 }
 
+int drum_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg);   /* drumpage2.c */
+
 int gen_note_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
+    if (drum_page_knob(mem, view, msg))                      /* batch 7: the drum view is up */
+        return 1;
     struct gen_page *pg = page(mem);
     unsigned k = *(const uint32_t *)(const void *)(msg + 6);         /* {0x32, tag, 0, knob, counts} */
     if (msg[0] != MSG_KNOB || pg->view != view || !pg->shown || k > 3)

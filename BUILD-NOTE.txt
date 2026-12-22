@@ -1,32 +1,15 @@
-BUILD-NOTE — SONG 0n5 + Macro Matrix XML Save/Load (Option A)
-Date: 2026-12-22
-Compiler: ARM GCC 15.2.1 (PC build, BANK2_NEW=1)
+BUILD-NOTE: DRUM 0c
+Date: 2026-12-22. Tree: E:\bbox mod\BBox-seq-drum, branch seqmod-drum, base 69f98ff (GEN 1d). Package: E:\bbox mod\flash-drum-0c.
 
-Images (in E:\bbox mod\BBox-seq-merge\out\):
-- Seqmod:  out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+munchi+master+fault+cave/BLACKBOX.bin (785,307 B, sha256 734adede5ae2e010)
-- Bank 2:  out/BBEXTRA.BIN (174,080 B, B2_ID 0x6430f6c8)
-
-Sizes (PC build, GCC 15.2.1):
-- Bank 1 (.cave): 56,611 / 56,712 B (101 B free; +72 B vs SONG 0n5's 56,539 B)
-- Bank 2: .b2head 16 B + .bank2 174,052 B = 174,068 B (BBEXTRA.BIN 174,080 B; +384 B vs SONG 0n5's 173,696 B)
-- SDRAM: DYN_END 0x4e010 (unchanged; 0 B added)
-
-Save format:
-- <macromatrix><mslot m=".." s=".." d=".." n=".." a=".."/></macromatrix> inside <session> in preset.xml (omitted when all slots are Off). Stock 3.1.9 loads cleanly and drops <macromatrix> if re-saved.
-
-What changed:
-1. Macro Matrix XML load (Option A):
-   - Hooked FUN_08096ad8 at 0x08097028 (FirstChildElement(doc_el, "session") after all <cell>s) -> macro_xml_load_hook (Bank 1 stand-in) -> macro_load_xml_b2 (Bank 2).
-   - Command-gated load via PresetMgr+0x14: runs on cmd 0x22 (Load Preset) / 0 (test); skips 0x23 (Pack) and 0x24 (Clean) so live matrix is never overwritten.
-   - Clears all 64 slots, resets cc_last to -1, moves fx_active_mask into fx_dirty_mask, then parses and clamps <mslot> entries.
-2. Command-gated save (savexml.c):
-   - Emits <macromatrix> only on cmd 0x20 (Save), 0x21 (Save As), or 0 (test); skips 0x15 (New Preset), 0x22 (legacy migration), 0x23 (Pack), 0x24 (Clean).
-3. Regression tests:
-   - Added test_macro_matrix_save.py (20/20 PASS); updated patch_targets.txt (521/521 PASS) and tests/test_b2_calls.py (1/1 PASS).
-
-What to check on the unit:
-1. Copy BOTH BLACKBOX.bin and BBEXTRA.BIN to the SD card root and flash:
-   - Confirm Tools shows no "!" (Bank 2 paired).
-2. On Macros page -> INFO (Macro Matrix popup), assign a SEQ MIDI CC slot and an FX1/FX2 pad send slot (including a negative FX amount).
-3. Save preset -> load another preset (confirm matrix clears and FX sends restore) -> reload saved preset (confirm all matrix slots return and work for MIDI CC + FX1/FX2).
-4. Create a New Preset while a matrix is active: confirm the new preset starts with an empty matrix.
+DRUM 0c = DRUM 0b + the slice of a Slicer pad. Built on GEN 1d, without GEN 1e's LIVE. Not tested on the unit. PC build, GCC 15.2.1.
+Flash BOTH BLACKBOX.bin (784467 B, sha256 baa98abcc5c425a3) and BBEXTRA.BIN (199456 B, new bank 2 id 0xd24691b1). Check: Tools shows no "!", version DRUM 0c.
+New on a Slicer pad: the first knob reads SLICE instead of ROOT. PAD = the slice the pad plays when you hit it. 1/16 .. = that slice (slice 1 = C2).
+ Event off: the knob moves the slice of ALL the pad's notes, and new steps take it. MIX = the notes have different slices; they then move together.
+ Event on: tap a step, the first knob sets only that step: SLICE on a Slicer pad, NOTE on any other pad (ROOT = the pad's own root).
+The time marker is off the small boxes, only in the circles.
+Check 1: a Slicer pad with notes: turn SLICE, play: is it the slice you expect? Compare slice 1, a middle one and the last with the pad's slices on the KEYS roll.
+Check 2: Event on, give three steps three different slices, play. Event off: the knob reads MIX and moves all three.
+Check 3: a Sample pad: ROOT works as in 0b. Event on: NOTE on one step changes only that step's pitch.
+Check 4: save, switch off, reload: the slices are back.
+Check 5: a slice you set plays the same whatever Scale the sequence has.
+Known: hardware pads do not pick the pad yet, REC is stock's. Copy Seq was not checked for DRUM.

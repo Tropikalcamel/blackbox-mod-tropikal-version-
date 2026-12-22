@@ -55,6 +55,7 @@
 #include <stdint.h>
 #include "seqmod.h"
 #include "gen.h"
+#include "drum.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -262,6 +263,9 @@ void seqmod_register(void *table)                     /* from comp_register, wit
                                                                                  the label small, as VEL: / PLAY: */
     for (int i = 0; i < ARP_SETTINGS; i++)                /* SEQ 0n: the arp's, on no page (the Keys strip shows them) */
         fw_register_num(table, arp_param[i], TYPE_INT, "Arp:", 0, arp_max[i], arp_xml[i]);
+    fw_register_num(table, P_DRUM, TYPE_INT, "drum", 0, 1, "drum");         /* on no page: only saved and loaded */
+    fw_register_num(table, P_DRUM_LEN, TYPE_INT, "drum", 0, 0xfffffff, "drumlen");
+    fw_register_num(table, P_DRUM_LEN2, TYPE_INT, "drum", 0, 0xfffffff, "drumlenb");
 }
 
 /* Replaces the sequence cell's last default (bl FUN_08093ef6 @0x08094426, "0x7a = 0"): ours follow it, at 1:1. */
@@ -289,9 +293,13 @@ void seqmod_defaults(void *store, int param, int value)
     fw_store_add(store, P_MSEQ, 1);
     fw_store_add(store, P_MPAT, 0);
     fw_store_add(store, P_CIRCLE, 0);
-    if (pattern_a(store))                        /* the arp is the sequence's: pattern A's store only (not B - D) */
+    fw_store_add(store, P_DRUM_LEN, 0);          /* batch 7: the drum lanes' own lengths, per pattern (drum.h) */
+    fw_store_add(store, P_DRUM_LEN2, 0);
+    if (pattern_a(store)) {                      /* the arp is the sequence's: pattern A's store only (not B - D) */
         for (int i = 0; i < ARP_SETTINGS; i++)
             fw_store_add(store, arp_param[i], arp_def[i]);
+        fw_store_add(store, P_DRUM, 0);          /* batch 7: Drum mode's flag, the sequence's too */
+    }
     if (b2_live())                               /* GEN: a cell back to defaults has no GEN knobs (gen.c) */
         gen_drop(master_block(), store);
 }
@@ -346,15 +354,19 @@ int seqmod_step_enter(uint8_t *seq, int idx, int64_t t, int count, uint8_t *ctx)
  * Ratchets (ratchet.c, bank 2). From seqmod_ratchet_on_thunk, when stock's note player has just played a note and
  * has its note-on time: the note's other hits are booked. frame = the note player's sp.
  */
-void seqmod_ratchet_note(uint8_t *seq, uint32_t voice, uint8_t *frame)
+int seqmod_ratchet_note(uint8_t *seq, uint32_t voice, uint8_t *frame)
 {
     seqmod_state_t *s = live_state();
     if (!s)
-        return;
+        return 0;
+    if (s->drum && drum_skip(s, seq, *(const uint16_t *)(frame + 0x32)))   /* the event's chan */
+           /* batch 7: a drum lane's note was skipped: nothing booked (1 = skip the off) */
+        return 1;
     if (seqmod_arp_in(s, seq))                   /* SEQ 0n: the arp holds the note (arp.c) */
         arp_note(s, arp_state(master_block()), seq, voice, frame);
     else
         ratchet_note(s, seq, voice, frame);
+    return 0;
 }
 
 /* SEQ 0n.1, live keys: from chord.c's Keys note-on / note-off (app task): 1 = the arp takes the key, nothing sent */
@@ -373,10 +385,10 @@ void seqmod_arp_live(uint8_t *engine, const uint32_t *bufs)
 
 /* SEQ 0n, from seqmod_arp_noteon_thunk (the note player's note-on @0x0805d3ce): 1 = the sequence's arp is on, the
    note is the arp's to play (not sounded here). Bank 2 not live: 0, plain notes. */
-int seqmod_arp_on(uint8_t *seq)
+int seqmod_arp_on(uint8_t *seq, unsigned chan)
 {
     seqmod_state_t *s = live_state();
-    return s && seqmod_arp_in(s, seq);
+    return s && (seqmod_arp_in(s, seq) || (s->drum && drum_skip(s, seq, chan)));   /* batch 7: a drum lane's note is the lane's */
 }
 
 /* From seqmod_ratchet_tick_thunk, at the note player's entry (its own arguments): the hits due in this block play.
@@ -389,10 +401,16 @@ void seqmod_ratchet_tick(uint8_t *seq, uint8_t *clock, int32_t a3, int32_t a4, u
     if (!s)
         return;
     arp_state_t *a = arp_state(master_block());   /* SEQ 0n: the arp's steps first, then every hit due (theirs too) */
-    if (!s->hits_used && !(a && (a->used || a->live.replace)))   /* 0n.3: replace runs in arp_tick too */
+    if (!s->hits_used && !s->drum && !(a && (a->used || a->live.replace)))   /* 0n.3: replace runs in arp_tick too */
         return;
     int64_t now = *(const int64_t *)clock + a3 + a4, limit;
     groove_s2t(&limit, clock, (uint32_t)now, (int32_t)(now >> 32));
+    if (s->drum) {                               /* batch 7: the window [start, end) of this segment, in ticks (as GEN 1e's) */
+        int64_t win[2], from = *(const int64_t *)clock + a3;
+        groove_s2t(&win[0], clock, (uint32_t)from, (int32_t)(from >> 32));
+        win[1] = limit;
+        drum_tick(s, seq, clock, a3, a5, win);
+    }
     arp_tick(s, a, seq, clock, a3, a5, limit);
     if (s->hits_used)
         ratchet_tick(s, seq, clock, a3, a5, limit);
@@ -415,6 +433,28 @@ void seqmod_ratchet_load(uint8_t *event, const void *element)
         *(uint16_t *)(event + 0x14) = (uint16_t)(v > RATCHET_MAX ? RATCHET_MAX : v);
 }
 
+/* Batch 7, Drum in the mode list (drum.h). The list is stock's registration of 0xb7 with a 4th name (patches/seqmod.py).
+   The set handler (case 0xb7) reads the cell's old mode at 0x0809febc: drum_mode_thunk comes here with the new value.
+   Low word: the old mode, as stock asked; high word: the new one, Drum turned into PADS + the flag. PADS <-> Drum does
+   not cross PADS, so the notes stay; KEYS / MIDI clear the flag. */
+const char *const drum_mode_names[4] = {(const char *)0x080ce5f0u, (const char *)0x080ce5f8u, (const char *)0x080cafc0u,
+                                        "DRUM"};      /* stock's PADS, KEYS, MIDI */
+
+uint64_t drum_mode_set(void *store, int param, int value)
+{
+    int drum = value == MODE_DRUM;
+    fw_store_set(store, P_DRUM, drum);
+    return (uint64_t)(uint32_t)(drum ? 0 : value) << 32 | (uint32_t)fw_setting(store, param);
+}
+
+/* The piano roll header's mode button and its list (bl @0x0809986c): the mode to show. With bank 2 not
+   live a Drum sequence reads DRUM over the stock Pads roll, and plays as Pads. */
+int drum_mode_get(const void *store, int param)
+{
+    int mode = fw_setting(store, param);
+    return !mode && fw_setting(store, P_DRUM) ? MODE_DRUM : mode;
+}
+
 /* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. where = the pattern
    slot the loop found for it (low byte) | the message's layer << 8. */
 void seqmod_msg(uint8_t *seq, unsigned param, int value, unsigned where)
@@ -428,6 +468,17 @@ void seqmod_msg(uint8_t *seq, unsigned param, int value, unsigned where)
         s->last[i].hold = (uint8_t)now;
         if ((old & (HOLD_X2 | HOLD_HALF)) != (now & (HOLD_X2 | HOLD_HALF)) && !(now & (HOLD_X2 | HOLD_HALF)))
             s->last[i].rephase = 1;                      /* back to its own speed: in phase again at the next step */
+        return;
+    }
+    if (param == P_DRUM) {                               /* batch 7: Drum mode on or off (pattern A's store only) */
+        int i = where >> 8 ? -1 : seqmod_lane_in(state(), seq, value != 0);
+        if (i < 0)
+            return;
+        state()->last[i].drum = value != 0;
+        uint8_t any = 0;
+        for (i = 0; i < LANES; i++)
+            any |= state()->last[i].drum;
+        state()->drum = any;
         return;
     }
     int a = arp_index(param);

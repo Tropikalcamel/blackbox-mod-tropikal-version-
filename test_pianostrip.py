@@ -44,7 +44,7 @@ for a in (0x0806381C, 0x08063814, 0x08097D48, 0x0808EA22, 0x0808E994, 0x0808EA7E
     e.stub(a, value=0)
 e.stub(0x080996B0, value=1)
 e.stub(0x080BA9EC, lambda: cleared.append(e.arg(0)))
-e.stub(e.sym["pf_set"] & ~1, lambda: folds.append((e.arg(0), e.arg(1))))
+e.stub(e.sym["pf_set_b2"] & ~1, lambda: folds.append((e.arg(0), e.arg(1))))
 roll_touch, keys = [], []
 for a, name in ((0x080BA630, "down"), (0x080BB570, "move"), (0x080BC580, "up")):
     e.stub(a, lambda name=name: roll_touch.append(name), value=0)

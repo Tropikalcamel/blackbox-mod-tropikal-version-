@@ -95,7 +95,6 @@ normal 0x08092750 bl savexml
 normal 0x08092e14 bl savexml
 normal 0x08093f28 bl env2_cell_defaults_alloc
 normal 0x0809423c bl lfo_defaults
-normal 0x080949f4 bl env2_cell_alloc
 normal 0x080943b4 bl lfo_defaults
 normal 0x0809444a bl munchi_defaults_first
 normal 0x08094494 bl munchi_defaults_last
@@ -103,6 +102,7 @@ normal 0x080944a2 bl fx2_defaults
 normal 0x080944b8 bl fx2_defaults_last
 normal 0x08094500 bl mix_cell_defaults
 normal 0x08094886 bl comp_defaults
+normal 0x080949f4 bl env2_cell_alloc
 normal 0x08097028 bl macro_xml_load_hook
 normal 0x08098e72 bl munchi_list
 normal 0x0809a69c word duck_source_codes
@@ -196,6 +196,7 @@ normal 0x080bd024 bl pianoslice_children
 normal 0x080c04a2 bl ps_roll_rect
 normal 0x080c04d6 bl ps_roll_rect
 normal 0x080c064c bl ps_roll_rect
+normal 0x080c0880 word ps_gen_label
 normal 0x080c08b8 bl pf_menu_add
 normal 0x080c145c bl pf_refresh
 normal 0x080c179a bl ratchet_knob
@@ -227,6 +228,7 @@ normal 0x080f13ec word ps_roll_down
 normal 0x080f13f0 word ps_roll_move
 normal 0x080f13f4 word ps_roll_up
 normal 0x080f1688 word pf_view_msg
+normal 0x080f168c word ps_note
 normal 0x080f19a8 word splash_draw
 seqmod 0x0804000c word fault_handler
 seqmod 0x08040010 word fault_handler
@@ -336,6 +338,7 @@ seqmod 0x0808ccc0 word duck_source_names
 seqmod 0x0808d080 word scale_names
 seqmod 0x0808d0e4 word chop_mode_names
 seqmod 0x0808d350 bl comp_register
+seqmod 0x0808d4b4 word drum_mode_names
 seqmod 0x0808d878 word od_label
 seqmod 0x0808d92a bl interp_register
 seqmod 0x0808dd98 bl cond_register
@@ -348,7 +351,6 @@ seqmod 0x08092750 bl savexml
 seqmod 0x08092e14 bl savexml
 seqmod 0x08093f28 bl env2_cell_defaults_alloc
 seqmod 0x0809423c bl lfo_defaults
-seqmod 0x080949f4 bl env2_cell_alloc
 seqmod 0x080943b4 bl lfo_defaults
 seqmod 0x08094426 bl seqmod_defaults
 seqmod 0x0809444a bl munchi_defaults_first
@@ -358,11 +360,13 @@ seqmod 0x080944b8 bl fx2_defaults_last
 seqmod 0x08094500 bl mix_cell_defaults
 seqmod 0x0809450c bl song_sec_defaults
 seqmod 0x08094886 bl comp_defaults
+seqmod 0x080949f4 bl env2_cell_alloc
 seqmod 0x08095cb6 bl seqmod_ratchet_load_thunk
-seqmod 0x08097028 bl macro_xml_load_hook
 seqmod 0x08096db4 bl seqmod_gen_load_thunk
+seqmod 0x08097028 bl macro_xml_load_hook
 seqmod 0x08098456 bl ks_clr_gate
 seqmod 0x08098e72 bl munchi_list
+seqmod 0x0809986c bl drum_mode_get
 seqmod 0x0809a69c word duck_source_codes
 seqmod 0x0809ad86 bl cpu_name
 seqmod 0x0809af30 word fw_version
@@ -392,6 +396,7 @@ seqmod 0x0809f7ca bl sel_reset_cell
 seqmod 0x0809fde8 bl song_sec_set
 seqmod 0x0809fdfa bl song_sec_send
 seqmod 0x0809fe48 bl seqmod_layer_thunk
+seqmod 0x0809febc bl drum_mode_thunk
 seqmod 0x0809fef6 bl seqmode_cross_thunk
 seqmod 0x0809ff08 bl seqmode_clear
 seqmod 0x080a004e bl sel_reset_cell
@@ -472,6 +477,7 @@ seqmod 0x080bd024 bl pianoslice_children
 seqmod 0x080c04a2 bl ps_roll_rect
 seqmod 0x080c04d6 bl ps_roll_rect
 seqmod 0x080c064c bl ps_roll_rect
+seqmod 0x080c0880 word ps_gen_label
 seqmod 0x080c08b8 bl pf_menu_add
 seqmod 0x080c145c bl pf_refresh
 seqmod 0x080c179a bl ratchet_knob
@@ -517,12 +523,9 @@ seqmod 0x080f13ec word ps_roll_down
 seqmod 0x080f13f0 word ps_roll_move
 seqmod 0x080f13f4 word ps_roll_up
 seqmod 0x080f1688 word pf_view_msg
+seqmod 0x080f168c word ps_note
 seqmod 0x080f1728 word song_row_down
 seqmod 0x080f1758 word song_tick
 seqmod 0x080f1788 word song_msg
 seqmod 0x080f178c word song_note
 seqmod 0x080f19a8 word splash_draw
-normal 0x080c0880 word ps_gen_label
-normal 0x080f168c word ps_note
-seqmod 0x080c0880 word ps_gen_label
-seqmod 0x080f168c word ps_note

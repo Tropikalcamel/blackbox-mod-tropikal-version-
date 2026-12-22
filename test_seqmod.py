@@ -154,10 +154,11 @@ check("registered: Ratio N / D 1..16 (labels swapped, seqfix 0dfd41f), PGM 0..12
       [r[:5] for r in regs] == [(P_N, 1, "Ratio D:", 1, 16), (P_D, 1, "Ratio N:", 1, 16),   # labels swapped by seqfix 0dfd41f; params unchanged
                                 (P_PGM, 1, "PGM:", 0, 128),
                                 (P_BANK, 1, "Bank:", 0, 128), (P_RFMT, 1, "RFmt:", 0, 1), (P_MSEQ, 1, "Master Seq:", 1, 16),
-                                (0x193, 1, "REP:", 1, 8)] + [(p, 1, "Arp:", 0, m) for p, m, _x, _d in ARP],
+                                (0x193, 1, "REP:", 1, 8)] + [(p, 1, "Arp:", 0, m) for p, m, _x, _d in ARP]
+      + [(0x17A, 1, "drum", 0, 1), (0x19A, 1, "drum", 0, 0xFFFFFFF), (0x19C, 1, "drum", 0, 0xFFFFFFF)],                  # batch 7: Drum mode's flag (drum.h P_DRUM)
       regs)
 check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden", "pgm", "bank", "ratiopat", "mastseq", "ratchetui"]
-      + [x for _p, _m, x, _d in ARP])
+      + [x for _p, _m, x, _d in ARP] + ["drum", "drumlen", "drumlenb"])
 check("registered: Launch: Bar / Step / Cycle / Continue (launchmode), Realign: Off .. 16 bars (realign)",
       lists == [(P_L, "Launch:", ["Bar", "Step", "Cycle", "Continue"], "launchmode"),
                 (P_R, "Realign:", ["Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"], "realign"),
@@ -189,7 +190,7 @@ check("defaults hook at 0x08094426", at(0x08094426, 4) == bl(0x08094426, e.sym["
 s0 = make_store(0, [])
 e.call(e.sym["seqmod_defaults"], s0, 0x7A, 0)
 check("defaults: stock's 0x7a = 0, then Ratio 1:1, Launch Bar, Realign Off, PGM / Bank none, Forward, marker 0, no role, master Seq 1 A, circle Off",
-      e.r16(s0 + 0xA) == 20 and [get(s0, p) for p in (0x7A, P_N, P_D, P_L, P_R, P_PGM, P_BANK, P_DIR, P_RFMT, P_ROLE,
+      e.r16(s0 + 0xA) == 23 and [get(s0, p) for p in (0x7A, P_N, P_D, P_L, P_R, P_PGM, P_BANK, P_DIR, P_RFMT, P_ROLE,
                                                       P_MSEQ, P_MPAT, P_CIRCLE)]
       == [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0])
 check("defaults (SEQ 0n): the arp Off, Up, 1/16, no octaves, gate 64, no ratchets, chance 100 %",
@@ -206,7 +207,7 @@ for k in range(4):
     e.uc.mem_write(st + 0xA, struct.pack("<HH", 0, 64))
     e.call(e.sym["seqmod_defaults"], st, 0x7A, 0)
     counts.append(e.r16(st + 0xA))
-check("pattern A's store gets the arp's 7 (20 entries), B - D's only the 13 others", counts == [20, 13, 13, 13], counts)
+check("pattern A's store gets the arp's 7 and Drum's flag (23 entries), B - D's only the 15 others", counts == [23, 15, 15, 15], counts)
 check("... pattern A's arp defaults as above", [get(SEQ_ST, p) for p, _m, _x, _d in ARP] == [d for _p, _m, _x, d in ARP])
 e.uc.mem_write(SEQ_ST, keep)
 

@@ -28,3 +28,7 @@ test_genpage.py
 test_sdram_layout.py
 test_pianostrip_nob2.py
 test_pianostrip.py
+test_drum.py
+test_drummode.py
+test_pianoslice.py
+test_drumapp.py

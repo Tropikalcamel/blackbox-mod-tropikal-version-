@@ -50,6 +50,20 @@ seqmod_layer_thunk:
     pop     {r4, pc}
 
 /*
+ * Batch 7, the set handler's case 0xb7 (the sequence's mode), @0x0809febc: `bl FUN_08093e9c` (r0 = the cell's layer 0
+ * store, r1 = 0xb7) reads the old mode; the caller has the new one in r11. drum_mode_set answers both.
+ */
+    .global drum_mode_thunk
+    .thumb_func
+    .type drum_mode_thunk, %function
+drum_mode_thunk:
+    push    {r4, lr}
+    mov     r2, r11
+    bl      drum_mode_set
+    mov     r11, r1
+    pop     {r4, pc}
+
+/*
  * Stage 0c, the player's step snap, @0x0805dc9c: `ldrd sl, r1, [sp, #0x50]` (the step, from seqmod_step_ticks)
  * becomes `b.w seqmod_grid_thunk`. Stock then rounds the due time ([sp + 0x20] low, [sp + 0x14] high) to the nearest
  * multiple of the step and goes on at 0x0805dd00 with the step in sl (low) and [sp + 0x2c] (high). This loads the step
@@ -238,7 +252,12 @@ seqmod_ratchet_on_thunk:
     mov     r1, r9
     add     r2, sp, #8
     bl      seqmod_ratchet_note
-    pop     {r4, pc}
+    cmp     r0, #0
+    pop     {r4, lr}
+    bne     1f
+    bx      lr
+1:  ldr     ip, =0x0805d45b                 @ batch 7: a skipped drum note books no note-off: on past the booking
+    bx      ip
     .ltorg
 
 /*
@@ -252,6 +271,7 @@ seqmod_ratchet_on_thunk:
     .type seqmod_arp_noteon_thunk, %function
 seqmod_arp_noteon_thunk:
     push    {r0, r1, r2, r3, ip, lr}
+    ldr     r1, [sp, #24]                   @ batch 7: the note's chan (0x100 | pad on a Pads sequence)
     bl      seqmod_arp_on
     cmp     r0, #0
     pop     {r0, r1, r2, r3, ip, lr}

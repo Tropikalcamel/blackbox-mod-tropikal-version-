@@ -252,5 +252,10 @@ check("... C2 keeps its label + '1' right, F2 keeps 'F2' + '6' right, C#2 / C#3 
       "C4's label erased for 25, "
       "A#4 (slice 35 > 30) and A#1 nothing", extra == want, (extra, want))
 
+# bank 2 not running (the numbers live there since batch 7): every key as stock draws it
+ep.stub(ep.sym["b2_live"] & ~1, value=0)
+ok, extra, stock = draw(slices=30)
+check("bank 2 not live: the roll draws exactly as stock", ok and extra == [], extra)
+
 print(f"{fails} failed")
 sys.exit(1 if fails else 0)

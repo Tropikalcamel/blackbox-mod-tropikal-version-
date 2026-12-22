@@ -23,13 +23,13 @@ _G = {
     sel_forward sel_knob_text sel_tempo_tick sel_view_tick sel_wave sel_zoom seqmod_arp_keys seqmod_arp_live
     solo_mix_pressed solo_msg solo_mute_fill solo_note solo_set_mode solo_touch_down solo_touch_move
     stretch_read stretch_tick theme_compose repeat_tick
-    pf_build pf_set pf_tap pf_tick pf_follow pf_refresh pf_pitch pf_menu_add pf_view_msg
+    pf_build pf_tap pf_tick pf_follow pf_refresh pf_pitch pf_menu_add pf_view_msg
     env2_note_on_a env2_voice_start env2_voice_release env2_voice_tick env2_block_tick env2_ui_tick env2_ui_msg
     padmod_key padmod_tick padmod_msg padmod_note""",
  "b2_live() in the helper that makes the pointer or state it needs (live() / live_state() / block() / mix_live() / "
  "mix_block() / chop_bank() / stretch_bank()); no pointer, no call": """chop_forget chop_poll chop_request chop_retempo
     chop_roll_text kc_draw kc_press ks_chord_notes message tick mix_phones_l mix_phones_r mix_tap seqmod_launch_time
-    seqmod_pattern_time seqmod_snap_time seqmod_step_enter seqmod_ratchet_note seqmod_ratchet_tick solo_dots solo_tick
+    seqmod_pattern_time seqmod_snap_time seqmod_step_enter seqmod_ratchet_note seqmod_ratchet_tick seqmod_arp_on solo_dots solo_tick
     sp_list_cell sp_list_msg sp_list_note sp_msg sp_note sp_rows sp_tabs sp_tick sp_title""",
  "the filter machine: pad_machine() is b2_live()-gated and its result gates every filt_read": """read_hq read_normal clip_read""",
  "Master FX: each of vhs / tapescam / prism returns first without b2_live() or without dyn_block memory": "master_fx",
@@ -51,7 +51,8 @@ _G = {
     "insert_tick",
  "b2_live() directly before macro_save_xml_b2 (savexml.c) and macro_load_xml_b2 (macro.c) (reviewed 2026-12-22)":
     "savexml macro_xml_load_hook",
- "GEN page (pianostrip.c): b2_live() && gen_*_b2(...) in each stand-in": "ps_key ps_msg ps_note",
+ "GEN page (pianostrip.c): b2_live() && gen_*_b2(...) in each stand-in": "ps_key ps_note",
+ "batch 7: b2_live() directly before the call (pianoslice.c); pf_view_msg is listed above": "pianoslice_children",
  "pianostrip.c ps_tick: `mem && b2_live()` before ps_tick_b2 (the strip is built in bank 2; not live = stock page, no strip) (reviewed 2026-12-22)":
     "ps_tick",
  "GEN (seqmod.c): `if (b2_live()) gen_*(master_block(), ...)` in the stand-in itself; gen.c returns first on mem == 0 "

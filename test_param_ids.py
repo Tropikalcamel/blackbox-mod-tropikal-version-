@@ -55,6 +55,8 @@ for name, regs, stack in hooks:
     per[name] = [i for i, _ in calls]
 
 ours = [(i, n) for n, ids in per.items() for i in ids if i not in REPLACED]
+# stock's register function drops ids from 0x1f4 up without a word (FUN_0808c0a8): such a setting is never saved
+check("every id of ours is below 0x1f4", all(i < 0x1F4 for i, _ in ours), [hex(i) for i, _ in ours if i >= 0x1F4])
 seen, dup = {}, []
 for i, n in ours:
     if i in seen:

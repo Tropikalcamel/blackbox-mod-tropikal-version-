@@ -79,6 +79,7 @@ TAIL = [
     ("gen (pattern A)", sym("GEN_OFFSET"), sym("GEN_BYTES"), "seqmod"),
     ("gen page", sym("GEN_PAGE_OFFSET"), sym("GEN_PAGE_BYTES"), "strip"),
     ("gen (patterns B-D)", sym("GEN2_OFFSET"), sym("GEN2_BYTES"), "lfo"),
+    ("drum lanes", sym("DRUM_OFFSET"), sym("DRUM_BYTES"), "lfo"),
     ("padmod", sym("PADMOD_OFFSET"), sym("PADMOD_BYTES"), "seqpage"),
     ("macro matrix", sym("MACRO_MAT_OFFSET"), sym("MACRO_MAT_BYTES"), "seqpage"),
 ]

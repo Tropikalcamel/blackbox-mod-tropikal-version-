@@ -29,6 +29,6 @@ struct lfo_state {
 };
 _Static_assert(sizeof(struct lfo_state) <= 0x1000, "master.c gives the LFOs 0x1000 bytes");
 #include "gen.h"
-_Static_assert(sizeof(struct lfo_state) <= 0x1000 - GEN2_BYTES, "GEN patterns B-D take the tail of the LFO block (gen.h)");
+_Static_assert(sizeof(struct lfo_state) <= 0x1000 - GEN2_BYTES - 0x100, "GEN patterns B-D take the tail of the LFO block (gen.h), the drum lanes (drum.h) the 0x100 below them");
 #define LFO_MAGIC 0x4c464f73u    /* "LFOs" (3.5.m: slots added; was "LFO2") */
 #define DUCK_TRIGS (*(volatile uint16_t *)(0x2405ff70u + 14))   /* duck_state's spare bytes: a bit per pad, set at voice start */

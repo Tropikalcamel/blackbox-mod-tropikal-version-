@@ -150,7 +150,8 @@ struct seqmod_state {
         uint32_t rnd;                            /* Direction: Random's generator state */
         uint8_t lastdir;                         /* the Direction of the last step entered (0g: a change re-enters) */
         uint8_t rephase;                         /* a speed hold let go: the next running step goes back in phase */
-        uint8_t _r2[2];
+        uint8_t drum;                            /* batch 7: the sequence is in Drum mode (P_DRUM, seqmod_msg) */
+        uint8_t _r2;
         uint8_t arp[ARP_SETTINGS];               /* SEQ 0n: the sequence's arp settings (ARP_ON .. ARP_CHANCE) */
     } last[LANES];
     uint32_t hits_used;                      /* ratchets: how many of hit[] are taken (a quick "none") */
@@ -163,6 +164,7 @@ struct seqmod_state {
     } hit[RATCHET_HITS];
     uint8_t bank;                            /* stage 0c: the SEQS screen's bank (seqbank.c): 0 Internal, 1 MIDI, 2 Automation */
     uint8_t *mseq;                           /* the 16 MSeq cells (seqbank.c), 0 until first used */
+    uint8_t drum;                            /* batch 7: some sequence is in Drum mode (drum.h): the note player's tick runs its lanes */
 };
 typedef volatile struct seqmod_state seqmod_state_t;
 
@@ -262,6 +264,7 @@ static inline int seqmod_lane_in(seqmod_state_t *s, const void *seq, int create)
         s->last[free_slot].hold = 0;
         s->last[free_slot].lastdir = DIR_FWD;
         s->last[free_slot].rephase = 0;
+        s->last[free_slot].drum = 0;
         for (int a = 0; a < ARP_SETTINGS; a++)                      /* the arp Off, the strip's defaults */
             s->last[free_slot].arp[a] = a == ARP_S_SPD ? ARP_SPD_1_16 : a == ARP_S_GATE ? 64 : a == ARP_S_CHANCE ? 10 : 0;
         s->last[free_slot].seq = seq;

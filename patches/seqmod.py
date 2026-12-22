@@ -59,6 +59,15 @@ PATCHES += [
     (0x0805DDDC, bl(0x0805DDDC, 0x0805CDA0), bl(0x0805DDDC, sym["seqmod_play_thunk"])),
 ]
 
+# Batch 7, Drum mode (src/drum.h): a 4th name in the mode list (param 0xb7, registered @0x0808d364), the set handler's
+# read of the old mode, the piano roll header's read of the shown one
+PATCHES += [
+    (0x0808D358, bytes.fromhex("0322"), bytes.fromhex("0422")),                       # movs r2, #3 -> #4 (names)
+    (0x0808D4B4, word(0x080EC634), word(sym["drum_mode_names"])),
+    (0x0809FEBC, bl(0x0809FEBC, SETTING), bl(0x0809FEBC, sym["drum_mode_thunk"])),
+    (0x0809986C, bl(0x0809986C, SETTING), bl(0x0809986C, sym["drum_mode_get"])),
+]
+
 # Ratchets (src/ratchet.c in bank 2, called through seqmod.c only when bank 2 is live)
 PATCHES += [
     # the note player's entry (FUN_0805d1d8): push.w {r4 - r11, lr} -> b.w seqmod_ratchet_tick_thunk (due hits first)
