@@ -28,6 +28,7 @@
  * back still trips it: the stamp only moves when the next element starts.
  */
 #include <stdint.h>
+#include "gen.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -367,6 +368,7 @@ static void sequence(void *prn, uint8_t *seq, int row, int column, int layer, in
         close_el(prn);
     }
     close_el(prn);
+    seqmod_gen_save(prn, seq);
 }
 
 static void session(void *prn, uint8_t *d)

@@ -280,6 +280,27 @@ seqmod_ratchet_load_thunk:
     .ltorg
 
 /*
+ * GEN (src/gen.c): the project loader's two calls to the sequence cell loader (@0x08096db4, @0x08096f92:
+ * `bl 0x08095bfc`, r0 = the <cell> element, r1 = the sequence) come here. The loader runs as it would have, then
+ * seqmod_gen_load(seq, cell) reads the cell's <gen> child (bank 2, only when live). r6 / r7 keep the two across the
+ * call (the loader saves them); 8 words pushed: the stack stays 8-aligned.
+ */
+    .global seqmod_gen_load_thunk
+    .thumb_func
+    .type seqmod_gen_load_thunk, %function
+seqmod_gen_load_thunk:
+    push    {r0, r4, r5, r6, r7, r8, ip, lr}
+    mov     r6, r0
+    mov     r7, r1
+    ldr     ip, =0x08095bfd
+    blx     ip
+    mov     r0, r7
+    mov     r1, r6
+    bl      seqmod_gen_load
+    pop     {r0, r4, r5, r6, r7, r8, ip, pc}
+    .ltorg
+
+/*
  * Ratchet readout (src/ratchetui.c). The Event panel's bind (FUN_080ab004: r4 = the panel, r5 = the note), its VEL
  * readout: `bl 0x080b1084` @0x080ab01a becomes `bl ratchet_show_thunk`, which makes that call (r0 - r2 as given) and
  * then binds the RATCH readout. r4 / r5 are kept; r0 - r3, ip are set again before they are read.

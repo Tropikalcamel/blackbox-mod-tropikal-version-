@@ -87,6 +87,10 @@ PATCHES = [
     hook(0x080C17BA, 0x080BBBC4, "pf_pitch"),                   # BR: scale steps, re-centred detents
     hook(0x080C08B8, 0x080BD5B8, "pf_menu_add"),                # EDIT: + Fold Notes, Fold Scale (5 per column)
     (0x080F1688, word(0x080C0A41), word(sym["pf_view_msg"] | 1)),
+    # GEN (src/genpage2.c, bank 2): EDIT reads GEN (its label's literal, used only there), and the roll view's
+    # notifications (slot 13, stock FUN_080c130c) give the knobs to the GEN page while it is up (ps_note)
+    (0x080C0880, word(0x080CF4A8), word(sym["ps_gen_label"])),
+    (0x080F168C, word(0x080C130D), word(sym["ps_note"] | 1)),
     # Piano roll strip (src/pianostrip.c, SEQ 0c.8): the roll's rect, from the view constructor and both halves of
     # the bottom-16 px shrink (FUN_080c0480), loses its bottom 32 px to the strip once the strip is built
     *[hook(at, 0x080BB388, "ps_roll_rect") for at in (0x080C04A2, 0x080C04D6, 0x080C064C)],

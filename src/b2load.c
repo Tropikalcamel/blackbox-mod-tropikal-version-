@@ -143,7 +143,7 @@ static unsigned file_verdict(void)
    status register is read. Over USB each step was milliseconds apart; from here they are consecutive instructions. */
 static inline void barrier(void)
 {
-    __asm__ volatile("isb\n dsb");
+    __asm__ volatile("dsb\n isb" ::: "memory");
 }
 
 static int flash_wait(uint32_t spins)
@@ -178,17 +178,21 @@ static int flash_erase(unsigned sector)
     return ok;
 }
 
-/* One 256-bit flash word = eight consecutive word writes, which start the programming themselves. */
+/* One 256-bit flash word = eight consecutive word writes, which start the programming themselves.
+   Mask IRQs only across the 8 stores (~20 ns) so no ISR splits the 256-bit write buffer burst. */
 static int flash_word(uint32_t at, const uint32_t w[8])
 {
     if (at >= B2_END || (at & 31u))
         return 0;
     volatile uint32_t *to = (volatile uint32_t *)(B2_BASE + at);
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
     FLASH_CR2 = CR_PSIZE64 | CR_PG;
     barrier();
     for (int i = 0; i < 8; i++)
         to[i] = w[i];
     barrier();
+    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
     int ok = flash_wait(SPINS_WORD);
     FLASH_CR2 = CR_PSIZE64;
     return ok;
@@ -212,6 +216,7 @@ static const uint32_t claim_word[8] = {B2_CLAIM, ~B2_CLAIM, 1u, 0, 0, 0, 0, 0};
 static int claimed(void)
 {
     DCIMVAC = B2_BASE + B2_CLAIM_AT;
+    barrier();
     return *(const volatile uint32_t *)(B2_BASE + B2_CLAIM_AT) == B2_CLAIM;
 }
 
@@ -257,32 +262,52 @@ static int owned(void)
  * executing from bank 2 or reading it. Returns nonzero when every step reported clean; whether the result can be
  * trusted is b2_rescan()'s call, which reads it back through the ECC flags.
  */
+static __attribute__((noinline)) void dcache_inv(uint32_t len)
+{
+    for (uint32_t a = B2_BASE; a < B2_BASE + len; a += 32u)
+        DCIMVAC = a;
+    ICIALLU = 0;
+    barrier();
+}
+
 int b2_program(void)
 {
     struct src s;
     uint32_t first[8], w[8];
-    if (!src_open(&s))
-        return 0;
-    int ok = src_word(&s, first) && header_ok(first) && owned() && flash_unlock();
+    uint32_t err = 'u';
+    int opened = src_open(&s);
+    int ok = opened && src_word(&s, first) && header_ok(first) && owned() && flash_unlock();
     uint32_t len = first[2];
+    if (ok)
+        dcache_inv(len);                                 /* drop cached old bank 2 lines before erase/program */
     for (unsigned sector = 0; ok && sector * B2_SECTOR < len; sector++) {
         ok = flash_erase(sector);
+        if (!ok)
+            err = 'r';
         stamp();
     }
     for (uint32_t at = 32u; ok && at < len; at += 32u) {
         ok = src_word(&s, w) && flash_word(at, w);
+        if (!ok)
+            err = 'w';
         if (!(at & 0x1fffu))
             stamp();
     }
-    if (ok)
+    if (ok) {
         ok = flash_word(0, first);                       /* the header last: it is what makes the payload valid */
-    FLASH_CR2 = CR_PSIZE64 | CR_LOCK;
-    fw_f_close(s.file);
-    /* The caches may still hold the old bank 2: the pairing check read it before it was rewritten. */
-    for (uint32_t a = B2_BASE; ok && a < B2_BASE + len; a += 32u)
-        DCIMVAC = a;
-    ICIALLU = 0;
-    __asm__ volatile("dsb\n isb");
+        if (!ok)
+            err = 'W';
+    }
+    if (opened) {
+        FLASH_CR2 = CR_PSIZE64 | CR_LOCK;
+        fw_f_close(s.file);
+    }
+    if (ok)
+        dcache_inv(len);
+    else {
+        bkp_enable();
+        bkp_put(B2_DIAG, err);
+    }
     stamp();
     return ok;
 }
@@ -400,6 +425,9 @@ char *b2_load_code(char *p, unsigned chk)
     unsigned n = tries();
     if (n)
         *p++ = (char)('0' + n);
+    uint32_t d = *B2_DIAG;
+    if ((n || d == 'e' || d == 'E') && d >= 'A' && d <= 'z')
+        *p++ = (char)d;
     uint32_t m = *B2_MARK;
     if ((m & 0xffu) == '2')
         *p++ = (char)(m >> 8);

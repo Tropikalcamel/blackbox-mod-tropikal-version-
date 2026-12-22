@@ -8,6 +8,7 @@
  * Memory: master.c's SDRAM block, SEQPAGE_OFFSET (0x2000).
  */
 #include "seqpage.h"
+#include "gen.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -39,6 +40,8 @@ int mp_title_b2(uint8_t *mem, uint8_t *info, int on_eq);   /* macropage2.c */
 #define PRISM_BYTES    0x56800u
 #define SEQPAGE_OFFSET (PRISM_BYTES + 0x42110u)   /* master.c: EXTRA_BYTES gives it 0x2000 */
 _Static_assert(sizeof(struct seqpage) <= 0x2000, "master.c gives seqpage.c 0x2000 bytes");
+_Static_assert(sizeof(struct seqpage) <= 0x2000 - GEN2_BYTES, "GEN patterns B-D take the tail of seqpage's block");
+_Static_assert(GEN2_OFFSET == SEQPAGE_OFFSET + 0x2000u - GEN2_BYTES, "gen.h and seqpage.c agree on the block");
 
 #define SCREEN         0x8ca4                     /* the app's current screen */
 #define SCR_SEQS       0x2c

@@ -1,0 +1,16 @@
+# Suites for ./check.sh --fast, on top of the core (patchtargets, param_ids, id_collisions, tests/test_b2_calls.py).
+# GEN worktree: note events (seqfix, ratchet edit path, cond), sequencer hooks, bank 2 loader, LFO move, scales the engine reads.
+test_seqfix.py
+test_seqmod.py
+test_ratchetui.py
+test_cond.py
+test_arprec.py
+test_bank2.py
+test_b2load.py
+test_lfo.py
+test_scales.py
+test_padsetting.py
+test_gen_save.py
+test_gen_engine.py
+# test_savexml.py is slow; left for the full run.
+test_genpage.py

@@ -1,0 +1,73 @@
+/* GEN 1c: comment touched on purpose so B2_ID changes and the loader gets fresh tries (the 1a payload spent its 2 on the unit). */
+/*
+ * GEN state: per-sequence rhythm knobs. Lives in the tail of seqmod.c's 0x1000 SDRAM block (no layout change):
+ * seqmod_state uses 0xd18 (ARM GCC 15.2.1, measured), GEN takes the last GEN_BYTES. Keyed by sequence cell
+ * (4 rows x 5 columns, pattern store A only), not by pointer: the cells sit at fixed addresses.
+ * Save: savexml.c (bank 1) -> seqmod_gen_save -> gen_save, a <gen> element per cell that has GEN data.
+ * Load: the cell loader's wrap (seqmod_gen_load_thunk) -> seqmod_gen_load -> gen_load.
+ * Bank 2 never calls the cave: every entry takes mem = master_block() from its bank 1 caller.
+ */
+#ifndef GEN_H
+#define GEN_H
+#include <stdint.h>
+
+#define GEN_CELLS     20                       /* 4 rows x 5 columns: pattern A (this block) */
+#define GEN_ALL       80                       /* x 4 patterns: index = pattern x 20 + row x 5 + col */
+#define GEN_MAGIC     0x47454e31u              /* "GEN1" */
+#define GEN_BYTES     0x2d4u                   /* 4 + 20 x 36 */
+#define GEN_OFFSET    (0x56800u + 0x3e110u + 0x1000u - GEN_BYTES)   /* seqmod's block, last GEN_BYTES */
+#define GEN_APP_SEQ   0x24021c88u              /* APP + 0x1c00: cell (0,0)'s pattern store A */
+/* Patterns B-D (Roi 2026-12-22): a second table in the tail of seqpage.c's 0x2000 block (struct seqpage 0x16d0,
+   GCC 15.2.1 DWARF). Same 36 B entries, own magic. DYN_END unchanged. */
+#define GEN2_MAGIC    0x47454e32u              /* "GEN2" */
+#define GEN2_CELLS    (GEN_ALL - GEN_CELLS)
+#define GEN2_BYTES    (4u + GEN2_CELLS * 36u)  /* 0x874 */
+#define GEN2_OFFSET   (0x56800u + 0x42110u + 0x2000u - GEN2_BYTES)
+
+struct gen_rhy {
+    uint16_t density, spread;
+    int16_t  rotation;
+    uint16_t perf;         /* Drive (Dum) or Life (Tak), 0..1000 */
+    uint32_t seed;
+};
+
+struct gen_knobs {
+    struct gen_rhy dum, tak;
+    uint16_t grid;         /* 0..1000: straight <-> triplet */
+    uint16_t clap_macro;   /* 0..1000 */
+    uint8_t  coupling:4;   /* GEN_CPL_*, 0..6 (one byte with grouping, frees 3 B for the bake notes) */
+    uint8_t  grouping:4;   /* 0..2 */
+    uint8_t  dyn;          /* 0..100 */
+    uint8_t  used;         /* 1 = this cell has GEN data (saved) */
+    uint8_t  scale;        /* Roi 2026-12-18: GEN's own, per sequence; the scale list's index (0 .. 105), as Keys' 0x89 */
+    uint8_t  root;         /* 0 = A, as Keys' root (0x8a) */
+    uint8_t  dum_note, tak_note, clp_note;   /* Bake pitches, MIDI 0..127 (defaults 36/38/39) */
+};
+_Static_assert(sizeof(struct gen_knobs) == 36, "gen_knobs packing");
+
+struct gen_block {
+    uint32_t magic;
+    struct gen_knobs cell[GEN_CELLS];
+};
+_Static_assert(sizeof(struct gen_block) == GEN_BYTES, "gen_block size");
+
+struct gen_block2 {
+    uint32_t magic;
+    struct gen_knobs cell[GEN2_CELLS];
+};
+_Static_assert(sizeof(struct gen_block2) == GEN2_BYTES, "gen_block2 size");
+
+/* bank 2, b2_live() only */
+int gen_cell_index(const void *seq);                              /* 0..79 (pattern x 20 + row x 5 + col), or -1 */
+struct gen_knobs *gen_find(uint8_t *mem, const void *seq);        /* used entry, or 0 */
+struct gen_knobs *gen_get(uint8_t *mem, const void *seq);         /* entry, made used with defaults if new */
+void gen_defaults(struct gen_knobs *g);
+void gen_drop(uint8_t *mem, const void *seq);                     /* stock reset the cell to defaults: no GEN */
+void gen_save(uint8_t *mem, void *prn, const void *seq);          /* <gen .../> if the cell has GEN data */
+void gen_load(uint8_t *mem, const void *seq, const void *element);
+
+/* bank 1 (seqmod.c): guarded entries */
+void seqmod_gen_save(void *prn, const void *seq);
+void seqmod_gen_load(const void *seq, const void *element);
+
+#endif

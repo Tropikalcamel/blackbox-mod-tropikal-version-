@@ -1,0 +1,1168 @@
+/*
+ * The GEN page, Rhythm tab (bank 2; the hooks are pianostrip.c's). Roi's layout (mock gen-tab1-v5), y up, 320 x 220:
+ *   header:  Coupling button | DYN fader
+ *   grid:    D / T / C lanes, one cell per step (Dum teal, Tak blue, Clap orange); low = chance below 100, dots = repeats
+ *   info:    meter, grouping, length
+ *   rows:    Dum Dens / Sprd / Rot / Drive; Tak Dens / Sprd / Rot / Life; Clap / Grid / Grouping / N:D
+ *            the four knobs move the outlined row; a tap on a row picks it
+ *   tabs:    RHY | PIT | PIT2 | SETUP (only RHY in build 1)
+ * The engine (gen_engine.c) runs on the GUI stack (~1.8 KB with its output) only when a value changed; the grid keeps a
+ * 192-byte summary. Bank 2 only: calls stock and bank 2, never the cave.
+ */
+#include <stdint.h>
+
+#define STRIP_B2
+#include "strip.h"
+#include "gen.h"
+#include "gen_engine.h"
+#include "genpage.h"
+#include "scales.h"
+
+#pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
+
+#define FN(addr) ((addr) | 1u)
+typedef void (*fill_fn)(const int32_t *rect, int colour, void *canvas);
+typedef void (*text_fn)(const char *s, const int32_t *rect, int colour, void *canvas);
+typedef void (*ctor_fn)(void *w);
+typedef void (*child_fn)(void *view, void *w);
+typedef uint8_t *(*cell_fn)(uint8_t *app, const void *ref, unsigned layer);
+typedef uint32_t (*cell_param_fn)(const uint8_t *cell, unsigned param);
+#define fw_fill       ((fill_fn)FN(0x0808ea22))
+#define fw_text_small ((text_fn)FN(0x0808f23c))
+#define fw_text_big   ((text_fn)FN(0x0808ee54))
+#define fw_widget     ((ctor_fn)FN(0x080aec08))
+#define fw_add_child  ((child_fn)FN(0x080aec44))
+#define fw_cell       ((cell_fn)FN(0x08097ce8))
+#define fw_cell_param ((cell_param_fn)FN(0x08093e9c))
+typedef void (*list_fn)(void *list, void *event);
+typedef void (*list_del_fn)(void *list, uint32_t id);
+typedef void (*eng_add_fn)(uint8_t *engine, uint32_t seq, const void *event, uint32_t zero, unsigned layer);
+typedef void (*eng_del_fn)(uint8_t *engine, uint32_t seq, uint32_t id, unsigned layer);
+typedef void (*post_fn)(uint8_t *queue, const void *msg);
+#define fw_list_insert ((list_fn)FN(0x08063b28))         /* stock's add-note (0x08097f1c) inserts with this ... */
+#define fw_list_remove ((list_del_fn)FN(0x08063c08))
+#define fw_eng_add     ((eng_add_fn)FN(0x0804c798))      /* ... then tells the engine */
+#define fw_eng_del     ((eng_del_fn)FN(0x0804c7e8))
+#define fw_app_post    ((post_fn)FN(0x080b5758))
+#define ENGINE         ((uint8_t *)0x2400a9c0u)
+typedef void (*store_set_fn)(void *store, int param, int value);
+typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int zero, unsigned layer);
+#define fw_store_set   ((store_set_fn)FN(0x08093ecc))
+#define fw_send        ((send_fn)FN(0x0804c59c))         /* app -> engine: one param of one cell layer */
+#define P_RFMT         0x192                     /* pattern A's store: 1 = the ratio is per pattern (seqmod.c) */
+
+#define APP           ((uint8_t *)0x24020088u)
+#define VIEW_SEQ      0xb490                     /* the shown sequence: struct ref (ratchetui2.c) */
+#define P_LAYER       0xc0                       /* the pattern being edited */
+#define P_STEPS       0x86                       /* Step Count */
+#define P_RATIO_N     0x166
+#define P_RATIO_D     0x16b
+
+#define MAGIC         0x47504731u                /* "GPG1" */
+#define SEEN_MS       150
+#define MSG_KNOB      0x32
+#define COUNTS        400                        /* encoder counts a detent (as stock's integer knobs) */
+
+#define W_CHILD       0x18
+#define W_NEXT        0x20
+#define GUI_PTR       (*(uint8_t *const volatile *)0x24002e6cu)
+#define GUI_HOLDER    0x280
+
+/* Blue LCD: 20 yellow (Tak), 1 navy bar, 2 dark ground, 3 white, 4 orange, 5 blue, 9 dim, 16 cell ground, 23 teal, 26 mid blue */
+enum { C_BAR = 1, C_BG = 2, C_TEXT = 3, C_ORANGE = 4, C_BLUE = 5, C_DIM = 9, C_CELL = 16, C_TEAL = 23, C_TRACK = 26, C_YELLOW = 20, C_OFF = 14 };
+
+#define TAB_H     20                                         /* small text: the room goes to the faders */
+#define ROW_H     35
+#define ROW_Y(r)  (TAB_H + 1 + (2 - (r)) * (ROW_H + 1))    /* row 0 on top */
+#define INFO_Y    131
+#define LANE_H    14
+#define LANE_Y(l) (176 - (l) * 17)                           /* D, T, C */
+#define GRID_X    16
+#define GRID_W    300
+#define HEAD_Y    196
+#define HEAD_H    22
+#define CPL_W     80
+#define SCALES_AT (0x56800u + 0x49c10u)                         /* scales.h SCALES_OFFSET: magic, user, spare, e[106][0x1c] */
+#define SCALE_N   106
+#define POP_W     216                                        /* the pop-ups (Coupling, Grouping): centred, a title, */
+#define POP_X     ((320 - POP_W) / 2)                        /* one row a choice, a help line under them */
+#define POP_ROW   16
+#define POP_H(n)  (((n) + 3) * POP_ROW)
+#define POP_BOT(n) (110 - POP_H(n) / 2)
+#define POP_Y(n, i) (POP_BOT(n) + POP_H(n) - (i + 2) * POP_ROW - 4)   /* row i's bottom (title on top) */
+enum { POP_NONE, POP_CPL, POP_GRP, POP_ND };
+enum { FLASH_NONE, FLASH_SCALE, FLASH_ROOT, FLASH_BAKE };
+#define GEN_LEFT_OPEN 2                                      /* bit 1 of gen_knobs.used: the roll was left with this GEN page up */
+#define FLASH_MS  1500                                       /* as stock's one-line setting box: up while it turns */
+
+static const char *const cpl_names[GEN_CPL_COUNT] = {
+    "Interlock", "Independ", "GhostRply", "Gap Fill", "UnisonCad", "Cadence", "Call&Answ"};
+static const char *const cpl_long[GEN_CPL_COUNT] = {
+    "Interlock", "Independent", "Ghost reply", "Gap fill", "Unison cadence", "Cadence", "Call & Answer"};
+static const char *const cpl_help[GEN_CPL_COUNT] = {
+    "Tak never plays on a Dum hit", "Dum and Tak ignore each other", "Tak ghosts reply to Dum",
+    "Tak fills the gaps in Dum", "Both hit on the cell heads", "Tak leans to the phrase ends",
+    "Tak answers in the gaps after Dum"};
+static const char *const grp_names[3] = {"Default", "Alt 1", "Alt 2"};
+static const char *const row_names[3][4] = {
+    {"DUM DENS", "DUM SPRD", "DUM ROT", "DUM DRIVE"},
+    {"TAK DENS", "TAK SPRD", "TAK ROT", "TAK LIFE"},
+    {"CLAP", "GRID", "GROUPING", "N : D"}};
+static const uint8_t lane_colour[3] = {C_TEAL, C_YELLOW, C_ORANGE};
+static const char lane_letter[3][2] = {"D", "T", "C"};
+
+/* ---- drawing ---- */
+
+static void box(int x, int y, int w, int h, int c, void *cv)
+{
+    int32_t r[4] = {x, y, w, h};
+    if (w > 0 && h > 0)
+        fw_fill(r, c, cv);
+}
+
+static void frame(int x, int y, int w, int h, int c, void *cv)
+{
+    box(x, y, w, 2, c, cv);
+    box(x, y + h - 2, w, 2, c, cv);
+    box(x, y, 2, h, c, cv);
+    box(x + w - 2, y, 2, h, c, cv);
+}
+
+static int len(const char *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+static void small(const char *s, int x, int y, int c, void *cv)       /* left at x */
+{
+    int32_t r[4] = {x, y, len(s) * 6, 8};
+    fw_text_small(s, r, c, cv);
+}
+
+static void small_r(const char *s, int right, int y, int c, void *cv)  /* right at right */
+{
+    small(s, right - len(s) * 6, y, c, cv);
+}
+
+static void big(const char *s, int cx, int y, int c, void *cv)
+{
+    int n = len(s) * 12;
+    int32_t r[4] = {cx - n / 2, y, n, 16};
+    fw_text_big(s, r, c, cv);
+}
+
+static char *num(char *p, int v)
+{
+    char t[12];
+    int n = 0;
+    unsigned u = v < 0 ? (unsigned)-v : (unsigned)v;
+    if (v < 0)
+        *p++ = '-';
+    do { t[n++] = (char)('0' + u % 10u); u /= 10u; } while (u);
+    while (n)
+        *p++ = t[--n];
+    *p = 0;
+    return p;
+}
+
+/* option k's cells as "3+3+2" into t; 0 = no such option for this meter */
+static int grp_label(int meter, int k, char *t)
+{
+    uint8_t c[8];
+    int n = gen_group_cells((uint8_t)meter, k, c);
+    char *p = t;
+    for (int i = 0; i < n; i++) {
+        if (i)
+            *p++ = '+';
+        p = num(p, c[i]);
+    }
+    *p = 0;
+    return n;
+}
+
+static int grp_count(int meter)
+{
+    char t[24];
+    return 1 + (grp_label(meter, 1, t) > 0) + (grp_label(meter, 2, t) > 0);
+}
+
+/* ---- the knobs: value, range, how it reads ---- */
+
+static int16_t *slot(struct gen_knobs *g, int row, int col, int *lo, int *hi, int *step)
+{
+    *lo = 0;
+    *hi = 1000;
+    *step = 10;
+    if (row < 2) {
+        struct gen_rhy *l = row ? &g->tak : &g->dum;
+        if (col == 2) {
+            *lo = -32;
+            *hi = 32;
+            *step = 1;
+            return &l->rotation;
+        }
+        return (int16_t *)(col == 0 ? &l->density : col == 1 ? &l->spread : &l->perf);
+    }
+    return (int16_t *)(col == 0 ? &g->clap_macro : &g->grid);
+}
+
+static int value_of(struct gen_knobs *g, int row, int col, int *lo, int *hi)
+{
+    int step;
+    if (row == 2 && col >= 2) {
+        *lo = 0;
+        *hi = 2;
+        return col == 2 ? g->grouping : 0;
+    }
+    int16_t *v = slot(g, row, col, lo, hi, &step);
+    return *lo < 0 ? *v : *(uint16_t *)v;
+}
+
+static void knob_turn(struct gen_page *pg, struct gen_knobs *g, int col, int steps)
+{
+    int lo, hi, step, row = pg->row;
+    if (row == 3) {                                     /* the top row: Coupling, DYN, Scale, Root */
+        int v;
+        if (col == 0) {
+            v = g->coupling + steps;
+            g->coupling = (uint8_t)(v < 0 ? 0 : v >= GEN_CPL_COUNT ? GEN_CPL_COUNT - 1 : v);
+        } else if (col == 1) {
+            v = g->dyn + steps * 5;
+            g->dyn = (uint8_t)(v < 0 ? 0 : v > 100 ? 100 : v);
+        } else if (col == 2) {
+            v = g->scale + steps;
+            g->scale = (uint8_t)(v < 0 ? 0 : v >= SCALE_N ? SCALE_N - 1 : v);
+            pg->flash = FLASH_SCALE;
+            pg->flash_ms = strip_now();
+        } else {
+            g->root = (uint8_t)(((g->root + steps) % 12 + 12) % 12);
+            pg->flash = FLASH_ROOT;
+            pg->flash_ms = strip_now();
+        }
+        pg->stale = pg->dirty = 1;
+        return;
+    }
+    if (pg->tab == 3) {                                 /* SETUP: row 0 the three notes, row 1 the two seeds */
+        uint8_t *nv[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
+        if (row == 0 && col < 3) {
+            int v = *nv[col] + steps;
+            *nv[col] = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+        } else if (row == 1 && col < 2) {
+            struct gen_rhy *l = col ? &g->tak : &g->dum;
+            l->seed += (uint32_t)steps;
+            pg->stale = 1;
+        }
+        pg->dirty = 1;
+        return;
+    }
+    if (row == 2 && col == 3)
+        return;                                         /* N:D comes from the sequence (Ratio, Step Count) */
+    if (row == 2 && col == 2) {
+        int v = g->grouping + steps, hi = grp_count(pg->meter) - 1;
+        g->grouping = (uint8_t)(v < 0 ? 0 : v > hi ? hi : v);
+    } else {
+        int16_t *p = slot(g, row, col, &lo, &hi, &step);
+        int v = (lo < 0 ? *p : *(uint16_t *)p) + steps * step;
+        v = v < lo ? lo : v > hi ? hi : v;
+        *p = (int16_t)v;
+    }
+    pg->stale = pg->dirty = 1;
+}
+
+static void draw_row(struct gen_page *pg, struct gen_knobs *g, int row, void *cv)
+{
+    int y = ROW_Y(row);
+    int c = row == 0 ? C_TEAL : row == 1 ? C_YELLOW : C_TEXT;
+    for (int col = 0; col < 4; col++) {
+        int x = col * 80, lo, hi;
+        char t[16];
+        if (row == 2 && col >= 2) {                     /* the two buttons */
+            box(x + 4, y + 3, 72, ROW_H - 6, C_BAR, cv);
+            small(row_names[2][col], x + 40 - len(row_names[2][col]) * 3, y + 19, C_TEXT, cv);
+            if (col == 2) {
+                grp_label(pg->meter, g->grouping, t);
+                small(t, x + 40 - len(t) * 3, y + 5, C_TEXT, cv);
+            } else {
+                char *p = num(t, pg->ratio_n);
+                *p++ = ' ';
+                *p++ = ':';
+                *p++ = ' ';
+                num(p, pg->ratio_d);
+                small(t, x + 40 - len(t) * 3, y + 5, C_TEXT, cv);
+            }
+            continue;
+        }
+        int v = value_of(g, row, col, &lo, &hi);
+        int lc = row == 2 && col == 0 ? C_ORANGE : c;
+        small(row_names[row][col], x + 4, y + 22, lc, cv);
+        num(t, lo < 0 ? v : (v + 5) / 10);
+        small_r(t, x + 76, y + 22, C_TEXT, cv);
+        int tx = x + 4, tw = 68, at = tx + (v - lo) * tw / (hi - lo);
+        box(tx, y + 9, tw, 3, C_TRACK, cv);
+        int from = lo < 0 ? tx + tw / 2 : tx;           /* Rot fills from its middle (0) */
+        box(at < from ? at : from, y + 9, at < from ? from - at : at - from, 3, lc, cv);
+        box(at - 2, y + 3, 4, 15, C_TEXT, cv);
+    }
+    if (row == pg->row)
+        frame(0, y, 320, ROW_H, C_ORANGE, cv);
+}
+
+static void centre(const char *s, int y, int c, void *cv)
+{
+    small(s, POP_X + POP_W / 2 - len(s) * 3, y, c, cv);
+}
+
+static void draw_nd(struct gen_page *pg, void *cv)
+{
+    char t[24], *p;
+    int bot = POP_BOT(3), h = POP_H(3);                 /* title, N, D, Length, help (mock gen-popup-nd-v2) */
+    box(POP_X - 2, bot - 2, POP_W + 4, h + 4, C_BLUE, cv);
+    box(POP_X, bot, POP_W, h, C_BAR, cv);
+    centre("RATIO N : D", bot + h - 14, C_TEXT, cv);
+    p = t;
+    for (const char *s = "N   "; *s; s++)
+        *p++ = *s;
+    num(p, pg->ratio_n);
+    centre(t, POP_Y(3, 0), C_TEXT, cv);
+    p = t;
+    for (const char *s = "D   "; *s; s++)
+        *p++ = *s;
+    num(p, pg->ratio_d);
+    centre(t, POP_Y(3, 1), C_TEXT, cv);
+    p = t;
+    for (const char *s = "Length "; *s; s++)
+        *p++ = *s;
+    p = num(p, pg->len);
+    for (const char *s = "  (locked)"; *s; s++)
+        *p++ = *s;
+    *p = 0;
+    centre(t, POP_Y(3, 2), C_DIM, cv);
+    centre("knob 1 N, knob 2 D, live", bot + 6, C_TEXT, cv);
+}
+
+static void draw_popup(struct gen_page *pg, struct gen_knobs *g, void *cv)
+{
+    int cpl = pg->popup == POP_CPL, n = cpl ? GEN_CPL_COUNT : grp_count(pg->meter), cur = cpl ? g->coupling : g->grouping;
+    int bot = POP_BOT(n), h = POP_H(n);
+    char t[40];
+    box(POP_X - 2, bot - 2, POP_W + 4, h + 4, C_BLUE, cv);   /* a 2 px light-blue frame, as the mock */
+    box(POP_X, bot, POP_W, h, C_BAR, cv);
+    if (cpl) {
+        centre("COUPLING", bot + h - 14, C_TEXT, cv);
+    } else {
+        char *p = t;
+        for (const char *s = "GROUPING ("; *s; s++)
+            *p++ = *s;
+        p = num(p, pg->meter);
+        *p++ = '/';
+        p = num(p, pg->meter);
+        *p++ = ')';
+        *p = 0;
+        centre(t, bot + h - 14, C_TEXT, cv);
+    }
+    for (int i = 0; i < n; i++) {
+        int y = POP_Y(n, i);
+        if (i == cur)
+            box(POP_X + 4, y - 3, POP_W - 8, POP_ROW - 2, C_BLUE, cv);
+        if (cpl) {
+            centre(cpl_long[i], y, C_TEXT, cv);
+        } else {
+            char *p = t;
+            for (const char *s = grp_names[i]; *s; s++)
+                *p++ = *s;
+            while (p - t < 9)
+                *p++ = ' ';
+            grp_label(pg->meter, i, p);
+            centre(t, y, C_TEXT, cv);
+        }
+    }
+    centre(cpl ? cpl_help[cur < GEN_CPL_COUNT ? cur : 0] : "knob 2 picks, BACK closes", bot + 6, C_TEXT, cv);
+}
+
+static const char root_names[12][3] = {"A", "A#", "B", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#"};  /* stock: 0 = A */
+
+/* a slot's 4-letter tag from the scale table (scales2.c builds it in SDRAM; "----" before it is built) */
+static void scale_tag(const struct gen_page *pg, const struct gen_knobs *g, char *t)
+{
+    const uint8_t *mem = (const uint8_t *)pg - GEN_PAGE_OFFSET;
+    const uint32_t *magic = (const uint32_t *)(const void *)(mem + SCALES_AT);
+    const uint8_t *e = mem + SCALES_AT + 8 + g->scale * 0x1c + 0x14;
+    int i = 0;
+    if (*magic == 0x314c4353u)
+        for (; i < 4 && e[i] >= ' '; i++)
+            t[i] = (char)e[i];
+    if (!i)
+        for (; i < 4; i++)
+            t[i] = '-';
+    t[i] = 0;
+}
+
+static void draw_head(struct gen_page *pg, struct gen_knobs *g, void *cv)
+{
+    int y = HEAD_Y;
+    char t[8];
+    box(4, y + 2, 72, HEAD_H - 4, C_BAR, cv);                      /* Coupling: its pop-up */
+    small(cpl_names[g->coupling < GEN_CPL_COUNT ? g->coupling : 0], 40 - len(cpl_names[g->coupling < GEN_CPL_COUNT ? g->coupling : 0]) * 3, y + 7, C_TEXT, cv);
+    small("DYN", 84, y + 12, C_TEXT, cv);                          /* DYN: a fader as the rows', smaller */
+    num(t, g->dyn);
+    small_r(t, 156, y + 12, C_TEXT, cv);
+    int tx = 84, tw = 72, at = tx + g->dyn * tw / 100;
+    box(tx, y + 5, tw, 2, C_TRACK, cv);
+    box(tx, y + 5, at - tx, 2, C_BLUE, cv);
+    box(at - 1, y + 2, 3, 8, C_TEXT, cv);
+    box(164, y + 2, 72, HEAD_H - 4, C_BAR, cv);                    /* SCALE */
+    small("SCALE", 172, y + 7, C_DIM, cv);
+    scale_tag(pg, g, t);
+    small_r(t, 228, y + 7, C_TEXT, cv);
+    box(244, y + 2, 72, HEAD_H - 4, C_BAR, cv);                    /* ROOT */
+    small("ROOT", 252, y + 7, C_DIM, cv);
+    small_r(root_names[g->root % 12], 308, y + 7, C_TEXT, cv);
+    if (pg->row == 3)
+        frame(0, y, 320, HEAD_H, C_ORANGE, cv);
+}
+
+
+/* ---- SETUP tab (Roi's mock gen-tab4-setup-v3): Bake to / Mode, the three note rows, seeds, BAKE, Reseed all ---- */
+
+#define SU_BTN_Y   166
+#define SU_BTN_H   24
+#define SU_INFO_Y  153
+#define SU_NOTE_Y  114                                       /* row 0: DUM / TAK / CLP NOTE */
+#define SU_SEED_Y  78                                        /* row 1: DUM / TAK SEED */
+#define SU_BIG_Y   24
+#define SU_BIG_H   50
+
+static void note_name(int n, char *t)
+{
+    static const char nm[12][3] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    for (const char *s = nm[n % 12]; *s; s++)
+        *t++ = *s;
+    num(t, n / 12 - 1);                                      /* 36 = C2, as the mock */
+}
+
+static void slider(int x, int y, const char *lab, const char *val, int v, int hi, int c, void *cv)
+{
+    int tx = x + 4, tw = 68, at = tx + v * tw / hi;
+    small(lab, x + 4, y + 22, c, cv);
+    small_r(val, x + 76, y + 22, C_TEXT, cv);
+    box(tx, y + 9, tw, 3, C_TRACK, cv);
+    box(tx, y + 9, at - tx, 3, c, cv);
+    box(at - 2, y + 3, 4, 15, C_TEXT, cv);
+}
+
+static void button2(int x, int y, int w, int h, const char *a, const char *b, void *cv)
+{
+    box(x, y, w, h, C_BAR, cv);
+    small(a, x + w / 2 - len(a) * 3, y + h / 2 + 1, C_TEXT, cv);
+    small(b, x + w / 2 - len(b) * 3, y + h / 2 - 9, C_TEXT, cv);
+}
+
+static int bake_pat(const struct gen_page *pg)
+{
+    return pg->bake_to <= 3 ? pg->bake_to : pg->layer;
+}
+
+static void draw_setup(struct gen_page *pg, struct gen_knobs *g, void *cv)
+{
+    char t[40], *p;
+    int nd = 0, nt = 0, nc = 0, len_ = pg->len ? pg->len : 16;
+    for (int s = 0; s < len_ && s < GEN_STEPS; s++) {
+        nd += pg->lane[0][s] & GP_HIT;
+        nt += pg->lane[1][s] & GP_HIT;
+        nc += pg->lane[2][s] & GP_HIT;
+    }
+    p = t;
+    for (const char *s = "Pattern "; *s; s++)
+        *p++ = *s;
+    *p++ = (char)('A' + bake_pat(pg));
+    *p = 0;
+    button2(4, SU_BTN_Y, 152, SU_BTN_H, "Bake to", t, cv);
+    button2(164, SU_BTN_Y, 152, SU_BTN_H, "Mode", pg->bake_mode ? "Merge" : "Replace", cv);
+    p = num(t, nd);
+    for (const char *s = " Dum "; *s; s++)
+        *p++ = *s;
+    p = num(p, nt);
+    for (const char *s = " Tak "; *s; s++)
+        *p++ = *s;
+    p = num(p, nc);
+    for (const char *s = " Clap -> "; *s; s++)
+        *p++ = *s;
+    p = num(p, len_);
+    for (const char *s = " steps"; *s; s++)
+        *p++ = *s;
+    *p = 0;
+    small(t, 8, SU_INFO_Y, C_TEXT, cv);
+    static const char *const nl[3] = {"DUM NOTE", "TAK NOTE", "CLP NOTE"};
+    static const uint8_t nc_[3] = {C_TEAL, C_YELLOW, C_ORANGE};
+    const uint8_t *nv[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
+    for (int i = 0; i < 3; i++) {
+        note_name(*nv[i], t);
+        slider(i * 80, SU_NOTE_Y, nl[i], t, *nv[i], 127, nc_[i], cv);
+    }
+    num(t, (int)(g->dum.seed % 1000u));
+    slider(0, SU_SEED_Y, "DUM SEED", t, (int)(g->dum.seed % 1000u), 999, C_TEAL, cv);
+    num(t, (int)(g->tak.seed % 1000u));
+    slider(80, SU_SEED_Y, "TAK SEED", t, (int)(g->tak.seed % 1000u), 999, C_YELLOW, cv);
+    if (pg->row < 2)
+        frame(0, pg->row ? SU_SEED_Y : SU_NOTE_Y, 320, ROW_H, C_ORANGE, cv);
+    box(4, SU_BIG_Y, 152, SU_BIG_H, C_BLUE, cv);
+    big("BAKE", 80, SU_BIG_Y + SU_BIG_H / 2 - 8, C_TEXT, cv);
+    button2(164, SU_BIG_Y, 152, SU_BIG_H, "Reseed all", "[ new seeds ]", cv);
+}
+
+static void draw(struct gen_page *pg, void *cv)
+{
+    struct gen_knobs *g = gen_get((uint8_t *)pg - GEN_PAGE_OFFSET, pg->seq);
+    box(0, 0, 320, 220, C_BG, cv);
+    if (!g) {
+        big("Not a sequence", 160, 110, C_TEXT, cv);
+        return;
+    }
+    /* header: the top knob row (row 3): Coupling | DYN | SCALE | ROOT */
+    draw_head(pg, g, cv);
+    char t[24];
+    if (pg->tab == 3) {
+        draw_setup(pg, g, cv);
+        goto tabs;
+    }
+    /* grid */
+    int len_ = pg->len ? pg->len : 16;
+    int n = len_ <= 16 ? 16 : len_ <= 32 ? 32 : 64, gap = GRID_W / n >= 4 ? 1 : 0;   /* Roi: a 16, 32 or 64 view */
+    for (int l = 0; l < 3; l++) {
+        int y = LANE_Y(l);
+        small(lane_letter[l], 4, y + 3, lane_colour[l], cv);
+        for (int s = 0; s < n; s++) {
+            int x = GRID_X + s * GRID_W / n, cw = GRID_X + (s + 1) * GRID_W / n - x, f = pg->lane[l][s];
+            int in = cw - gap > 3 ? 1 : 0;                  /* the hit's inset (none in narrow cells) */
+            if (s >= len_) {
+                box(x, y, cw - gap, LANE_H, C_OFF, cv);     /* past the length: a dark slot */
+                continue;
+            }
+            box(x, y, cw - gap, LANE_H, C_CELL, cv);
+            if (!(f & GP_HIT))
+                continue;
+            if (f & GP_SOFT)
+                box(x + in, y, cw - gap - 2 * in, LANE_H / 2, C_DIM, cv);
+            else
+                box(x + in, y + 1, cw - gap - 2 * in, LANE_H - 2, lane_colour[l], cv);
+            if (f & GP_RATCH)
+                box(x + cw / 2 - 1, y + LANE_H + 1, 2, 2, C_TEXT, cv);
+        }
+    }
+    /* info */
+    char *p = num(t, pg->meter);
+    *p++ = '/';
+    p = num(p, pg->meter);
+    *p++ = ' ';
+    *p++ = ' ';
+    *p++ = 'l';
+    *p++ = 'e';
+    *p++ = 'n';
+    *p++ = ' ';
+    num(p, len_);
+    small(t, GRID_X, INFO_Y, C_TEXT, cv);
+    /* rows */
+    for (int r = 0; r < 3; r++)
+        draw_row(pg, g, r, cv);
+tabs:;
+    static const char *const tabs[4] = {"RHY", "PIT", "PIT2", "SETUP"};
+    for (int i = 0; i < 4; i++) {
+        box(i * 80, 0, 79, TAB_H, i == pg->tab ? C_BLUE : C_BAR, cv);
+        small(tabs[i], i * 80 + 40 - len(tabs[i]) * 3, 6, i == pg->tab || i == 3 ? C_TEXT : C_DIM, cv);
+    }
+    if (pg->popup == POP_ND)
+        draw_nd(pg, cv);
+    else if (pg->popup)
+        draw_popup(pg, g, cv);                          /* over everything */
+    if (pg->flash == FLASH_BAKE) {
+        char s[40], *p = s;
+        for (const char *k = "Baked "; *k; k++)
+            *p++ = *k;
+        p = num(p, pg->baked);
+        for (const char *k = " notes"; *k; k++)
+            *p++ = *k;
+        *p = 0;
+        box(20, 62, 280, 40, C_BAR, cv);
+        big(s, 160, 74, C_TEXT, cv);
+    } else if (pg->flash) {                             /* stock's one-line box: "Scale: Hijaz Kar" / "Root: C" */
+        char s[40], *p = s;
+        const char *k = pg->flash == FLASH_SCALE ? "Scale: " : "Root: ";
+        const char *v = pg->flash == FLASH_SCALE ? scale_name_b2(g->scale) : root_names[g->root % 12];
+        while (*k)
+            *p++ = *k++;
+        while (*v && p - s < 22)
+            *p++ = *v++;
+        *p = 0;
+        box(20, 62, 280, 40, C_BAR, cv);
+        big(s, 160, 74, C_TEXT, cv);
+    }
+}
+
+/* ---- the engine ---- */
+
+static void fill_params(const struct gen_page *pg, const struct gen_knobs *g, struct gen_params *pp)
+{
+    struct gen_params p;
+    p.dum = (struct gen_lane_p){g->dum.density, g->dum.spread, g->dum.rotation, g->dum.perf, g->dum.seed};
+    p.tak = (struct gen_lane_p){g->tak.density, g->tak.spread, g->tak.rotation, g->tak.perf, g->tak.seed};
+    p.grid = g->grid;
+    p.clap_macro = g->clap_macro;
+    p.coupling = g->coupling;
+    p.dyn = g->dyn;
+    p.meter = pg->meter;
+    p.grouping = g->grouping;
+    p.length = pg->len;
+    *pp = p;
+}
+
+__attribute__((noinline)) static void run_engine(struct gen_page *pg, struct gen_knobs *g)
+{
+    struct gen_params p;
+    struct gen_out o;
+    fill_params(pg, g, &p);
+    gen_eval(&p, 0, &o);
+    for (int s = 0; s < GEN_STEPS; s++) {
+        int on = s < pg->len;
+        const struct gen_lane_o *ls[2] = {&o.dum, &o.tak};
+        for (int l = 0; l < 2; l++)
+            pg->lane[l][s] = (uint8_t)(!on || !ls[l]->hits[s] ? 0 : GP_HIT | (ls[l]->prob[s] < 100 ? GP_SOFT : 0)
+                                                                 | (ls[l]->ratchet[s] > 1 ? GP_RATCH : 0));
+        pg->lane[2][s] = (uint8_t)(on && o.clap[s] ? GP_HIT | (o.clap_prob[s] < 100 ? GP_SOFT : 0) : 0);
+    }
+    pg->stale = 0;
+}
+
+/* the shown sequence: the edited pattern's store (A-D, Roi 2026-12-22), its Step Count and Ratio */
+static void follow(struct gen_page *pg, uint8_t *view)
+{
+    struct { uint32_t tag; uint16_t id, r; } ref = {0, *(const uint16_t *)(view + VIEW_SEQ + 4), 0};
+    unsigned id = ref.id;
+    const void *seq = 0;
+    int steps = 16, n = 1, d = 1;
+    if ((id & 0xff) >> 4 <= 3 && (id & 0xf) <= 4) {
+        uint8_t *a = fw_cell(APP, &ref, 0);
+        unsigned layer = fw_cell_param(a, P_LAYER) & 0xff;
+        uint8_t *c = layer <= 3 ? fw_cell(APP, &ref, layer) : a;
+        seq = c;
+        pg->layer = (uint8_t)(layer <= 3 ? layer : 0);
+        steps = (int)fw_cell_param(c, P_STEPS);
+        n = (int)fw_cell_param(c, P_RATIO_N);
+        d = (int)fw_cell_param(c, P_RATIO_D);
+    }
+    pg->sid = (uint16_t)id;
+    steps = steps < 1 ? 1 : steps > GEN_STEPS ? GEN_STEPS : steps;
+    int meter = n >= 2 && n <= 16 ? n : 8;              /* Ratio 1:1 (stock's) reads as 8, as the mock */
+    if (seq != pg->seq || steps != pg->len || meter != pg->meter || n != pg->ratio_n || d != pg->ratio_d) {
+        pg->seq = seq;
+        pg->len = (uint8_t)steps;
+        pg->meter = (uint8_t)meter;
+        pg->ratio_n = (uint8_t)n;
+        pg->ratio_d = (uint8_t)d;
+        pg->stale = pg->dirty = 1;
+    }
+}
+
+
+/* ---- BAKE: the generated hits become notes in a pattern (stock's add-note path, FUN_08097F1C, traced 2026-12-22) ---- */
+
+struct event {                   /* 0x18 bytes, as ratchetui2.c's */
+    uint8_t type, cond;
+    uint16_t chan;
+    uint32_t start, length, id;
+    uint16_t pitch, velocity;
+    uint16_t ratchet, silayer;
+};
+
+struct ev_list {
+    uint16_t *handles;           /* the low 14 bits index the pool */
+    uint32_t count, index, _r;
+    struct event **pool;
+};
+
+#define APP_ID_COUNTER 0xe808    /* the UI's note id counter, post-incremented by stock's add */
+#define CELL_LIST      0x18
+#define P_GLOBAL_GRID  0x88      /* stock reads it on the layer-0 cell: nonzero = plain 960 ticks a step */
+#define P_STEP_UNIT    0x85      /* else a float table (0x080eca6c) by this index scales the step */
+#define STEP_TABLE     ((const float *)0x080eca6cu)
+#define MSG_REFRESH    0x66
+#define EV_CHAN        0x100     /* every stock note has chan 256; the roll's rebuild (0x080bfeec) drops events whose high byte is not 1 */
+#define MSG_TAG        0x080cfba4u
+#define APP_DIRTY      0x8cc4
+#define APP_ENG_ARG    0x8cbc
+#define APP_QUEUE      0x30
+
+struct ref { uint32_t tag; uint16_t id, _r; };
+struct msg { uint16_t id, _r0; uint32_t tag; uint16_t seq, _r1; int32_t a, b, c; };
+
+static int tick_per_step(uint8_t *a0, uint8_t *cell)
+{
+    if (fw_cell_param(a0, 0x88))
+        return 960;
+    float f = STEP_TABLE[fw_cell_param(cell, P_STEP_UNIT)] * 960.0f;
+    return (int)((double)f + (f < 0 ? -0.5 : 0.5));
+}
+
+/* is there a note of this pitch at this start already? */
+static int has_note(const struct ev_list *l, unsigned pitch, uint32_t start)
+{
+    for (uint32_t i = 0; i < l->count; i++) {
+        const struct event *e = &(*l->pool)[l->handles[i] & 0x3fff];
+        if (e->type == 1 && e->pitch == pitch && e->start == start)
+            return 1;
+    }
+    return 0;
+}
+
+__attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs *g)
+{
+    struct gen_params p;
+    struct gen_out o;
+    struct ref ref = {0, pg->sid, 0};
+    unsigned id = pg->sid, layer = (unsigned)bake_pat(pg);
+    if ((id & 0xff) >> 4 > 3 || (id & 0xf) > 4 || layer > 3)
+        return 0;
+    uint8_t *a0 = fw_cell(APP, &ref, 0), *cell = fw_cell(APP, &ref, layer);
+    struct ev_list *l = (struct ev_list *)(cell + CELL_LIST);
+    uint32_t seq = (id & 0xf) | (id >> 8 & 0x1f) << 16 | (id >> 4 & 0xf) << 8;
+    int unit = tick_per_step(a0, cell), n = 0, len_ = pg->len ? pg->len : 16;
+    uint32_t last = 0;
+    if (!pg->bake_mode)                                 /* Replace: the pattern's notes go (others, automation, stay) */
+        for (int i = (int)l->count - 1; i >= 0; i--) {
+            const struct event *e = &(*l->pool)[l->handles[i] & 0x3fff];
+            if (e->type != 1)
+                continue;
+            uint32_t eid = e->id;
+            fw_list_remove(l, eid);
+            fw_eng_del(ENGINE, seq, eid, layer);
+        }
+    fill_params(pg, g, &p);
+    gen_eval(&p, 0, &o);
+    for (int s = 0; s < len_ && s < GEN_STEPS; s++)
+        for (int k = 0; k < 3; k++) {
+            const struct gen_lane_o *L = k == 0 ? &o.dum : &o.tak;
+            int vel, gate = 1, prob = 100, rat = 0;
+            unsigned pitch = k == 0 ? g->dum_note : k == 1 ? g->tak_note : g->clp_note;
+            if (k == 2) {
+                if (!o.clap[s])
+                    continue;
+                vel = 100;
+                prob = o.clap_prob[s];
+            } else if (L->hits[s]) {
+                vel = 70 + L->weight[s] * 57 / 255;     /* the step weight is the accent */
+                gate = L->gate[s] ? L->gate[s] : 1;
+                prob = L->prob[s];
+                rat = L->ratchet[s] > 1 ? L->ratchet[s] : 0;
+            } else if (L->orn[s]) {
+                vel = L->orn[s];                        /* a ghost note: its own soft velocity */
+                prob = L->prob[s];
+            } else {
+                continue;
+            }
+            struct event ev = {1, (uint8_t)(prob < 100 ? prob : 0), EV_CHAN, (uint32_t)(s * unit), (uint32_t)(gate * unit), 0,
+                               (uint16_t)pitch, (uint16_t)vel, (uint16_t)rat, 0};
+            if (has_note(l, pitch, ev.start))
+                continue;                               /* stock's add would toggle it off: skip instead */
+            ev.id = (*(uint32_t *)(APP + APP_ID_COUNTER))++;
+            last = ev.id;
+            fw_list_insert(l, &ev);
+            fw_eng_add(ENGINE, seq, &ev, *(uint32_t *)(APP + APP_ENG_ARG), layer);
+            n++;
+        }
+    struct msg m = {MSG_REFRESH, 0, MSG_TAG, (uint16_t)id, 0, 0, (int32_t)last, 0};
+    fw_app_post(APP + APP_QUEUE, &m);
+    APP[APP_DIRTY] = 1;
+    return n;
+}
+
+/* ---- the widget ---- */
+
+static struct gen_page *of(uint8_t *w)
+{
+    return (struct gen_page *)(void *)(w - __builtin_offsetof(struct gen_page, widget));
+}
+
+static void gp_draw(uint8_t *w, uint8_t *dc)
+{
+    if (dc[0])
+        draw(of(w), *(void **)(void *)(dc + 4));
+}
+
+static void dyn_at(struct gen_page *pg, int x)
+{
+    struct gen_knobs *g = gen_get((uint8_t *)pg - GEN_PAGE_OFFSET, pg->seq);
+    int v = (x - 84) * 100 / 72;
+    if (g) {
+        g->dyn = (uint8_t)(v < 0 ? 0 : v > 100 ? 100 : v);
+        pg->stale = pg->dirty = 1;
+    }
+}
+
+/* N or D stepped from the pop-up: what stock's set handler plus seqmod_ui_set (seqmod.c) do for a Ratio edit, here
+   in bank 2 (the cave is off limits): the pattern's store, the engine, pattern A's per-pattern flag, then Step Count
+   snapped to a multiple of N / gcd(N, D) (seqmod_unit / seqmod_snap, copied: 1 .. 256). */
+static void nd_step(struct gen_page *pg, struct gen_knobs *g, int which, int delta)
+{
+    struct ref ref = {0, pg->sid, 0};
+    unsigned id = pg->sid, layer = pg->layer;
+    if ((id & 0xff) >> 4 > 3 || (id & 0xf) > 4 || layer > 3)
+        return;
+    uint8_t *a0 = fw_cell(APP, &ref, 0), *st = fw_cell(APP, &ref, layer);
+    int n = (int)fw_cell_param(st, P_RATIO_N), d = (int)fw_cell_param(st, P_RATIO_D);
+    n = n < 1 ? 1 : n > 16 ? 16 : n;
+    d = d < 1 ? 1 : d > 16 ? 16 : d;
+    int *v = which ? &d : &n;
+    *v += delta;
+    *v = *v < 1 ? 1 : *v > 16 ? 16 : *v;
+    uint32_t cell = (id & 0xfu) | (id >> 8 & 0x1fu) << 16 | (id >> 4 & 0xfu) << 8;
+    unsigned param = which ? P_RATIO_D : P_RATIO_N;
+    fw_store_set(a0, P_RFMT, 1);
+    fw_store_set(st, (int)param, *v);
+    fw_send(ENGINE, cell, (int)param, *v, 0, layer);
+    int a = n, b = d;
+    while (b) {
+        int t = a % b;
+        a = b;
+        b = t;
+    }
+    int u = n / a, c = (int)fw_cell_param(st, P_STEPS);
+    if (u > 1 && c > 0) {
+        int top = 256 - 256 % u, sn = c / u * u;
+        sn = sn < u ? u : sn > top ? top : sn;
+        if (sn != c) {
+            fw_store_set(st, P_STEPS, sn);
+            fw_send(ENGINE, cell, P_STEPS, sn, 0, layer);
+        }
+    }
+    g->grouping = 0;                                    /* a new meter: its default cells */
+    pg->stale = pg->dirty = 1;
+    APP[APP_DIRTY] = 1;
+}
+
+/* A finger on a fader: the x inside the track (x = col * 80 + 4, 68 wide, as drawn) sets the value, in the knob's own steps.
+   drag = 2 + row * 4 + col while the finger is down (1 is DYN). Stock's touch faders do the same (Roi 2026-12-22: only DYN did). */
+static void fader_at(struct gen_page *pg, struct gen_knobs *g, int row, int col, int x)
+{
+    int f = x - (col * 80 + 4);
+    f = f < 0 ? 0 : f > 68 ? 68 : f;
+    if (pg->tab == 3) {
+        if (row == 0 && col < 3) {
+            uint8_t *nv[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
+            *nv[col] = (uint8_t)((f * 127 + 34) / 68);
+        } else if (row == 1 && col < 2) {
+            struct gen_rhy *l = col ? &g->tak : &g->dum;
+            l->seed = l->seed - l->seed % 1000u + (uint32_t)((f * 999 + 34) / 68);
+            pg->stale = 1;
+        }
+        pg->dirty = 1;
+        return;
+    }
+    int lo, hi, step;
+    int16_t *p = slot(g, row, col, &lo, &hi, &step);
+    int v = lo + ((f * (hi - lo) + 34) / 68 + step / 2) / step * step;
+    v = v < lo ? lo : v > hi ? hi : v;
+    *p = (int16_t)v;
+    pg->stale = pg->dirty = 1;
+}
+
+static void gp_down(uint8_t *w, const int32_t *pt)
+{
+    struct gen_page *pg = of(w);
+    struct gen_knobs *g = gen_get((uint8_t *)pg - GEN_PAGE_OFFSET, pg->seq);
+    int x = pt[0], y = pt[1];
+    if (!g)
+        return;
+    if (y < TAB_H) {                                    /* the tabs: RHY and SETUP exist so far */
+        if (x < 80 || x >= 240) {
+            pg->tab = x < 80 ? 0 : 3;
+            pg->stale = 1;
+            pg->row = 0;
+            pg->popup = 0;
+            pg->dirty = 1;
+        }
+        return;
+    }
+    if (pg->popup) {                                    /* a choice tapped, or a tap outside: the pop-up shuts */
+        if (pg->popup == POP_ND) {                      /* N:D: knobs only; a tap shuts it */
+            pg->popup = POP_NONE;
+            pg->dirty = 1;
+            return;
+        }
+        int cpl = pg->popup == POP_CPL, n = cpl ? GEN_CPL_COUNT : grp_count(pg->meter);
+        pg->popup = POP_NONE;
+        pg->dirty = 1;
+        for (int i = 0; i < n; i++)
+            if (x >= POP_X && x < POP_X + POP_W && y >= POP_Y(n, i) - 4 && y < POP_Y(n, i) - 4 + POP_ROW) {
+                if (cpl)
+                    g->coupling = (uint8_t)i;
+                else
+                    g->grouping = (uint8_t)i;
+                pg->stale = 1;
+            }
+        return;
+    }
+    if (y >= HEAD_Y) {
+        pg->row = 3;                                    /* the top row takes the knobs */
+        pg->dirty = 1;
+        if (x < CPL_W) {
+            pg->popup = POP_CPL;
+        } else if (x >= 160) {                          /* SCALE / ROOT tapped: its box, the knob turns it */
+            pg->flash = x < 240 ? FLASH_SCALE : FLASH_ROOT;
+            pg->flash_ms = strip_now();
+        } else {
+            pg->drag = 1;
+            dyn_at(pg, x);
+        }
+        return;
+    }
+    if (pg->tab == 3) {
+        if (y >= SU_BTN_Y) {                            /* Bake to: next pattern; Mode: the other one */
+            if (x < 160)
+                pg->bake_to = (uint8_t)((bake_pat(pg) + 1) & 3);
+            else
+                pg->bake_mode ^= 1;
+        } else if (y >= SU_NOTE_Y && y < SU_NOTE_Y + ROW_H + 1) {
+            pg->row = 0;
+            if (x < 240) {
+                pg->drag = (uint8_t)(2 + x / 80);
+                fader_at(pg, g, 0, x / 80, x);
+            }
+        } else if (y >= SU_SEED_Y && y < SU_SEED_Y + ROW_H) {
+            pg->row = 1;
+            if (x < 160) {
+                pg->drag = (uint8_t)(6 + x / 80);
+                fader_at(pg, g, 1, x / 80, x);
+            }
+        } else if (y >= SU_BIG_Y && y < SU_BIG_Y + SU_BIG_H) {
+            if (x < 160) {
+                pg->bake_req = 1;                       /* BAKE: the next tick does it */
+            } else {                                    /* Reseed all: new seeds from the clock */
+                g->dum.seed = gen_xor32(g->dum.seed ^ strip_now());
+                g->tak.seed = gen_xor32(g->tak.seed ^ (strip_now() << 7) ^ 0x9e3779b9u);
+                pg->stale = 1;
+            }
+        }
+        pg->acc[0] = pg->acc[1] = pg->acc[2] = pg->acc[3] = 0;
+        pg->dirty = 1;
+        return;
+    }
+    for (int r = 0; r < 3; r++)
+        if (y >= ROW_Y(r) && y < ROW_Y(r) + ROW_H) {
+            if (r == 2 && x >= 160 && x < 240) {         /* Grouping: tap = next */
+                pg->popup = POP_GRP;
+            }
+            if (r == 2 && x >= 240)
+                pg->popup = POP_ND;
+            pg->row = (uint8_t)r;
+            pg->acc[0] = pg->acc[1] = pg->acc[2] = pg->acc[3] = 0;
+            pg->dirty = 1;
+            if (!(r == 2 && x >= 160)) {                 /* a fader: the finger sets it */
+                pg->drag = (uint8_t)(2 + r * 4 + x / 80);
+                fader_at(pg, g, r, x / 80, x);
+            }
+            return;
+        }
+}
+
+static void gp_move(uint8_t *w, const int32_t *pt)
+{
+    struct gen_page *pg = of(w);
+    if (pg->drag == 1) {
+        dyn_at(pg, pt[0]);
+    } else if (pg->drag >= 2) {
+        struct gen_knobs *g = gen_get((uint8_t *)pg - GEN_PAGE_OFFSET, pg->seq);
+        int d = pg->drag - 2;
+        if (g)
+            fader_at(pg, g, d / 4, d % 4, pt[0]);
+    }
+}
+
+static void gp_up(uint8_t *w)
+{
+    of(w)->drag = 0;
+}
+
+static void nothing(void) {}
+static int yes(void) { return 1; }
+
+#define STOCK(a) ((const void *)FN(a))
+static const void *const gp_vtable[18] = {
+    (const void *)nothing, (const void *)gp_draw, (const void *)nothing, STOCK(0x080aebaa),
+    (const void *)gp_down, (const void *)gp_move, (const void *)gp_up, (const void *)yes,
+    STOCK(0x080a3714), STOCK(0x080a3316), STOCK(0x080aeb5e), STOCK(0x080a331a),
+    STOCK(0x080aec04), STOCK(0x080a3320), (const void *)nothing, (const void *)nothing,
+    (const void *)nothing, (const void *)nothing,
+};
+
+static void redraw_all(void)
+{
+    uint8_t *g = GUI_PTR;
+    if (g) {
+        g[GUI_HOLDER + 0x38] = 1;
+        g[GUI_HOLDER + 0x39] = 1;
+    }
+}
+
+static void show(struct gen_page *pg, uint8_t *view, int on)
+{
+    uint8_t *me = (uint8_t *)pg->widget;
+    unsigned bit = 0;
+    if (on)
+        pg->kids = 0;
+    for (uint8_t *c = *(uint8_t **)(void *)(view + W_CHILD); c && bit < 32; c = *(uint8_t **)(void *)(c + W_NEXT)) {
+        if (c == me)
+            continue;
+        if (on && !c[W_HIDDEN]) {
+            pg->kids |= 1u << bit;
+            strip_hide(c, 1);
+        } else if (!on && pg->kids >> bit & 1) {
+            strip_hide(c, 0);
+        }
+        bit++;
+    }
+    me[W_HIDDEN] = !on;
+    pg->shown = (uint8_t)on;
+    pg->drag = pg->popup = pg->flash = 0;
+    pg->dirty = (uint8_t)on;
+    redraw_all();
+}
+
+static struct gen_page *page(uint8_t *mem)
+{
+    struct gen_page *pg = (struct gen_page *)(void *)(mem + GEN_PAGE_OFFSET);
+    if (pg->magic != MAGIC) {
+        pg->view = 0;
+        pg->seq = 0;
+        pg->open = pg->shown = pg->row = pg->popup = pg->flash = 0;
+        pg->len = 0;
+        pg->tab = pg->bake_mode = pg->bake_req = pg->layer = 0;
+        pg->bake_to = 0xff;
+        pg->magic = MAGIC;
+    }
+    return pg;
+}
+
+void gen_tick_b2(uint8_t *mem, uint8_t *view)
+{
+    struct gen_page *pg = page(mem);
+    uint8_t *me = (uint8_t *)pg->widget;
+    uint32_t now = strip_now();
+    int away = now - pg->seen_ms > SEEN_MS;             /* a roll frame after a gap: the roll was (re)entered */
+    if (away && pg->shown) {                            /* it was left with GEN up: that sequence comes back on GEN (RAM only) */
+        struct gen_knobs *o = gen_find(mem, pg->seq);
+        if (o)
+            o->used |= GEN_LEFT_OPEN;
+        pg->open = 0;
+        if (pg->view == view)
+            show(pg, view, 0);                          /* the same roll: its children come back now, GEN may open below */
+        else
+            pg->shown = 0;
+    }
+    if (pg->view != view) {
+        fw_widget(me);
+        pg->widget[0] = (uint32_t)gp_vtable;
+        int32_t *r = (int32_t *)(void *)(me + 4);
+        r[0] = r[1] = 0;
+        r[2] = 320;
+        r[3] = 220;
+        me[W_HIDDEN] = 1;
+        fw_add_child(view, me);
+        strip_front(view, me);
+        pg->view = view;
+        pg->shown = 0;
+    }
+    pg->seen_ms = now;
+    if (away) {                                         /* entering: a sequence last left on GEN opens on it again */
+        follow(pg, view);
+        struct gen_knobs *o = pg->seq ? gen_find(mem, pg->seq) : 0;
+        if (o && (o->used & GEN_LEFT_OPEN)) {
+            o->used &= (uint8_t)~GEN_LEFT_OPEN;
+            pg->open = 1;
+            pg->stale = pg->dirty = 1;
+        }
+    }
+    if (pg->open != pg->shown)
+        show(pg, view, pg->open);
+    if (!pg->shown)
+        return;
+    follow(pg, view);
+    if (pg->flash && now - pg->flash_ms > FLASH_MS) {
+        pg->flash = FLASH_NONE;
+        pg->dirty = 1;
+    }
+    struct gen_knobs *g = gen_find(mem, pg->seq);
+    if (pg->bake_req) {
+        pg->bake_req = 0;
+        if (g) {
+            pg->baked = (uint16_t)bake(pg, g);
+            pg->flash = FLASH_BAKE;
+            pg->flash_ms = now;
+            pg->dirty = 1;
+        }
+    }
+    if (pg->stale && g)
+        run_engine(pg, g);
+    if (pg->dirty) {
+        pg->dirty = 0;
+        me[W_DIRTY] = 1;
+        redraw_all();
+    }
+}
+
+int gen_open_b2(uint8_t *mem, uint8_t *view)
+{
+    struct gen_page *pg = page(mem);
+    if (pg->view != view)
+        return 0;                                       /* not built yet: stock's EDIT this once */
+    follow(pg, view);
+    if (!pg->seq || !gen_get(mem, pg->seq))
+        return 0;                                       /* not a sequence cell (a Pads roll): stock's EDIT */
+    pg->open = 1;
+    pg->stale = pg->dirty = 1;
+    return 1;
+}
+
+int gen_back_b2(uint8_t *mem)
+{
+    struct gen_page *pg = page(mem);
+    if (!pg->view || !pg->open || strip_now() - pg->seen_ms > SEEN_MS)
+        return 0;
+    if (pg->popup) {                                    /* BACK shuts the list first */
+        pg->popup = 0;
+        pg->dirty = 1;
+        return 1;
+    }
+    pg->open = 0;
+    return 1;
+}
+
+int gen_note_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
+{
+    struct gen_page *pg = page(mem);
+    unsigned k = *(const uint32_t *)(const void *)(msg + 6);         /* {0x32, tag, 0, knob, counts} */
+    if (msg[0] != MSG_KNOB || pg->view != view || !pg->shown || k > 3)
+        return 0;
+    struct gen_knobs *g = gen_find(mem, pg->seq);
+    int acc = pg->acc[k] + *(const int32_t *)(const void *)(msg + 8), steps = acc / COUNTS;
+    pg->acc[k] = acc - steps * COUNTS;
+    if (steps && g && pg->popup == POP_ND) {            /* N:D: knob 1 = N, knob 2 = D, live */
+        if (k < 2)
+            nd_step(pg, g, (int)k, steps);
+    } else if (steps && g && pg->popup) {               /* knob 2 moves the pop-up's choice; the others wait */
+        if (k == 1) {
+            int cpl = pg->popup == POP_CPL, n = cpl ? GEN_CPL_COUNT : grp_count(pg->meter);
+            int v = (cpl ? g->coupling : g->grouping) + steps;
+            v = v < 0 ? 0 : v >= n ? n - 1 : v;
+            if (cpl)
+                g->coupling = (uint8_t)v;
+            else
+                g->grouping = (uint8_t)v;
+            pg->stale = pg->dirty = 1;
+        }
+    } else if (steps && g) {
+        knob_turn(pg, g, (int)k, steps);
+    }
+    return 1;
+}

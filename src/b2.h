@@ -45,20 +45,15 @@
 #define B2_MARK          ((volatile uint32_t *)0x388003c8u)
 #define B2_TRIES_ID      ((volatile uint32_t *)0x388003ccu)
 #define B2_TRIES_N       ((volatile uint32_t *)0x388003d0u)
+#define B2_DIAG          ((volatile uint32_t *)0x388003d4u)   /* last fail stage: u/r/w/W (loader) or h/s/e/E (scan) */
 #define B2_MARK_SCANNING 0x4e435332u         /* "2SCN" */
 #define B2_MARK_NAMING   0x4d414e32u         /* "2NAM": b2_present is reading it, to decide what the lists call the effects */
 #define B2_MARK_CLAIMING 0x4d4c4332u         /* "2CLM": the loader is reading it, to decide whether it may erase it */
 #define B2_MAX_TRIES     2u
-_Static_assert(0x388003d0u + 4u <= 0x38800400u, "the bank 2 words run into comp.c's state at 0x38800400");
+_Static_assert(0x388003d4u + 4u <= 0x38800400u, "the bank 2 words run into comp.c's state at 0x38800400");
 
 void bkp_enable(void);           /* od.c: backup SRAM clock on, backup-domain writes allowed */
-
-static inline void bkp_put(volatile uint32_t *at, uint32_t value)
-{
-    *at = value;
-    *(volatile uint32_t *)0xe000ef68u = (uint32_t)at;    /* DCCMVAC: write this cache line out to the SRAM */
-    __asm__ volatile("dsb\n isb");
-}
+void bkp_put(volatile uint32_t *at, uint32_t value);   /* cpu.c: write + DCCMVAC + dsb/isb */
 
 extern const volatile uint32_t b2_expect_sum;   /* cpu.c: the sum of the payload this image was linked with */
 

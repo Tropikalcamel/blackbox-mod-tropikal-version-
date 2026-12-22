@@ -47,8 +47,8 @@ def _boot_init(self, image, *a, **k):
 emu.Emu.__init__ = _boot_init
 
 PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
-if PAGE not in ("keys", "roll", "matrix"):
-    sys.exit("--page keys | roll")
+if PAGE not in ("keys", "roll", "gen", "matrix"):
+    sys.exit("--page keys | roll | gen")
 
 
 def setup(test, cut):
@@ -69,7 +69,7 @@ if PAGE == "keys":
     img = open(g["IMG"], "rb").read()
     e.call(0x080AB614, GUI + 0x280 + 0x3C, count=50_000_000)     # the root's title bar, built by its own constructor
     TITLE_TEXT = "Keys"
-elif PAGE == "roll":
+elif PAGE in ("roll", "gen"):
     # stock's piano roll view with the strip on it, as test_pianostrip.py builds it (constructor, first frame)
     g = setup("test_pianostrip.py", 'check("a later frame does not build again"')
     e, VIEW, GUI = g["e"], g["V"], 0x24100000
@@ -278,6 +278,105 @@ if __name__ == "__main__":
         sys.exit(0)
     use_font(font)
     tag = theme.replace(" ", "").lower() + ("" if font == "stock" else "-" + font)
+    if PAGE == "gen":
+        # GEN page (genpage2.c, bank 2: run with BANK2_NEW=1): the roll shows sequence 1 (cell 0x00, row 0 col 0);
+        # the app's cell params stand in: pattern A edited, Step Count 16, Ratio 1:1
+        PARAMS = {0xC0: 0, 0x86: 16, 0x166: 1, 0x16B: 1}
+        e.stub(0x08093E9C, lambda: e.ret(PARAMS.get(e.arg(1), 0)))
+        e.uc.mem_write(VIEW + 0xB490, struct.pack("<IHH", 0, 0x00, 0))
+        def frame(t):
+            e.w32(g["TICKS"], t)
+            g["tick"]()
+        def knob(k, steps, t):                                # {0x32, tag, 0, knob, counts}, 400 counts a detent
+            e.uc.mem_write(g["MSG"], struct.pack("<HHIIIi", 0x32, 0, 0x080CFBA4, 0, k, steps * 400) + bytes(8))
+            e.call(e.sym["ps_note"], VIEW, g["MSG"], count=50_000_000)
+            frame(t)
+        PG = 0xC0000000 + 0x56800 + 0x3F110 + 0x2940         # struct gen_page; .row at + 74
+        frame(30000)
+        g["tap"](0x27, 30100)                                 # GEN (stock's EDIT): the page opens
+        frame(30200)
+        shot(f"preview/gen-rhy-default-{tag}.png", theme)
+        if os.environ.get("SETUP"):                           # the SETUP tab (genpage2.c draw_setup)
+            def touch(x, y, t):
+                w = PG + 4
+                e.uc.mem_write(g["MSG"] + 0x40, struct.pack("<ii", x, y))
+                e.call(e.r32(e.r32(w) + 16) & ~1, w, g["MSG"] + 0x40, count=50_000_000)
+                frame(t)
+            touch(280, 10, 30300)                             # the SETUP tab
+            shot(f"preview/gen-setup-default-{tag}.png", theme)
+            knob(0, 7, 30400)                                 # Dum note C2 -> G2
+            knob(1, -1, 30410)
+            touch(40, 120, 30420)                             # the note row picked
+            knob(2, 3, 30430)                                 # Tak note on
+            knob(1, 2, 30440)
+            touch(40, 100, 30450)                             # the seeds row
+            knob(0, 5, 30460)
+            touch(40, 178, 30470)                             # Bake to: B
+            touch(240, 178, 30480)                            # Mode: Merge
+            touch(40, 120, 30490)
+            shot(f"preview/gen-setup-edited-{tag}.png", theme)
+            for ad in (0x08063B28, 0x08063C08, 0x0804C798, 0x0804C7E8, 0x080B5758):
+                e.stub(ad)                                    # the roll's lists stand in: no-ops
+            e.w32(0x24020088 + 0xE808, 1000)
+            touch(80, 40, 30495)                              # BAKE: the box says how many
+            shot(f"preview/gen-setup-baked-{tag}.png", theme)
+            sys.exit(0)
+        knob(0, 25, 30300)                                    # Dum Dens 50 -> 75
+        knob(3, 30, 30400)                                    # Dum Drive 50 -> 80
+        shot(f"preview/gen-rhy-dum-{tag}.png", theme)
+        e.uc.mem_write(PG + 74, bytes([1]))                   # the Tak row picked (a tap on it, set here)
+        knob(0, -20, 30500)                                   # Tak Dens down
+        knob(2, 3, 30600)                                     # Tak Rot +3
+        shot(f"preview/gen-rhy-tak-{tag}.png", theme)
+        def touch(x, y, t):                                   # the page widget's own down (vtable slot 4), y up
+            w = PG + 4
+            e.uc.mem_write(g["MSG"] + 0x40, struct.pack("<ii", x, y))
+            e.call(e.r32(e.r32(w) + 16) & ~1, w, g["MSG"] + 0x40, count=50_000_000)
+            frame(t)
+        touch(40, 205, 30700)                                 # Cpl tapped: the Coupling pop-up
+        shot(f"preview/gen-rhy-cpl-popup-{tag}.png", theme)
+        knob(1, 6, 30750)                                     # knob 2: down to Call & Answer
+        shot(f"preview/gen-rhy-cpl-callanswer-{tag}.png", theme)
+        touch(10, 10, 30800)                                  # a tap outside: shut
+        touch(200, 50, 30900)                                 # Grouping tapped: its pop-up
+        shot(f"preview/gen-rhy-grp-popup-{tag}.png", theme)
+        knob(1, 1, 30950)                                     # knob 2: Alt 1
+        shot(f"preview/gen-rhy-grp-alt1-{tag}.png", theme)
+        key_back = lambda: e.call(e.sym["ps_key"], 0x24020088, g["MSG"], count=10_000_000)
+        e.uc.mem_write(g["MSG"], struct.pack("<HH", 7, 0) + bytes(20))
+        key_back()                                            # BACK: the pop-up shuts, the page stays
+        frame(31000)
+        shot(f"preview/gen-rhy-grp-closed-{tag}.png", theme)
+        PARAMS[0x86] = 32                                     # Step Count 32: every step on screen, cells half as wide
+        frame(31100)
+        shot(f"preview/gen-rhy-32steps-{tag}.png", theme)
+        e.call(struct.unpack_from("<I", img, 0x080CAB64 - 0x08040000)[0], count=50_000_000)   # stock's scale table
+        e.call("scales_init", count=5_000_000)                # bank 1: the names and tags on stock's (HJKR, RAST ..)
+        e.call("scales_poll", 0xC0000000, count=5_000_000)    # then ours (106 slots), as the GUI task builds it
+        touch(200, 205, 31120)                                # the top row tapped: it takes the knobs
+        knob(1, 10, 31125)                                    # knob 2: DYN 0 -> 50
+        knob(2, 1, 31130)                                     # knob 3: the next scale
+        knob(3, 3, 31135)                                     # knob 4: root A -> C
+        knob(2, 5, 31137)                                     # knob 3: on to Hijaz Kar (slot 6): its box
+        PARAMS[0x86] = 16
+        frame(31138)
+        shot(f"preview/gen-rhy-scalebox-{tag}.png", theme)
+        knob(3, 1, 31139)                                     # knob 4: the root, its box
+        shot(f"preview/gen-rhy-rootbox-{tag}.png", theme)
+        frame(31140)
+        frame(31200)
+        frame(31300 + 1600)                                   # 1.5 s on: the box gone
+        shot(f"preview/gen-rhy-toprow-{tag}.png", theme)
+        PARAMS[0x86] = 24                                     # 24: the 32 view, 8 dark slots
+        frame(31150)
+        shot(f"preview/gen-rhy-24steps-{tag}.png", theme)
+        PARAMS[0x86] = 48                                     # 48: the 64 view
+        frame(31170)
+        shot(f"preview/gen-rhy-48steps-{tag}.png", theme)
+        PARAMS[0x86] = 64
+        frame(31200)
+        shot(f"preview/gen-rhy-64steps-{tag}.png", theme)
+        sys.exit(0)
     if PAGE == "roll":
         e.w32(g["TICKS"], 30000)
         g["tick"]()

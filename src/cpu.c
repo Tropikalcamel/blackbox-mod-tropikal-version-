@@ -61,7 +61,7 @@ const char fw_version[] = "SONG 0iF";             /* SONG 0i + FAULT_SHOW */
 #elif defined(MSEQ_A)
 #define SEQ_NAME "SEQ 3-A"                         /* 0c.3 diagnostic A: the bank swap without the MSeq nodes */
 #else
-#define SEQ_NAME "PTCH 0f1"                        /* SONG 0j (2026-12-15) = SONG 0i + seqmod-macro 0q (macros stage 1+2: Macros page, MAC1-8, crossfader, auto-glide); SONG 0i (test build, 2026-12-14) = SONG 0h + seqmod-sclfix (eda03d3: SCL FatFs fixes + Screen 8 *.scl browser) */
+#define SEQ_NAME "GEN 1c"                        /* GEN 1c: Bake chan 256, fader touch, N:D pop-up, back on GEN. GEN 1a + the bank 2 loader fixes of SONG 0l2 (cache invalidate, IRQ mask, B2_DIAG letters) */
 #endif
 _Static_assert(sizeof(SEQ_NAME) - 1 <= 8, "the version name field holds 8 characters (\"SEQ 0c.10\" showed as \"SEQ 0c.1\"): go to the next letter, as 0b.10 -> 0c");
 const char fw_version[] = SEQ_NAME;               /* SEQ 0c.3 = SEQ 0c.2 + the MIDI bank: MSeq 1 .. 16 by bank swap (stock screens edit them, 16 MSeq engine nodes, MIDI Out per MSeq), header MSeq n; SEQ 0c.2 = SEQ 0c.1 + the SEQS header reads MIDI / AUTO in those banks (named sequences too); SEQ 0c.1 = SEQ 0b.10 + sequence banks on the SEQS screen: SEQS cycles Internal / MIDI / Automation, the new banks shown in colour, their grid inert (seqbank.c); SEQ 0b.10 = SEQ 0b.9 + the readout named REP: and left-aligned from the middle of the bar (it drew over PLAY); SEQ 0b.9 = SEQ 0b.8 + the Event editor's top-right knob sets the selected note's ratchet, shown as RATCH beside VEL and PLAY (ratchetui.c; rotate.c gone); SEQ 0b.8 = SEQ 0b.7 + ratchets: a note's ratchet 2 .. 8 (event +0x14, xml "ratchet") plays that many hits over its length (ratchet.c, bank 2); no knob yet - a new BBEXTRA.BIN; SEQ 0b.7 = SEQ 0b.6 + the sequencer timing core moved to bank 2 (seqcore.c; stock timing when bank 2 is not live), for room in bank 1 - a new BBEXTRA.BIN; SEQ 0b.6 = SEQ 0b.5 + a Step Len (or Ratio) change mid-loop keeps the step: the loop start and note pointer re-laid for the new step at the next step; SEQ 0b.5 = SEQ 0b.4 + exact loop start at every wrap, Launch Continue, Realign row (Off .. 16 bars); SEQ 0b.4 = SEQ 0d + Launch row per sequence (Bar / Step / Cycle); SEQ 0d = SEQ 0c + a pattern change starts at the lane's own loop end (Quant Off: at once); SEQ 0c = SEQ 0b + stage 0c: steps on the exact ratio grid (no drift), every lane loops on its own length (Quant no longer holds it at the loop end); SEQ 0b = 3.5.m + sequencer stage 0b: Ratio N:D per sequence (seqmod.c: engine, Ratio N / D rows, Step Count snap), USB on the power jack dropped; 3.5.m = 3.5.l + LFO 2 / 3 stop being worked on once no mod slot is routed from them (the in-use flag stayed set until a reboot: ~0.3 %); 3.5.l = 3.5.k + piano roll Fold (Fold to notes / Scale fold: key strip double-tap cycles Off / Notes / Scale, EDIT Fold Notes / Fold Scale; drag, follow and refresh fold-aware, no phantom rows), BR pitch knob steps the shown rows in Scale fold with no end-stop dead detent / skip, pitch range 1..127 (was 24..96); 3.5.k = 3.5.j + the slice-numbered keys all read white (a black key with a slice repainted inside its row lines); 3.5.j = 3.5.i + slice numbers on the piano roll keys (Play Pad a Slicer / ChopShop: C2 = 1, one per semitone, up to the last slice); 3.5.i = 3.5.h + ChopShop attack scan: every chop on a real hit (one whole-file scan per sample, bank 2; grid chops to the nearest hit within half a step, Find / Random pick hits; the 3.5.h snap job is gone); 3.5.h = 3.5.g + ChopShop snap: every chop onto the nearest attack within a beat / 8 (bank 2); 3.5.g = 3.5.f + Find / Random 64 chops, two tumbling dice, a Chop change reuses the known tempo (no detector); 3.5.f = 3.5.e + ChopShop Tempo row (1/2, x1, x2 on the detected tempo; kept in P_SEL_BEATS); 3.5.e = 3.5.d + ChopShop Roll cue (dice, Rolling.., n chops / Fail n; Roll starts mid-range); 3.5.d = 3.5.c + stretch fixes from testers (Smooth reach 640: bass clicks; Smooth side power at joins; Smooth searches staggered by slot; Keyframe interpolated extremum values: top end) + str_bank.prof cycle counters; 3.5.c = 3.5.b + entering ChopShop sets Stretch Cyclic (asked 10-26); 3.5.b = 3.5.a + Find / Random make 32 chops (were 16) + a new sample re-scans (Random / Find re-rolled the old file's scan: zero slices); 3.5.a = 3.4.m + ChopShop (pad mode: Beats / Find / Random chops, Roll, Gate) + Stretch on Slicer pads / Clip Sync = Slice (mk_spawn, str_clip marker branch); 3.4.m = 3.4.l + Beats reads "Guess" (not "Auto"); 3.4.l = 3.4.k + a new sample clears the selection on the paths that skip FUN_0809aa94; 3.4.k = 3.4.j + Beats knob = Beats + 1 (0 Detect, 1 Auto: -1 was unreachable on glass); 3.4.j = 3.4.i + detector job reset (first run after a boot) + Detect is opt in (Beats -> Detect); 3.4.i = 3.4.h + the Waveform tick collects a finished detection; 3.4.h = 3.4.g + auto tempo: retries, shows Detect.. / ~guess / Fail n, keeps the user's edits, re-detect (Beats -> Auto), clears on a new sample */
@@ -334,6 +334,13 @@ __attribute__((used)) const volatile uint32_t b2_expect_sum = 0xffffffffu;
  * PRECISERR, BFAR 0x2405FFF3 - while a plain load of it one instruction earlier is fine. JOE DIAG caught it on two
  * units (2026-10-16); why their exclusives take an error and the test unit's do not is not known.
  */
+void bkp_put(volatile uint32_t *at, uint32_t value)
+{
+    *at = value;
+    *(volatile uint32_t *)0xe000ef68u = (uint32_t)at;    /* DCCMVAC: write this cache line out to the SRAM */
+    __asm__ volatile("dsb\n isb" ::: "memory");
+}
+
 static uint8_t b2_step(uint8_t set, uint8_t clear)
 {
     uint32_t primask;
@@ -368,17 +375,28 @@ static int b2_paired(void)
                                     over - or one of them was, when an earlier boot died there. Either way no
                                     verdict: the loader's rewrite is what clears a stuck one. */
     } else if (mark != B2_MARK_SCANNING) {
+        uint32_t diag = 'h';
         bkp_put(B2_MARK, B2_MARK_SCANNING);
-        if (b2_ok() && B2_SUM_ON_UNIT == b2_expect_sum) {
-            uint32_t len = *(const volatile uint32_t *)(B2_BASE + 8u);    /* b2_ok has just range-checked it */
-            FLASH_CCR2 = FLASH_ECC;
-            for (int pass = 0; pass < B2_SCANS; pass++)
-                for (uint32_t a = B2_BASE; a < B2_BASE + len; a += 32u) {
-                    DCIMVAC = a;
-                    (void)*(const volatile uint32_t *)a;              /* any read of the word checks all 256 bits */
-                }
-            ok = !(FLASH_SR2 & FLASH_ECC);
+        if (b2_ok()) {
+            if (B2_SUM_ON_UNIT == b2_expect_sum) {
+                uint32_t len = *(const volatile uint32_t *)(B2_BASE + 8u);    /* b2_ok has just range-checked it */
+                FLASH_CCR2 = FLASH_ECC;
+                __asm__ volatile("dsb" ::: "memory");
+                for (int pass = 0; pass < B2_SCANS; pass++)
+                    for (uint32_t a = B2_BASE; a < B2_BASE + len; a += 32u) {
+                        DCIMVAC = a;
+                        __asm__ volatile("dsb" ::: "memory");
+                        (void)*(const volatile uint32_t *)a;              /* any read of the word checks all 256 bits */
+                    }
+                __asm__ volatile("dsb" ::: "memory");
+                uint32_t sr = FLASH_SR2 & FLASH_ECC;
+                ok = !sr;
+                diag = !sr ? 0u : (sr & (1u << 26)) ? 'E' : 'e';
+            } else {
+                diag = 's';
+            }
         }
+        bkp_put(B2_DIAG, diag);
         bkp_put(B2_MARK, 0);
     }
     b2_step(0, B2_SCANNING);

@@ -31,6 +31,7 @@
  * built first. No block: no strip, the page is stock. GUI task, except ps_key (app task: reads, and sets one byte
  * for the GUI task).
  */
+#include "genpage.h"
 #include <stdint.h>
 #include "strip.h"
 
@@ -50,8 +51,10 @@ typedef void (*key_fn)(uint8_t *app, const uint16_t *msg);
 #define fw_roll_move  ((touch_fn)FN(0x080bb570))
 #define fw_roll_up    ((touch_fn)FN(0x080bc580))
 #define fw_key        ((key_fn)FN(0x080a2e60))
+#define fw_roll_note  ((msg_fn)FN(0x080c130c))  /* the roll view's notifications, vtable 0x080f1658 slot 13 */
 
 uint8_t *master_block(void);                      /* master.c */
+int b2_live(void);                                /* cpu.c */
 void pf_set(uint8_t *roll, int mode);             /* pianofold.c: 0 off, 1 notes, 2 scale */
 int mp_back(void);                                /* macropage.c */
 int ks_key(unsigned key);                         /* keystrip.c: BACK / INFO on the Keys screen */
@@ -106,6 +109,7 @@ struct strip {
     strip_menu menu[MENUS];
     struct tap tap[BUTTONS];
 };
+_Static_assert(sizeof(struct strip) <= GEN_PAGE_OFFSET - STRIP_OFFSET, "the GEN page (genpage.h) has the part's tail");
 _Static_assert(sizeof(struct strip) <= 0x2c00, "master.c's EXTRA_BYTES gives the strip 0x2c00 (0x400 to songstrip)");
 _Static_assert(__builtin_offsetof(struct strip, copied) == 24 && __builtin_offsetof(struct strip, btn) == 28,
                "test_pianostrip.py reads these where they have always been");
@@ -250,6 +254,8 @@ void ps_tick(uint8_t *roll)
         p->fold = (uint8_t)f;
         strip_label(p->btn[B_FOLD], fold_names[f]);
     }
+    if (b2_live())
+        gen_tick_b2(master_block(), view);        /* the GEN page (genpage2.c) */
 }
 
 static void toggle(struct strip *p, uint8_t *view, int m)
@@ -268,8 +274,11 @@ int ps_msg(uint8_t *view, const uint16_t *msg)
     if (!p)
         return 0;
     unsigned type = msg[0], id = msg[6];
-    if (type == 2 && id == E_EDIT)
+    if (type == 2 && id == E_EDIT) {
         close_menus(p);                           /* EDIT opens its menu: ours close; stock goes on */
+        if (b2_live() && gen_open_b2(master_block(), view))
+            return 1;                             /* GEN: the page, not stock's menu */
+    }
     if (id < ID_FIRST || id > ID_LAST || (type != 1 && type != 2))
         return 0;
     uint32_t now = strip_now();
@@ -356,6 +365,8 @@ int ps_roll_up(uint8_t *roll, const void *pt, int a, int b)
 /* The app's key handler (bl FUN_080a2e60 @0x080a23cc). App task. */
 void ps_key(uint8_t *app, const uint16_t *msg)
 {
+    if (msg[0] == KEY_BACK && b2_live() && gen_back_b2(master_block()))
+        return;                                   /* the GEN page closes */
     struct strip *p = msg[0] == KEY_BACK ? on_screen(strip_now()) : 0;
     if (p && (any_open(p) || !p->view[VIEW_MENU + W_HIDDEN])) {
         p->close = 1;                             /* the GUI task does it on its next frame; the page stays */
@@ -367,3 +378,12 @@ void ps_key(uint8_t *app, const uint16_t *msg)
         return;
     fw_key(app, msg);
 }
+
+/* The roll view's notifications (vtable 0x080f1658 slot 13, stock FUN_080c130c): the knobs go to the GEN page while
+   it is up. */
+int ps_note(uint8_t *view, const uint16_t *msg)
+{
+    return b2_live() && gen_note_b2(master_block(), view, msg) ? 0 : fw_roll_note(view, msg);
+}
+
+const char ps_gen_label[] = "GEN";                /* the EDIT button's label (patches/master.py, literal 0x080c0880) */

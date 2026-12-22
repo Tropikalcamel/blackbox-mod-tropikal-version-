@@ -46,7 +46,7 @@ e = Emu(IMAGE, "out/cave.elf")
 uc = e.uc
 uc.mem_map(0x38800000, 0x1000)                      # backup SRAM: the scan mark and the loader's try count live here
 uc.mem_map(0x58024000, 0x1000)                      # RCC / PWR: bkp_enable switches the backup SRAM on
-MARK, TRIES_ID, TRIES_N, SCAN_MARK = 0x388003C8, 0x388003CC, 0x388003D0, 0x4E435332
+MARK, TRIES_ID, TRIES_N, DIAG, SCAN_MARK = 0x388003C8, 0x388003CC, 0x388003D0, 0x388003D4, 0x4E435332
 NAME_MARK = 0x4D414E32
 SCANNING = 8
 DCCMVAC = 0xE000EF68
@@ -212,7 +212,7 @@ def fresh(bank=payload, file=payload, chk=0, magic=MAGIC, found=1, mark=0xA5A5A5
     """A boot: this much in bank 2, this file on the card, the meter's state as given. Backup SRAM comes up as
     garbage unless told otherwise, as after a power-on."""
     global card
-    uc.mem_write(MARK, struct.pack("<3I", mark, *tries))
+    uc.mem_write(MARK, struct.pack("<4I", mark, *tries, 0xA5A5A5A5))
     cleaned.clear()
     reads.clear()
     card = Card()
@@ -854,6 +854,43 @@ check("...the loader has not looked yet (no card found): '!. '", readout().start
 fresh(file=None, mark=0)
 poll()
 check("...and paired: no '!', so nothing after it", not readout().startswith("!"), readout())
+check("...and a paired scan clears B2_DIAG to 0", word(DIAG) == 0, hex(word(DIAG)))
+
+# ---------------------------------------------------------------- SONG 0l2 regression: B2_DIAG + DSB + IRQ-masked flash_word
+if WRITES:
+    fresh(bank=b"", mark=0)
+    flash.word_error = 1024
+    poll()
+    check("SONG 0l2 - flash_word error latches 'w' in B2_DIAG and shows '!+1w '",
+          word(DIAG) == ord("w") and readout().startswith("!+1w "), (hex(word(DIAG)), readout()))
+    fresh(bank=b"", mark=0)
+    flash.erase_error = 0
+    poll()
+    check("SONG 0l2 - flash_erase error latches 'r' in B2_DIAG and shows '!+1r '",
+          word(DIAG) == ord("r") and readout().startswith("!+1r "), (hex(word(DIAG)), readout()))
+    for bit, ch, name in ((1 << 25, "e", "SNECCERR"), (1 << 26, "E", "DBECCERR")):
+        fresh(bank=payload, mark=0, claim=True)
+        def _inj(_uc, _a, _addr, _s, _v, _u, _b=bit):
+            flash.sr |= _b
+            sync(cr=False)
+        eh = uc.hook_add(UC_HOOK_MEM_READ, _inj, begin=B2 + 0x100, end=B2 + 0x103)
+        e.call("b2_live", count=400_000_000)
+        uc.hook_del(eh)
+        check(f"SONG 0l2 - {name} in b2_paired latches '{ch}' in B2_DIAG and shows '!.{ch} '",
+              word(DIAG) == ord(ch) and readout().startswith(f"!.{ch} "), (hex(word(DIAG)), readout()))
+
+import subprocess as _sp
+dis_paired = _sp.run(["arm-none-eabi-objdump", "-d", "out/cave.elf", "--disassemble=b2_paired"],
+                     capture_output=True, text=True).stdout
+lines_p = dis_paired.splitlines()
+dcimvac_idx = [i for i, l in enumerate(lines_p) if "#3932" in l or "#0xf5c" in l]
+check("SONG 0l2 - b2_paired emits dsb immediately after DCIMVAC",
+      len(dcimvac_idx) == 1 and any("dsb" in l for l in lines_p[dcimvac_idx[0] + 1 : dcimvac_idx[0] + 3]),
+      lines_p[dcimvac_idx[0] : dcimvac_idx[0] + 3] if dcimvac_idx else "no DCIMVAC")
+dis_fw = _sp.run(["arm-none-eabi-objdump", "-d", "out/cave.elf", "--disassemble=flash_word.part.0"],
+                 capture_output=True, text=True).stdout
+check("SONG 0l2 - flash_word brackets 8-word store with cpsid i and msr PRIMASK",
+      "cpsid" in dis_fw and "PRIMASK" in dis_fw.upper(), dis_fw[:240])
 
 print(f"\n{'writes enabled' if WRITES else 'read-only build'}: {fails} failed")
 sys.exit(1 if fails else 0)
