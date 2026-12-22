@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 #define GEN_PAGE_OFFSET  (0x56800u + 0x3f110u + 0x2940u)   /* the strip's part, after struct strip */
-#define GEN_PAGE_BYTES   0x2c0u                            /* to 0x2c00 */
+#define GEN_PAGE_BYTES   0x200u                            /* then mutui.h's 0xc0, to 0x2c00 */
 #define GEN_STEPS        64
 
 struct gen_page {

@@ -165,8 +165,8 @@ e.uc.mem_write(RECT, struct.pack("<iiii", 100 + 160, 200, 160, 40))   # as the l
 e.uc.mem_write(PANEL + 0x318 + 4, struct.pack("<iiii", 100, 157, 160, 40))  # VEL, placed before: its row's y = 157
 e.uc.mem_write(PANEL + 0x5F8 + 0x32, b"\x03")                        # the layout's anchor for it: right
 e.call("ratchet_place", PANEL + 0x5F8, RECT)
-check("REP placed from 18 px before the bar's middle (260 - 18 = 242), on VEL's y (157), same w, h",
-      placed == [(PANEL + 0x5F8, (242, 157, 160, 40))], placed)
+check("REP placed from 82 px before the bar's middle (260 - 82 = 178), on VEL's y (157), same w, h",
+      placed == [(PANEL + 0x5F8, (178, 157, 160, 40))], placed)
 check("... bottom-left like VEL (anchor 2), not right-aligned over PLAY", e.r8(PANEL + 0x5F8 + 0x32) == 2)
 check("... and the rect given back as it came (PLAY's placement reads it next)",
       struct.unpack("<iiii", bytes(e.uc.mem_read(RECT, 16))) == (260, 200, 160, 40))
@@ -186,8 +186,8 @@ for bx, by in ((0, 0), (0, 166)):                    # the bar where the view pu
     at = f"bar at y {by}"
     check(f"{at}: REP's text on VEL's and PLAY's line", rep[1] == vel[1] == play[1], (vel, rep, play))
     check(f"{at}: ... and inside the 16-px bar, where the screen shows it", by <= rep[1] < by + 16, rep)
-    check(f"{at}: ... between VEL (left) and PLAY (right), about the middle", vel[0] < rep[0] < bx + 160 < play[0] + play[2]
-          and abs(rep[0] + 18 - (bx + 160)) <= 12, (vel, rep, play))
+    check(f"{at}: ... between VEL (left) and PLAY (right), clear of MUT at 126 (mutui2.c)", vel[0] < rep[0] < bx + 160 < play[0] + play[2]
+          and vel[0] + 9 * 6 <= rep[0] and rep[0] + 6 * 6 <= bx + 126, (vel, rep, play))
     check(f"{at}: ... REP bottom-left like VEL, the panel's rect untouched",
           e.r8(REP_W + 0x32) == 2 and struct.unpack("<iiii", bytes(e.uc.mem_read(RECT, 16))) == (bx, by, 320, 16))
 

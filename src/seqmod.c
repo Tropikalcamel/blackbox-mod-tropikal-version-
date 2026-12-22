@@ -56,6 +56,7 @@
 #include "seqmod.h"
 #include "gen.h"
 #include "drum.h"
+#include "mut.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -439,6 +440,17 @@ void seqmod_ratchet_load(uint8_t *event, const void *element)
     int32_t v = 0;
     if (a && fw_parse_int(a, &v) == 0 && v >= 2)
         *(uint16_t *)(event + 0x14) = (uint16_t)(v > RATCHET_MAX ? RATCHET_MAX : v);
+    a = fw_find_attr(element, "mut");                /* MUT (mut.h): the raw halfword */
+    if (a && fw_parse_int(a, &v) == 0 && MUT_VALID(v))
+        *(uint16_t *)(event + MUT_FIELD) = (uint16_t)v;
+}
+
+/* MUT (mut.c): from seqmod_mut_thunk, at the note player's scale snap (bl 0x0806e960 @0x0805d2a4): frame = the
+   player's sp (the note's event copy at + 0x30), pitch = what it snaps. Returns the pitch to snap. */
+int seqmod_mut_pitch(const uint8_t *frame, int pitch)
+{
+    unsigned m = *(const uint16_t *)(frame + 0x30 + MUT_FIELD);
+    return m && b2_live() ? mut_pitch(m, pitch) : pitch;
 }
 
 /* Batch 7, Drum in the mode list (drum.h). The list is stock's registration of 0xb7 with a 4th name (patches/seqmod.py).

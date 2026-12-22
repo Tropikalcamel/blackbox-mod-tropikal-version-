@@ -34,3 +34,5 @@ test_pianoslice.py
 test_drumapp.py
 test_gen_live.py
 test_gen_live_entry.py
+test_mut.py
+test_mutui.py

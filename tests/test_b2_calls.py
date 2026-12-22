@@ -57,6 +57,8 @@ _G = {
     "ps_tick",
  "GEN (seqmod.c): `if (b2_live()) gen_*(master_block(), ...)` in the stand-in itself; gen.c returns first on mem == 0 "
  "(reviewed 2026-12-18)": "seqmod_gen_load seqmod_gen_save seqmod_defaults",
+ "MUT (seqmod.c): `m && b2_live() ? mut_pitch(m, pitch) : pitch` in the stand-in itself (reviewed 2026-12-22)":
+    "seqmod_mut_pitch",
 }
 ALLOW = {c: why for why, names in _G.items() for c in names.split()}
 

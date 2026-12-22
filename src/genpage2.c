@@ -16,6 +16,7 @@
 #include "gen.h"
 #include "gen_engine.h"
 #include "genpage.h"
+#include "mutui.h"
 #include "scales.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
@@ -1041,7 +1042,7 @@ static void show(struct gen_page *pg, uint8_t *view, int on)
 
 static struct gen_page *page(uint8_t *mem)
 {
-    struct gen_page *pg = (struct gen_page *)(void *)(mem + GEN_PAGE_OFFSET);
+    struct gen_page *pg = (struct gen_page *)(mem + GEN_PAGE_OFFSET);
     if (pg->magic != MAGIC) {
         pg->view = 0;
         pg->seq = 0;
@@ -1158,6 +1159,8 @@ int gen_note_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     if (drum_page_knob(mem, view, msg))                      /* batch 7: the drum view is up */
         return 1;
+    if (mut_ui_knob(mem, view, msg))
+        return 1;                                            /* MUT's box is open: knobs 3 and 4 */
     struct gen_page *pg = page(mem);
     unsigned k = *(const uint32_t *)(const void *)(msg + 6);         /* {0x32, tag, 0, knob, counts} */
     if (msg[0] != MSG_KNOB || pg->view != view || !pg->shown || k > 3)

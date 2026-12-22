@@ -125,7 +125,7 @@ void ratchet_show(uint8_t *panel, const struct event *e)
  * Its call at 0x080aab6e hands it the upper row's rect: (x + w/2, y + h - 43, w/2, 40), anchor 3 (top-right). On the
  * low bar only VEL and PLAY's row shows: VEL's rect is (x, y + 2, w/2, 40), anchor 2 (bottom-left), PLAY's the same
  * at x + w/2, anchor 4. So REP takes VEL's anchor and VEL's y (VEL is placed first: its rect is at its widget + 4)
- * and starts REP_LEFT pixels before the middle, so "REP: 8" sits about centred on their line. 0c.8 used anchor 1
+ * and starts REP_LEFT pixels before the middle, right of VEL (MUT 0b; before it "REP: 8" was centred). 0c.8 used anchor 1
  * (top-left of the upper row: above VEL and PLAY), 0c.9 anchor 2 in the upper row's rect (below the bar: gone).
  * The rect is given back as it came, since PLAY's placement after it reads the same x and its own y.
  */
@@ -135,7 +135,7 @@ typedef void (*place_fn)(uint8_t *widget, int32_t *rect);
 #define ANCHOR_BOTTOM_LEFT 2     /* VEL's */
 #define PANEL_VEL     0x318      /* VEL's readout: placed before ours */
 #define WIDGET_RECT   4          /* fw_place copies the rect {x, y, w, h} here */
-#define REP_LEFT      18         /* half of "REP: 8", about 6 characters of the small font */
+#define REP_LEFT      82         /* before the middle: MUT (mutui2.c) sits between REP and PLAY */
 
 void ratchet_place(uint8_t *widget, int32_t *rect)
 {

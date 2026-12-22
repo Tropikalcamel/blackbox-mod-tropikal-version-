@@ -7,6 +7,7 @@
  */
 #define STRIP_B2
 #include "pianostrip.h"
+#include "mutui.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -66,6 +67,7 @@ static void build(struct strip *p, uint8_t *view)
     struct rect above = {0, STRIP_H, PAGE_W, 182 - STRIP_H};   /* the roll's area above the strip */
     strip_buttons(view, p->btn, BUTTONS, ID_FIRST, names);     /* at the end of the list: under menus and panels */
     place(p, 0);
+    mut_ui_build((uint8_t *)p - STRIP_OFFSET, view);           /* before the boxes: they go over it */
     strip_box(view, p->menu[M_FOLD], fold_items, 3, ID_FOLD_OFF, above);
     strip_box(view, p->menu[M_CLEAR], clear_items, 2, ID_CLR_SEL, above);
     for (int i = 0; i < BUTTONS; i++)
@@ -91,10 +93,11 @@ int drum_page_clr(uint8_t *mem, int set);
 unsigned drum_page_lane(uint8_t *mem);
 void drum_page_clear(uint8_t *mem, int all);
 
-/* The Clear box has two owners: the strip's Clear (Sel / Seq) and the drum view's CLR (Pad n / All), whose strip is
-   hidden. Its two labels are set as it opens. */
+/* The Clear box has three owners: the strip's Clear (Sel / Seq), the drum view's CLR (Pad n / All), whose strip is
+   hidden, and MUT's two values (mutui2.c). Its two labels are set as it opens. */
 static void clear_labels(struct strip *p, const char *a, const char *b)
 {
+    mut_ui_give((uint8_t *)p - STRIP_OFFSET);
     strip_label(p->menu[M_CLEAR] + 0x34, a);
     strip_label(p->menu[M_CLEAR] + 0x34 + 0xa0, b);
 }
@@ -110,6 +113,23 @@ static void drum_clr(struct strip *p, uint8_t *mem, uint8_t *view)
         clear_labels(p, t, "All");
     }
     strip_box_show(p->menu[M_CLEAR], view + VIEW_EDIT, want);
+}
+
+/* MUT tapped on the Event bar: its box, the Clear box lent, opens or shuts; then MUT's readout and values */
+static void mut_tick(struct strip *p, uint8_t *mem, uint8_t *view)
+{
+    int asked = mut_ui_asked(mem);
+    if (asked) {
+        close_menus(p);
+        close_edit(view);
+    }
+    if (asked == 2) {
+        mut_ui_open(mem, p->menu[M_CLEAR]);
+        strip_box_show(p->menu[M_CLEAR], p->btn[B_CLEAR], 1);
+        strip_pressed(p->btn[B_CLEAR], 0);        /* not Clear's */
+    }
+    const struct gen_page *pg = (const struct gen_page *)(mem + GEN_PAGE_OFFSET);
+    mut_ui_tick(mem, view, !pg->shown, p->menu[M_CLEAR]);
 }
 
 void ps_tick_b2(uint8_t *mem, uint8_t *roll)
@@ -149,12 +169,14 @@ void ps_tick_b2(uint8_t *mem, uint8_t *roll)
     }
     int was = drum_page_up(mem);
     if (drum_page_tick(mem, view)) {              /* batch 7: a Drum sequence shows its own view (drumpage2.c), no GEN */
+        mut_ui_tick(mem, view, 0, p->menu[M_CLEAR]);          /* before the CLR box: a MUT box shuts */
         drum_clr(p, mem, view);
         return;
     }
     if (was)                                      /* Drum left with its box open: not to be the strip's Clear */
         strip_box_show(p->menu[M_CLEAR], view + VIEW_EDIT, 0);
     gen_tick_b2(mem, view);                       /* the GEN page (genpage2.c) */
+    mut_tick(p, mem, view);
 }
 
 /* ---- the buttons and boxes (batch 7: moved from pianostrip.c for room in bank 1) ---- */
@@ -229,6 +251,11 @@ int ps_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     }
     if (id < ID_FIRST || id > ID_LAST || (type != 1 && type != 2))
         return 0;
+    if ((id == ID_CLR_SEL || id == ID_CLR_SEQ) && mut_ui_lent(mem)) {
+        if (type == 2)
+            close_menus(p);                       /* a tap on MUT's box: done. Never a clear */
+        return 1;
+    }
     uint32_t now = strip_now();
     if (type == 1) {                              /* a press */
         if (id < ID_FIRST + BUTTONS)

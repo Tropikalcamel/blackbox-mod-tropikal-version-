@@ -9,7 +9,9 @@ What this cannot show, and the hardware has to: that stock's file calls behave f
 that the real controller takes the sequence from firmware as it took it over USB, and the timing (an erase is
 0.87 s on the test unit; here it is instant).
 """
+import os
 import struct
+import subprocess
 import sys
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
@@ -17,7 +19,11 @@ from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_AR
 
 from emu import BASE, DEPLOYED_BANK2, Emu
 
-IMAGE = "out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+fx2+munchi+master+fault+cave/BLACKBOX.bin"
+# both builds (MUT 0a): the plain one here, then the sequencer build (with seqmod) in a second run of this file
+SEQ_BUILD = os.environ.get("B2LOAD_SEQ") == "1"
+IMAGE = ("out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+munchi+master+fault+cave/BLACKBOX.bin" if SEQ_BUILD
+         else "out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+fx2+munchi+master+fault+cave/BLACKBOX.bin")
+print("image:", IMAGE)
 B2, LIMIT, SECTOR = 0x08100000, 0xE0000, 0x20000      # LIMIT: the end of sector 6, all the loader may ever look at or program
 PAY_LIMIT, CLAIM_AT, CLAIM = 0xC0000, 0xC0000, 0x43324242   # sectors 0-5 hold the payload; the claim is sector 6's first word
 FOREIGN = 0x40
@@ -893,4 +899,8 @@ check("SONG 0l2 - flash_word brackets 8-word store with cpsid i and msr PRIMASK"
       "cpsid" in dis_fw and "PRIMASK" in dis_fw.upper(), dis_fw[:240])
 
 print(f"\n{'writes enabled' if WRITES else 'read-only build'}: {fails} failed")
+if not SEQ_BUILD:                                   # the sequencer build next, its own process (a fresh emulator)
+    print("\n==== the sequencer build ====", flush=True)
+    rc = subprocess.run([sys.executable, __file__], env=dict(os.environ, B2LOAD_SEQ="1")).returncode
+    fails += rc != 0
 sys.exit(1 if fails else 0)

@@ -287,6 +287,25 @@ seqmod_arp_noteon_thunk:
  * event, the xml element in r4) becomes `bl seqmod_ratchet_load_thunk`: the note's ratchet attribute goes into the
  * event first, then the add, with r0 - r3 as they came and lr back to the loader.
  */
+/*
+ * MUT (mut.h): the note player's scale snap (@0x0805d2a4: `bl 0x0806e960`, r0 = the pattern's scale, r1 = the pitch
+ * to snap) becomes `bl seqmod_mut_thunk`. seqmod_mut_pitch(frame, pitch) gives the pitch (the note's alternative when
+ * its chance rolls), then on to the snap with r0, r2, r3 as they came. 4 words pushed: the frame stays 8-aligned; the
+ * player's frame is this sp + 16.
+ */
+    .global seqmod_mut_thunk
+    .thumb_func
+    .type seqmod_mut_thunk, %function
+seqmod_mut_thunk:
+    push    {r0, r2, r3, lr}
+    add     r0, sp, #16
+    bl      seqmod_mut_pitch
+    mov     r1, r0
+    pop     {r0, r2, r3, lr}
+    ldr     ip, =0x0806e961
+    bx      ip
+    .ltorg
+
     .global seqmod_ratchet_load_thunk
     .thumb_func
     .type seqmod_ratchet_load_thunk, %function

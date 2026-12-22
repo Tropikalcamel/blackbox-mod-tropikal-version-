@@ -47,14 +47,14 @@ def _boot_init(self, image, *a, **k):
 emu.Emu.__init__ = _boot_init
 
 PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
-if PAGE not in ("keys", "roll", "gen", "drum", "matrix"):
-    sys.exit("--page keys | roll | gen | drum")
+if PAGE not in ("keys", "roll", "gen", "drum", "mut", "matrix"):
+    sys.exit("--page keys | roll | gen | drum | mut")
 
 
 def setup(test, cut):
     """a test's own setup of a page (stock's real view, ours on it), run up to its first check of what a tap does"""
     src = open(test, encoding="utf-8").read()
-    if PAGE == "drum":                           # the mode list's hooks are in the sequencer build only
+    if PAGE in ("drum", "mut"):                  # the mode list's hooks are in the sequencer build only
         src = src.replace("+seqfix+fx2+", "+seqfix+seqmod+fx2+")
     gl = {"__name__": "preview"}
     with contextlib.redirect_stdout(io.StringIO()):
@@ -71,7 +71,7 @@ if PAGE == "keys":
     img = open(g["IMG"], "rb").read()
     e.call(0x080AB614, GUI + 0x280 + 0x3C, count=50_000_000)     # the root's title bar, built by its own constructor
     TITLE_TEXT = "Keys"
-elif PAGE in ("roll", "gen", "drum"):
+elif PAGE in ("roll", "gen", "drum", "mut"):
     # stock's piano roll view with the strip on it, as test_pianostrip.py builds it (constructor, first frame)
     g = setup("test_pianostrip.py", 'check("a later frame does not build again"')
     e, VIEW, GUI = g["e"], g["V"], 0x24100000
@@ -500,6 +500,61 @@ if __name__ == "__main__":
         PARAMS[0x86] = 64
         frame(31200)
         shot(f"preview/gen-rhy-64steps-{tag}.png", theme)
+        sys.exit(0)
+    if PAGE == "mut":
+        # MUT on the Event bar (mutui2.c; run with BANK2_NEW=1): stock's bar and readouts, bound to a note of ours. Its list
+        # and the edited layer stand in; taps go to stock's target search, knobs through the view's hook.
+        REG_CTX = struct.unpack_from("<I", img, 0x08097820 - 0x08040000)[0]
+        e.call(0x0808C158, REG_CTX, count=200_000_000)
+        SCR, CELL, PANEL = 0x70018000, 0x70019000, VIEW + 0x10D30
+        e.stub(0x08097CE8, lambda: e.ret(CELL))
+        e.stub(0x08093E9C, lambda: e.ret({0xC0: 0, 0x86: 16, 0x166: 1, 0x16B: 1}.get(e.arg(1), 0)))
+        for a in (0x0804C798, 0x080B5758):
+            e.stub(a)
+        e.uc.mem_write(SCR, struct.pack("<BBHIIIHHHH", 1, 50, 0x100, 0, 960, 7, 60, 100, 4, 0))
+        e.uc.mem_write(SCR + 0x40, struct.pack("<I", SCR) + bytes(12))
+        e.uc.mem_write(CELL + 0x18, struct.pack("<5I", SCR + 0x44, 1, 0, 0, SCR + 0x40))
+        e.uc.mem_write(VIEW + 0xB490, struct.pack("<IHH", 0, 0x00, 0))
+        t = [30000]
+        def frame():
+            t[0] += 100                                        # over 150 ms is a page left: its boxes shut
+            e.w32(g["TICKS"], t[0])
+            g["tick"]()
+        def tap(x, y):
+            e.uc.mem_write(SCR + 0x80, struct.pack("<3i", x, y, 0))
+            e.call(0x080AEB5E, VIEW, SCR + 0x80, SCR + 0x88, count=50_000_000)
+            w = e.r32(SCR + 0x88) & 0xFFFFFFFF
+            e.call(e.r32((e.r32(w) & 0xFFFFFFFF) + 16) & ~1, w, SCR + 0x80, count=50_000_000)
+            frame()
+        def knob(k, steps):
+            e.uc.mem_write(g["MSG"], struct.pack("<HHIIIi", 0x32, 0, 0x080CFBA4, 0, k, steps * 400) + bytes(8))
+            e.call(e.sym["ps_note"], VIEW, g["MSG"], count=50_000_000)
+            frame()
+        frame()
+        e.uc.mem_write(VIEW + 0xB81C + 0x96, b"\x01")          # the Event button down, the bar shown
+        e.uc.mem_write(VIEW + 0xB8B2, b"\x01")
+        e.call(0x080C0480, VIEW, 1)
+        e.call(0x080AB004, PANEL, SCR, count=50_000_000)
+        frame()
+        shot(f"preview/mut-1-off-{tag}.png", theme)
+        tap(170, 8)
+        knob(3, 3)
+        knob(2, -2)
+        shot(f"preview/mut-2-box-{tag}.png", theme)
+        if os.environ.get("WORDS"):                           # a drawing only: the box with words, in the 8 x 12 font
+            BOX = 0xC0000000 + 0x56800 + 0x3F110 + 28 + 4 * 0xB4 + 0x1310
+            for i, s in enumerate((b"Pitch +3", b"Chance 40%")):
+                e.uc.mem_write(SCR + 0x100, s + bytes(1))
+                e.call("strip2_label", BOX + 0x34 + 0xA0 * i, SCR + 0x100)
+            e.call("strip2_box_8x12", BOX, 2)
+            shot(f"preview/mut-2-words-{tag}.png", theme)
+            sys.exit(0)
+        tap(170, 8)
+        shot(f"preview/mut-3-set-{tag}.png", theme)
+        tap(170, 8)
+        knob(3, -15)
+        knob(2, 12)
+        shot(f"preview/mut-4-widest-{tag}.png", theme)
         sys.exit(0)
     if PAGE == "roll":
         e.w32(g["TICKS"], 30000)

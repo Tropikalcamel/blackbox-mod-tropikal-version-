@@ -1,6 +1,6 @@
 /*
  * Bank 2 half of ratchetui.c (moved for room in bank 1): ratchet_step2, the REP knob's change to the selected note's
- * ratchet count (see ratchetui.c). Called only when b2_live(); calls only the firmware, never the cave.
+ * ratchet count (see ratchetui.c), and the selected note itself for mutui2.c. Called only when b2_live(); calls only the firmware, never the cave.
  */
 #include <stdint.h>
 
@@ -70,34 +70,50 @@ typedef void (*knob_clear_fn)(uint8_t *knob);
 #define MSG_TAG          0x080cfba4u
 #define COUNTS_PER_STEP  400         /* encoder counts per detent, as the stock integer knobs use */
 
-void ratchet_step2(uint8_t *view, int steps)
+/* The selected note in the shown sequence's edited layer, 0 = none (mutui2.c uses it too: mutui.h). */
+struct event *roll_note2(const uint8_t *view, unsigned *layer)
 {
     uint32_t note = *(const uint32_t *)(view + VIEW_PANEL + PANEL_NOTE);
-    const struct ref *shown = (const struct ref *)(view + VIEW_SEQ);
-    unsigned id = shown->id;
+    unsigned id = ((const struct ref *)(view + VIEW_SEQ))->id;
     if (!note || (id & 0xff) >> 4 > 3 || (id & 0xf) > 4)
-        return;                                              /* no note, or not a sequence cell */
+        return 0;                                            /* no note, or not a sequence cell */
     struct ref ref = {0, (uint16_t)id, 0};
-    unsigned layer = fw_cell_param(fw_cell(APP, &ref, 0), PARAM_LAYER) & 0xff;
-    if (layer > 3)
-        return;
-    struct list *l = (struct list *)(fw_cell(APP, &ref, layer) + CELL_LIST);
+    *layer = fw_cell_param(fw_cell(APP, &ref, 0), PARAM_LAYER) & 0xff;
+    if (*layer > 3)
+        return 0;
+    const struct list *l = (const struct list *)(fw_cell(APP, &ref, *layer) + CELL_LIST);
+    if (!l->handles || !l->pool)
+        return 0;
     struct event *pool = *l->pool;
     for (uint32_t i = 0; i < l->count; i++) {
         struct event *e = &pool[l->handles[i] & 0x3fff];
-        if (e->id != note || e->type != 1)
-            continue;
-        int n = e->ratchet ? e->ratchet : 1;
-        n += steps;
-        n = n < 1 ? 1 : n > RATCHET_MAX ? RATCHET_MAX : n;
-        if (n == (e->ratchet ? e->ratchet : 1))
-            return;
-        e->ratchet = (uint16_t)(n > 1 ? n : 0);
-        uint32_t seq = (id & 0xf) | (id >> 8 & 0x1f) << 16 | (id >> 4 & 0xf) << 8;
-        fw_engine_event(ENGINE, seq, e, 0, layer);
-        struct msg m = {MSG_REFRESH, 0, MSG_TAG, (uint16_t)id, 0, 0, 0, 0};
-        fw_app_post(APP + APP_QUEUE, &m);
-        APP[APP_DIRTY] = 1;
-        return;
+        if (e->id == note && e->type == 1)
+            return e;
     }
+    return 0;
+}
+
+/* ... changed in place: to the engine by id, and one refresh, which re-binds the Event bar */
+void roll_note_send2(const uint8_t *view, const struct event *e, unsigned layer)
+{
+    unsigned id = ((const struct ref *)(view + VIEW_SEQ))->id;
+    uint32_t seq = (id & 0xf) | (id >> 8 & 0x1f) << 16 | (id >> 4 & 0xf) << 8;
+    fw_engine_event(ENGINE, seq, e, 0, layer);
+    struct msg m = {MSG_REFRESH, 0, MSG_TAG, (uint16_t)id, 0, 0, 0, 0};
+    fw_app_post(APP + APP_QUEUE, &m);
+    APP[APP_DIRTY] = 1;
+}
+
+void ratchet_step2(uint8_t *view, int steps)
+{
+    unsigned layer;
+    struct event *e = roll_note2(view, &layer);
+    if (!e)
+        return;
+    int was = e->ratchet ? e->ratchet : 1, n = was + steps;
+    n = n < 1 ? 1 : n > RATCHET_MAX ? RATCHET_MAX : n;
+    if (n == was)
+        return;
+    e->ratchet = (uint16_t)(n > 1 ? n : 0);
+    roll_note_send2(view, e, layer);
 }
