@@ -18,6 +18,8 @@ PATCHES = [
     # Macro 7 / 8 as sources macrox / macroy (macro.h, Roi 2026-12-09): the engine's global mod slot handler drops codes
     # above 0x18 at `lsls r3, r2, #16; bpl` (FUN_080519e0); the thunk gives 0x1e / 0x1f their objects (macro_thunk.S)
     (0x08051A86, bytes.fromhex("130418d5"), bw(0x08051A86, sym["macro_src_thunk"])),
+    # Macro Matrix XML load (macro.c -> macro2.c): FUN_08096ad8 FirstChildElement(doc_el, "session") after all <cell>s
+    hook(0x08097028, 0x08049EA4, "macro_xml_load_hook"),
     # the Macros page (macropage.c), inside the EQ view: the FX key on the EQ screen, the view's tick and notifications
     hook(0x080A32B2, 0x0809EAEC, "mp_fx"),
     (0x080F06BC, word(0x080AA88D), word(sym["mp_tick"] | 1)),

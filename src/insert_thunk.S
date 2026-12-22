@@ -64,6 +64,7 @@ insert_run_a:
     cbz     r1, 1f
     mov     r0, r4
     ldr     r1, [sp, #24 + 0x18]
+    movs    r2, #0
     bl      insert_process
 1:  pop     {r0, r1, r2, r3, r12, lr}
     ldrb.w  r3, [r4, #STAGE_A]
@@ -79,6 +80,7 @@ insert_run_b:
     cmp     r1, sl
     beq     1f
     mov     r0, r4
+    movs    r2, #1
     bl      insert_process
 1:  pop     {r0, r1, r2, r3, r12, lr}
     ldrb.w  r3, [r4, #STAGE_B]

@@ -103,6 +103,7 @@ normal 0x080944a2 bl fx2_defaults
 normal 0x080944b8 bl fx2_defaults_last
 normal 0x08094500 bl mix_cell_defaults
 normal 0x08094886 bl comp_defaults
+normal 0x08097028 bl macro_xml_load_hook
 normal 0x08098e72 bl munchi_list
 normal 0x0809a69c word duck_source_codes
 normal 0x0809ad86 bl cpu_name
@@ -358,6 +359,7 @@ seqmod 0x08094500 bl mix_cell_defaults
 seqmod 0x0809450c bl song_sec_defaults
 seqmod 0x08094886 bl comp_defaults
 seqmod 0x08095cb6 bl seqmod_ratchet_load_thunk
+seqmod 0x08097028 bl macro_xml_load_hook
 seqmod 0x08098456 bl ks_clr_gate
 seqmod 0x08098e72 bl munchi_list
 seqmod 0x0809a69c word duck_source_codes

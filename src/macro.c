@@ -47,3 +47,19 @@ void macro_defaults(void *store)
         fw_store_add(store, ab_id[i], 0);
     }
 }
+
+typedef const void *(*xml_child_fn)(const void *node, const char *name);
+#define fw_first_child ((xml_child_fn)(0x08049ea4u | 1u))
+int b2_live(void);
+uint8_t *master_block(void);
+
+/* Hook at 0x08097028 (FUN_08096ad8: FirstChildElement(doc_el, "session") after all <cell>s).
+   Runs only on Load Preset (cmd 0x22) or direct test calls (cmd 0), never on Pack (0x23) / Clean (0x24). */
+const void *macro_xml_load_hook(const void *doc_el, const char *name)
+{
+    const void *session = fw_first_child(doc_el, name);
+    uint8_t cmd = *(const volatile uint8_t *)(0x2401f508u + 0x14u);
+    if (session && (cmd == 0u || cmd == 0x22u) && b2_live())
+        macro_load_xml_b2(session, master_block());
+    return session;
+}

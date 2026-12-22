@@ -66,6 +66,16 @@ enum { C_NONE = 0, C_BAR = 1, C_BG = 2, C_TEXT = 3, C_PICK = 4, C_LIT = 5, C_DIM
 #define CELL_W        80
 #define CELL_H        70
 
+/* Macro Matrix popup geometry (bottom-up coordinates: y=0 bottom, y=220 below title bar) */
+#define MAT_W         248
+#define MAT_HDR_H     18
+#define MAT_ROW_H     22
+#define MAT_H         (MAT_HDR_H + MACRO_SLOTS * MAT_ROW_H + 6)
+#define MAT_X         ((320 - MAT_W) / 2)
+#define MAT_Y         ((220 - MAT_H) / 2)
+
+void strip_text_8x12(int x, int y, const char *s, int col, void *cv); /* strip2.c, bank 2 */
+
 /* crossfader geometry inside the strip */
 #define XF_X0         (CELL_W + 8)
 #define XF_X1         (3 * CELL_W - 8)
@@ -215,6 +225,94 @@ static void draw_still(const struct macro_state *s, void *cv)
     }
 }
 
+static void fmt_mat_row(char *buf, int row, const struct macro_slot *sl)
+{
+    /* 24 chars: "1: SEQ  1  CC 074   +65%" or "3: FX1     PAD  3   +80%" or "6: Off     ---        0%" */
+    for (int i = 0; i < 24; i++)
+        buf[i] = ' ';
+    buf[24] = '\0';
+    buf[0] = (char)('1' + row);
+    buf[1] = ':';
+
+    if (sl->dst == MACRO_DST_OFF) {
+        buf[3] = 'O'; buf[4] = 'f'; buf[5] = 'f';
+        buf[11] = '-'; buf[12] = '-'; buf[13] = '-';
+    } else if (sl->dst >= MACRO_DST_SEQ1 && sl->dst <= MACRO_DST_SEQ16) {
+        unsigned sq = sl->dst;
+        buf[3] = 'S'; buf[4] = 'E'; buf[5] = 'Q';
+        if (sq >= 10) buf[7] = (char)('0' + sq / 10);
+        buf[8] = (char)('0' + sq % 10);
+        unsigned cc = sl->num & 0x7fu;
+        buf[11] = 'C'; buf[12] = 'C';
+        buf[14] = (char)('0' + cc / 100);
+        buf[15] = (char)('0' + (cc / 10) % 10);
+        buf[16] = (char)('0' + cc % 10);
+    } else {
+        buf[3] = 'F'; buf[4] = 'X';
+        buf[5] = (sl->dst == MACRO_DST_FX2) ? '2' : '1';
+        unsigned pd = (sl->num & 15u) + 1u;
+        buf[11] = 'P'; buf[12] = 'A'; buf[13] = 'D';
+        if (pd >= 10) buf[15] = (char)('0' + pd / 10);
+        buf[16] = (char)('0' + pd % 10);
+    }
+
+    int pct = sl->amt / 10;
+    char tmp[8];
+    int n = 0;
+    if (pct > 0)
+        tmp[n++] = '+';
+    else if (pct < 0) {
+        tmp[n++] = '-';
+        pct = -pct;
+    }
+    if (pct >= 100) {
+        tmp[n++] = (char)('0' + (pct / 100) % 10);
+        tmp[n++] = (char)('0' + (pct / 10) % 10);
+        tmp[n++] = (char)('0' + pct % 10);
+    } else if (pct >= 10) {
+        tmp[n++] = (char)('0' + pct / 10);
+        tmp[n++] = (char)('0' + pct % 10);
+    } else {
+        tmp[n++] = (char)('0' + pct);
+    }
+    tmp[n++] = '%';
+    int start = 24 - n;
+    for (int i = 0; i < n; i++)
+        buf[start + i] = tmp[i];
+}
+
+static void draw_matrix(const struct macro_matrix *mm, void *cv)
+{
+    box(MAT_X, MAT_Y, MAT_W, MAT_H, C_BG, cv);
+    frame(MAT_X, MAT_Y, MAT_W, MAT_H, 2, C_LIT, cv);
+
+    /* Header at top of popup (bottom-up: MAT_Y + MAT_H - 2 - MAT_HDR_H) */
+    int hy = MAT_Y + MAT_H - 2 - MAT_HDR_H;
+    box(MAT_X + 2, hy, MAT_W - 4, MAT_HDR_H, C_BAR, cv);
+    box(MAT_X + 2, hy - 1, MAT_W - 4, 1, C_LIT, cv);
+    char hdr[10] = "MACRO 1";
+    hdr[6] = (char)('1' + (mm->mac & 7u));
+    strip_text_8x12(MAT_X + 10, hy + 3, hdr, C_LIT, cv);
+    strip_text_8x12(MAT_X + 82, hy + 3, "DST", C_DIM, cv);
+    strip_text_8x12(MAT_X + 138, hy + 3, "NUM", C_DIM, cv);
+    strip_text_8x12(MAT_X + 196, hy + 3, "AMT", C_DIM, cv);
+
+    for (int i = 0; i < MACRO_SLOTS; i++) {
+        int ry = hy - 1 - (i + 1) * MAT_ROW_H + 1;
+        int rx = MAT_X + 4, rw = MAT_W - 8, rh = MAT_ROW_H - 2;
+        const struct macro_slot *sl = &mm->slots[mm->mac & 7u][i];
+        int is_sel = (i == (int)mm->sel);
+        int bg = is_sel ? C_PICK : C_BAR;
+        int fg = is_sel ? C_BG : (sl->dst == MACRO_DST_OFF ? C_DIM : C_TEXT);
+        box(rx, ry, rw, rh, bg, cv);
+        char line[26];
+        fmt_mat_row(line, i, sl);
+        int tx = rx + (rw - 24 * 8) / 2;
+        int ty = ry + (rh - 12) / 2;
+        strip_text_8x12(tx, ty, line, fg, cv);
+    }
+}
+
 static void draw_live(const struct macro_state *s, void *cv)
 {
     for (int i = 0; i < MACROS; i++) {
@@ -244,6 +342,9 @@ static void draw_live(const struct macro_state *s, void *cv)
             big(k ? "B" : "A", AB_W / 2, HEAD_Y - 24 - 30 * k, C_TEXT, cv);
         }
     }
+    const struct macro_matrix *mm = (const struct macro_matrix *)((const uint8_t *)s - MACRO_OFFSET + MACRO_MAT_OFFSET);
+    if (mm->magic == MACRO_MAT_MAGIC && mm->open)
+        draw_matrix(mm, cv);
 }
 
 static struct macro_state *of(uint8_t *w)
@@ -270,6 +371,24 @@ static void mp_down(uint8_t *w, const int32_t *pt)
     struct macro_state *s = of(w);
     uint8_t *mem = mem_of(s);
     int x = pt[0], y = pt[1];
+    struct macro_matrix *mm = macro_matrix_of(mem);
+
+    if (mm && mm->open) {
+        if (x >= MAT_X && x < MAT_X + MAT_W && y >= MAT_Y && y < MAT_Y + MAT_H) {
+            int hy = MAT_Y + MAT_H - 2 - MAT_HDR_H;
+            if (y < hy - 1) {
+                int row = (hy - 2 - y) / MAT_ROW_H;
+                if (row >= 0 && row < MACRO_SLOTS) {
+                    mm->sel = (uint8_t)row;
+                    s->dirty = 1;
+                }
+            }
+        } else {
+            mm->open = 0;
+            s->dirty = 1;
+        }
+        return;
+    }
 
     if (s->list) {
         if (x < AB_W && y >= HEAD_Y - 61 && y < HEAD_Y) {
@@ -296,6 +415,11 @@ static void mp_down(uint8_t *w, const int32_t *pt)
     } else if (y >= MID_Y) {
         s->right = x >= 160;
         s->acc[0] = s->acc[1] = s->acc[2] = s->acc[3] = 0;
+        if (mm) {
+            int col = (x / CELL_W) & 1;
+            int bot = y < MID_Y + 1 + CELL_H;
+            mm->mac = (uint8_t)((s->right ? 4 : 0) + (bot ? 2 : 0) + col);
+        }
     } else if (y < STRIP_TOP) {
         if (x < CELL_W) {
             macro_grab(mem, 0);
@@ -450,15 +574,29 @@ int mp_fx_b2(uint8_t *mem, unsigned screen)
     return 1;
 }
 
-int mp_back_b2(uint8_t *mem)
+int mp_back_b2(uint8_t *mem, unsigned key)
 {
     struct macro_state *s = macro_state_of(mem);
     if (!up(s))
         return 0;
-    if (s->list)
+    struct macro_matrix *mm = macro_matrix_of(mem);
+    if (key == 0x0cu) {                                  /* INFO: toggle Macro Matrix popup */
+        if (mm) {
+            mm->open = !mm->open;
+            mm->acc[0] = mm->acc[1] = mm->acc[2] = mm->acc[3] = 0;
+            s->list = 0;
+            s->dirty = 1;
+        }
+        return 1;
+    }
+    if (mm && mm->open) {
+        mm->open = 0;
+        s->dirty = 1;
+    } else if (s->list) {
         s->list = 0;
-    else
+    } else {
         s->open = 0;
+    }
     return 1;
 }
 
@@ -468,11 +606,51 @@ int mp_note_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     unsigned k = msg[6];
     if (msg[0] != MSG_KNOB || s->view != view || !s->shown || k > 3)
         return 0;
+    struct macro_matrix *mm = macro_matrix_of(mem);
+    if (mm && mm->open) {
+        struct macro_slot *sl = &mm->slots[mm->mac & 7u][mm->sel & 7u];
+        int per = (k == 3) ? 100 : (k == 2 && sl->dst >= MACRO_DST_SEQ1 && sl->dst <= MACRO_DST_SEQ16) ? 150 : 400;
+        int acc = mm->acc[k] + (int16_t)msg[8], steps = acc / per;
+        mm->acc[k] = (int16_t)(acc - steps * per);
+        if (!steps)
+            return 1;
+        if (k == 0) {                                    /* Knob 1 (TL): Slot 1..8 */
+            int r = (int)mm->sel + steps;
+            mm->sel = (uint8_t)(r < 0 ? 0 : r >= MACRO_SLOTS ? MACRO_SLOTS - 1 : r);
+        } else if (k == 1) {                             /* Knob 2 (BL): DST */
+            int d = (int)sl->dst + steps;
+            sl->dst = (uint8_t)(d < 0 ? 0 : d >= MACRO_DST_COUNT ? MACRO_DST_COUNT - 1 : d);
+            if (sl->dst >= MACRO_DST_SEQ1 && sl->dst <= MACRO_DST_SEQ16) {
+                if (sl->num > 127) sl->num = 127;
+                if (sl->amt < 0) sl->amt = 0;            /* CC is unipolar positive (0..+100%) */
+            } else if (sl->dst == MACRO_DST_FX1 || sl->dst == MACRO_DST_FX2) {
+                if (sl->num > 15) sl->num = 15;
+            }
+            mm->cc_last[mm->mac & 7u][mm->sel & 7u] = -1;
+        } else if (k == 2) {                             /* Knob 3 (TR): NUM (CC 0..127 or PAD 0..15) */
+            if (sl->dst >= MACRO_DST_SEQ1 && sl->dst <= MACRO_DST_SEQ16) {
+                int n = (int)sl->num + steps;
+                sl->num = (uint8_t)(n < 0 ? 0 : n > 127 ? 127 : n);
+                mm->cc_last[mm->mac & 7u][mm->sel & 7u] = -1;
+            } else if (sl->dst == MACRO_DST_FX1 || sl->dst == MACRO_DST_FX2) {
+                int n = (int)sl->num + steps;
+                sl->num = (uint8_t)(n < 0 ? 0 : n > 15 ? 15 : n);
+            }
+        } else if (k == 3) {                             /* Knob 4 (BR): AMT (step 10 = 1%) */
+            int min_a = (sl->dst == MACRO_DST_FX1 || sl->dst == MACRO_DST_FX2) ? -MACRO_MAX : 0;
+            int a = (int)sl->amt + steps * 10;
+            sl->amt = (int16_t)(a < min_a ? min_a : a > MACRO_MAX ? MACRO_MAX : a);
+        }
+        s->dirty = 1;
+        return 1;
+    }
     int acc = s->acc[k] + (int16_t)msg[8], steps = acc / COUNTS;
     s->acc[k] = (int16_t)(acc - steps * COUNTS);
     if (steps) {
         int i = knob_macro[k] + (s->right ? 4 : 0), v = value(i) + steps;
         fw_set(MIX_CELL, val_id[i], v < MACRO_MIN ? MACRO_MIN : v > MACRO_MAX ? MACRO_MAX : v);
+        if (mm)
+            mm->mac = (uint8_t)i;
     }
     return 1;
 }

@@ -1,42 +1,32 @@
-BUILD-NOTE — SONG 0l2 (Bank 2 Flash/Cache Fix + B2_DIAG + PadMod Popup Fixes, on top of SONG 0l1)
-Date: 2026-12-16
+BUILD-NOTE — SONG 0n5 + Macro Matrix XML Save/Load (Option A)
+Date: 2026-12-22
 Compiler: ARM GCC 15.2.1 (PC build, BANK2_NEW=1)
 
-Images (in E:\bbox mod\BBox-seq-songmac\out\):
-- Normal:  out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+fx2+munchi+master+fault+cave/BLACKBOX.bin (785,259 B, sha256 143fb591b68e8237)
-- Seqmod:  out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+munchi+master+fault+cave/BLACKBOX.bin (785,259 B, sha256 5ff4a3bc4bb2b4dd)
-- Bank 2:  out/BBEXTRA.BIN (154,400 B, B2_ID 0x6e2617d6, sum 0x8b0e8c92)
+Images (in E:\bbox mod\BBox-seq-merge\out\):
+- Seqmod:  out/solo+slice+duck+chord+cond+filter+cpu+od+comp+seqfix+seqmod+fx2+munchi+master+fault+cave/BLACKBOX.bin (785,307 B, sha256 734adede5ae2e010)
+- Bank 2:  out/BBEXTRA.BIN (174,080 B, B2_ID 0x6430f6c8)
 
 Sizes (PC build, GCC 15.2.1):
-- Bank 1 (.cave): 56,563 / 56,712 B (149 B free; +4 B vs SONG 0l1's 56,559 B)
-- Bank 2: .b2head 16 B + .bank2 154,356 B = 154,372 B (BBEXTRA.BIN 154,400 B; +192 B vs SONG 0l1's 154,208 B)
-- SDRAM: DYN_END 0x4e010 (unchanged from SONG 0l1; 0 B added)
+- Bank 1 (.cave): 56,611 / 56,712 B (101 B free; +72 B vs SONG 0n5's 56,539 B)
+- Bank 2: .b2head 16 B + .bank2 174,052 B = 174,068 B (BBEXTRA.BIN 174,080 B; +384 B vs SONG 0n5's 173,696 B)
+- SDRAM: DYN_END 0x4e010 (unchanged; 0 B added)
 
 Save format:
-- Unchanged (stock preset.xml <modsource> entries; no sidecar changes).
+- <macromatrix><mslot m=".." s=".." d=".." n=".." a=".."/></macromatrix> inside <session> in preset.xml (omitted when all slots are Off). Stock 3.1.9 loads cleanly and drops <macromatrix> if re-saved.
 
 What changed:
-1. Bank 2 loader & verify fix (Option A — fixes "+2!" / Bank 2 rejected on unit):
-   - Fixed barrier() order ("dsb; isb", was reversed "isb; dsb").
-   - Masked IRQs (PRIMASK) strictly around the 8-word 256-bit flash write burst in flash_word().
-   - Invalidated D-cache over Bank 2 before erase/program and after program (dcache_inv), and added dsb immediately after DCIMVAC in b2_paired() and claimed().
-   - Added B2_DIAG at 0x388003d4 (backup SRAM): if Bank 2 fails to pair, Tools shows the failure code right after "!+N" (or "!.e"/"!.E"):
-       u = open/header/owned/unlock fail    r = flash erase error
-       w = body flash word write error      W = header word 0 write error
-       h = b2_ok() header/id/len mismatch   s = b2_paired() checksum mismatch
-       e = SNECCERR (1-bit ECC)             E = DBECCERR (2-bit ECC)
-2. PadMod 8x12 Popup fixes (Option 1 — all in Bank 2 except small padmod_note pass-through fix):
-   - Fixed Keys-after-PadMod infinite draw loop (widget list cycle on shared ks->box): PadMod tags box ID as PM_BOX_ID (0x823) and never zeroes ks->magic/ks->view; keystrip2 safely detaches and rebuilds only k->box when returning to Keys.
-   - Fixed MSG_MOD_SET (0x71) swapped halfwords in post_mod() (low 16 = signed val, high 16 = field_id).
-   - Fixed row tap handling: sets Menu::msg MENU_NO_HIDE flag (+0x1304 = 1) so taps reach padmod2_msg without hiding the popup.
-   - Moved MSG_KNOB (0x32) handling to padmod2_note (vtable 13) so knobs move slot/Source/Amount and are consumed (underlying pad knobs do not turn); closes popup on screen leave (0xd4) as well as 0xd3.
+1. Macro Matrix XML load (Option A):
+   - Hooked FUN_08096ad8 at 0x08097028 (FirstChildElement(doc_el, "session") after all <cell>s) -> macro_xml_load_hook (Bank 1 stand-in) -> macro_load_xml_b2 (Bank 2).
+   - Command-gated load via PresetMgr+0x14: runs on cmd 0x22 (Load Preset) / 0 (test); skips 0x23 (Pack) and 0x24 (Clean) so live matrix is never overwritten.
+   - Clears all 64 slots, resets cc_last to -1, moves fx_active_mask into fx_dirty_mask, then parses and clamps <mslot> entries.
+2. Command-gated save (savexml.c):
+   - Emits <macromatrix> only on cmd 0x20 (Save), 0x21 (Save As), or 0 (test); skips 0x15 (New Preset), 0x22 (legacy migration), 0x23 (Pack), 0x24 (Clean).
+3. Regression tests:
+   - Added test_macro_matrix_save.py (20/20 PASS); updated patch_targets.txt (521/521 PASS) and tests/test_b2_calls.py (1/1 PASS).
 
 What to check on the unit:
-1. Flash BOTH BLACKBOX.bin and BBEXTRA.BIN from SONG 0l2:
-   - After auto-flash & reboot, Tools should show "SONG 0l2" with NO "!" (Bank 2 live).
-   - If "!" still appears, note the exact code on Tools (e.g. "!+2w", "!+2r", "!+2e", "!+2s").
-2. Visit Keys screen first, then open any PadView page (e.g. Main Page 0, LFO Page 3, Env 2):
-   - Press INFO: centered 8x12 PadMod popup opens over knobs (no crash).
-   - Tap rows 1..3 and turn TL/TR (slot), BL (Source, all 24 incl. ENV2 & MAC1..MAC8), BR (Amount -100%..+100%); confirm underlying pad knobs do not move.
-   - Return directly to Keys while PadMod is open (or after closing): confirm Keys draws cleanly with no freeze/loop and ARP/Latch/U Scale/Chords still work.
-3. Save and reload preset; confirm <modsource> values persist cleanly.
+1. Copy BOTH BLACKBOX.bin and BBEXTRA.BIN to the SD card root and flash:
+   - Confirm Tools shows no "!" (Bank 2 paired).
+2. On Macros page -> INFO (Macro Matrix popup), assign a SEQ MIDI CC slot and an FX1/FX2 pad send slot (including a negative FX amount).
+3. Save preset -> load another preset (confirm matrix clears and FX sends restore) -> reload saved preset (confirm all matrix slots return and work for MIDI CC + FX1/FX2).
+4. Create a New Preset while a matrix is active: confirm the new preset starts with an empty matrix.

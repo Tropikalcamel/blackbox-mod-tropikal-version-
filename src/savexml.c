@@ -28,6 +28,10 @@
  * back still trips it: the stamp only moves when the next element starts.
  */
 #include <stdint.h>
+#include "macro.h"
+
+uint8_t *master_block(void); /* master.c */
+int b2_live(void);           /* cpu.c */
 
 #define FN(addr) ((addr) | 1u)
 
@@ -427,6 +431,11 @@ static void session(void *prn, uint8_t *d)
     open_el(prn, S_CELL);
     params(prn, GLOBAL(d));
     close_el(prn);
+    {
+        uint8_t cmd = *(const volatile uint8_t *)(0x2401f508u + 0x14u);
+        if ((cmd == 0u || cmd == 0x20u || cmd == 0x21u) && b2_live())
+            macro_save_xml_b2(prn, master_block());
+    }
     close_el(prn);
     close_el(prn);
 }

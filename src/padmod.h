@@ -18,8 +18,8 @@
 #define PADMOD_H
 #include <stdint.h>
 
-#define PADMOD_OFFSET    (0x56800u + 0x43e00u)   /* 0x200 B in seqpage's unused tail (DYN_END unchanged) */
-#define PADMOD_BYTES     0x200u
+#define PADMOD_OFFSET    (0x56800u + 0x43e00u)   /* 0x100 B in seqpage's unused tail (0x43f00..0x44100 = macro matrix; DYN_END unchanged) */
+#define PADMOD_BYTES     0x100u
 #define PADMOD_MAGIC     0x504d4f44u             /* "PMOD" */
 
 #define PM_SLOTS         3

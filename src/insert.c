@@ -18,6 +18,7 @@
  * UI (master.c): the "Insert:" row on a pad's Conf tab; INFO on that row opens the eight-knob screen for that pad.
  */
 #include "insert.h"
+#include "macro.h"
 
 #define FN(addr) ((addr) | 1u)
 typedef void (*register_list_fn)(void *table, int param, const char *label, const char *const *names, int count,
@@ -266,6 +267,12 @@ int insert_on(const uint8_t *pad)
 {
     if (meter_alive() || mix_buffer(pad))
         return 1;
+    uint8_t *mb = master_block();
+    if (mb) {
+        const struct macro_matrix *mm = (const struct macro_matrix *)(mb + MACRO_MAT_OFFSET);
+        if (mm->magic == MACRO_MAT_MAGIC && (((mm->fx_active_mask | mm->fx_dirty_mask) >> pad_index(pad)) & 1u))
+            return 1;
+    }
     struct ins_bank *b = bank();
     if (!b)
         return 0;
@@ -310,13 +317,18 @@ static void add_input(const struct ins_set *p, float *l, float *r, int n)
     }
 }
 
-/* insert_run_a / _b: the pad's voices are in `buf`, and it is the pad's own buffer. */
-void insert_process(const uint8_t *pad, void *buf)
+/* insert_run_a / _b: the pad's voices are in `buf`, and it is the pad's own buffer. cls: 0=Class A, 1=Class B. */
+void insert_process(uint8_t *pad, void *buf, int cls)
 {
+    unsigned q = pad_index(pad);
+    if (b2_live()) {
+        uint8_t *mb = master_block();
+        if (mb)
+            macro_fx_apply_b2(mb, pad, q, cls);
+    }
     struct ins_bank *b = bank();
     if (!b || !buf)
         return;
-    unsigned q = pad_index(pad);
     const struct ins_set *p = &b->set[q];
     if (p->type == INS_OFF && p->input == IN_OFF)
         return;
