@@ -47,11 +47,15 @@ typedef void (*list_add_fn)(void *list, unsigned param, int val);
 #define VIEW_KNOBS    0xa5e8u
 #define VIEW_CELL     0xd814u
 #define VIEW_PAGE     0xf6ccu
-#define VIEW_LIST_HID 0xd80u       /* 1 = list widget hidden (knob grid visible) */
-#define VIEW_KNOB_HID 0xa618u      /* 1 = knob grid hidden (list widget visible) */
-#define VIEW_TAB1     0x10598u     /* bar 1 tab 1 (Pos / LFO on LXR) */
-#define VIEW_TAB2     0x10638u     /* bar 1 tab 2 (LFO / FX on LXR) */
-#define VIEW_TAB3     0x106d8u     /* bar 1 tab 3 (FX / LXR on LXR) */
+#define VIEW_BAR1     0xfa48u      /* tab bar 1, the one lfo_tabs always shows */
+#define VIEW_TAB(i)   (0x104f8u + (i) * 0xa0u)   /* bar 1's buttons: Main Pos LFO FX Conf; 5 is built by stock, never used */
+#define TAB_FX        3u
+#define TAB_LXR       5u
+#define TABS          6u
+#define ID_TAB0       0x12fu       /* stock's tab ids 0x12f..0x133 (pages 0..4); PadView::msg turns them into 0x12e */
+#define ID_TAB_FX     (ID_TAB0 + TAB_FX)
+#define ID_TAB_LXR    (ID_TAB0 + TAB_LXR)
+#define MSG_PAGE      0x12eu
 #define BTN_ID        0x14u
 #define KNOB_BASE     0x40u
 #define KNOB_STRIDE   0x3d0u
@@ -100,7 +104,25 @@ static void build_ui(struct env2_state *s, uint8_t *view)
         fw_set_rect(b, rects[i]);
         fw_set_hidden(b, 1);
     }
+    uint8_t *t = view + VIEW_TAB(TAB_LXR);
+    *(int32_t *)(t + BTN_ID) = (int32_t)ID_TAB_LXR;
+    fw_set_text(t, "LXR");
+    fw_add_child(view + VIEW_BAR1, t);
+    fw_set_hidden(t, 1);
     s->ui_built = 1;
+}
+
+/* LXR pads: Main Pos LFO FX Conf LXR. Stock treats pages 0, 2 and 3 as knob pages and 1 and 4 as lists (0x080b886c,
+ * 0x080b8898, 0x080b91cc, 0x080b929a), so the tabs keep stock's pages and LXR shares page 3 with FX (ui_lxr_tab). */
+static void tabs_layout(uint8_t *view, int is_lxr)
+{
+    int n = is_lxr ? (int)TABS : (int)TABS - 1;
+    for (int i = 0; i < n; i++) {
+        int32_t x = 320 * i / n;
+        int32_t r[4] = {x, 0, 320 * (i + 1) / n - x - 1, 38};
+        fw_set_rect(view + VIEW_TAB((uint32_t)i), r);
+    }
+    fw_set_hidden(view + VIEW_TAB(TAB_LXR), !is_lxr);
 }
 
 static struct lxr_state *lxr_of(uint8_t *mem)
@@ -164,43 +186,28 @@ void env2_ui_tick_b2(struct env2_state *s, uint8_t *view)
     uint8_t *mem = (uint8_t *)s - ENV2_OFFSET;
     int is_lxr = is_pad && DYN_LXR_VOICE(mem)[p] != 0u;
 
-    /* Update bar 1 tab labels when switching between LXR (Main|LFO|FX|LXR|Conf) and stock (Main|Pos|LFO|FX|Conf).
-     * Also re-assert "LXR" if stock's lfo_tabs overwrote VIEW_TAB3 back to "FX". */
-    if (is_pad && ((uint8_t)is_lxr != s->ui_lxr_on || (is_lxr && view[VIEW_TAB3 + 0x65u] != 'L'))) {
-        int changed = ((uint8_t)is_lxr != s->ui_lxr_on);
+    if (is_pad && (uint8_t)is_lxr != s->ui_lxr_on) {
         s->ui_lxr_on = (uint8_t)is_lxr;
-        if (is_lxr) {
-            fw_set_text(view + VIEW_TAB1, "LFO");
-            fw_set_text(view + VIEW_TAB2, "FX");
-            fw_set_text(view + VIEW_TAB3, "LXR");
-        } else {
-            fw_set_text(view + VIEW_TAB1, "Pos");
-            fw_set_text(view + VIEW_TAB2, "LFO");
-            fw_set_text(view + VIEW_TAB3, mode == 3 ? (const char *)0x080cf748 : "FX");
-        }
-        if (changed)
-            fw_pad_refresh(view);
+        tabs_layout(view, is_lxr);
+        fw_set_lit(view + VIEW_TAB(TAB_FX), page == 3);
+        fw_pad_refresh(view);
+    }
+    if (is_lxr) {                                /* stock lights the page's own tab: move it off FX (no redraw if unchanged) */
+        fw_set_lit(view + VIEW_TAB(TAB_FX), page == 3 && !s->ui_lxr_tab);
+        fw_set_lit(view + VIEW_TAB(TAB_LXR), page == 3 && s->ui_lxr_tab);
     }
 
-    /* On LXR pads, Page 1 is LFO (8-knob grid, not stock's Pos list) */
-    if (is_lxr && page == 1) {
-        view[VIEW_LIST_HID] = 1;
-        view[VIEW_KNOB_HID] = 0;
-    }
-
-    /* 1 = Env2 (p0), 2 = LFO (p2, or p1 on LXR), 3 = FX (p3, or p2 on LXR), 4 = LXR (p3 on LXR) */
+    /* 1 = Env2 (p0), 2 = LFO (p2), 3 = FX (p3), 4 = the LXR tab (p3) */
     int eligible = 0;
     if (is_pad) {
         if (page == 0 && (mode == 0 || mode == 3 || mode == 4))
             eligible = 1;
-        else if (is_lxr) {
-            if (page == 1)      eligible = 2;
-            else if (page == 2) eligible = 3;
-            else if (page == 3) eligible = 4;
-        } else {
-            if (page == 2 && mode != 3)      eligible = 2;
-            else if (page == 3 && mode != 3) eligible = 3;
-        }
+        else if (page == 3 && is_lxr && s->ui_lxr_tab)
+            eligible = 4;
+        else if (page == 2 && mode != 3)
+            eligible = 2;
+        else if (page == 3 && mode != 3)
+            eligible = 3;
     }
 
     if (eligible != (int)s->ui_eligible || p != s->ui_pad) {
@@ -304,7 +311,8 @@ static void post_pad_param(uint8_t *view, void *store, uint16_t ref_id, unsigned
 /* Called from chop_pages_b2 (0x080b8956):
  * - Page 0: when Env 2 is active, replace Env 1's four ADSR entries.
  * - Page 2 (LFO, non-Granular): LFO 1 (Waveform, Rate, Depth + hidden slot 3) + LFO 2 or LFO 3.
- * - Page 3 (FX, non-Granular): Insert FX knobs for the pad's active Insert type. */
+ * - Page 3 (FX, non-Granular): Insert FX knobs for the pad's active Insert type.
+ * - Page 3 on an LXR pad with the LXR tab open: the LXR knobs. */
 static int cell_pad_q(const void *cell)
 {
     uint32_t a = (uint32_t)cell;
@@ -327,10 +335,10 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
     int is_lxr = (q >= 0 && q < 16 && DYN_LXR_VOICE(mem)[q] != 0u);
     int eff_page = page;
     if (is_lxr) {
-        if (page == 1)      eff_page = 2;  /* LFO tab */
-        else if (page == 2) eff_page = 3;  /* FX tab */
-        else if (page == 3) eff_page = 4;  /* LXR tab */
-        else if (page == 4) eff_page = 5;  /* Conf tab (hide Poly Mode 0xa0) */
+        if (page == 3 && s->magic == ENV2_MAGIC && s->ui_lxr_tab)
+            eff_page = 4;                  /* LXR tab */
+        else if (page == 4)
+            eff_page = 5;                  /* Conf tab (hide Poly Mode 0xa0) */
     }
     if (eff_page == 0) {
         if (s->magic != ENV2_MAGIC || !s->ui_env2 || s->ui_eligible != 1)
@@ -373,8 +381,9 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
             for (unsigned k = 0; k < 7u; k++)
                 fw_list_add(list, P_INS_TR + k, fw_setting(cell, P_INS_TR + k));
         } else if (type == 5) {
-            for (unsigned k = 0; k < 5u; k++)
-                fw_list_add(list, P_INS_LD_MODEL + k, fw_setting(cell, P_INS_LD_MODEL + k));
+            fw_list_add(list, P_INS_LD_MODEL, fw_setting(cell, P_INS_LD_MODEL));
+            for (unsigned k = 0; k < 4u; k++)
+                fw_list_add(list, P_INS_LD_DRIVE + k, fw_setting(cell, P_INS_LD_DRIVE + k));
             fw_list_add(list, P_INS_RATE + 5u, fw_setting(cell, P_INS_RATE + 5u));
         } else if (type == 6) {
             fw_list_add(list, P_INS_RM_WAVE, fw_setting(cell, P_INS_RM_WAVE));
@@ -450,20 +459,27 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
 
 int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
 {
-    /* On LXR Page 1 (LFO tab), block stock PadView::msg's 0x14e -> sync_vis (0x080b8898),
-     * which otherwise hides the knob grid (0xa618=1) and shows the Pos list (0xd80=0) on every knob touch/turn! */
-    if (msg[0] == 0x14eu && *(const int32_t *)(view + VIEW_PAGE) == 1) {
-        uint16_t ref_id = *(const uint16_t *)(view + VIEW_CELL);
-        unsigned row = (ref_id >> 4) & 0xfu, col = ref_id & 0xfu;
-        uint8_t *mem = (uint8_t *)s - ENV2_OFFSET;
-        if ((ref_id >> 8) == 0u && row < 4u && col < 4u && DYN_LXR_VOICE(mem)[row * 4u + col] != 0u) {
-            view[VIEW_LIST_HID] = 1;
-            view[VIEW_KNOB_HID] = 0;
-            uint16_t pid = ((uint16_t (*)(uint8_t *))FN(0x080a82acu))(view + VIEW_KNOBS);
-            uint32_t can = (pid == 0x09u || pid == 0x0au || pid == 0x0bu || pid == 0x1aau || pid == 0x1aeu) ? 1u : 0u;
-            uint32_t m[6] = { 0x152u, 0x080cfba4u, ref_id, can, 0u, 0u };
-            fw_post(view, m);
+    if (msg[0] == 1u || msg[0] == 2u) {
+        unsigned tab = msg[6];
+        int page = *(const int32_t *)(view + VIEW_PAGE);
+        if (tab == ID_TAB_LXR) {                 /* press swallowed too: stock would post the id to the app as a message */
+            if (msg[0] == 2u && s->ui_lxr_on) {
+                s->ui_lxr_tab = 1;
+                if (page == 3) {
+                    fw_pad_refresh(view);
+                } else {
+                    uint32_t m[6] = { MSG_PAGE, 0x080cfba4u, *(const uint16_t *)(view + VIEW_CELL), 3u, 0u, 0u };
+                    fw_post(view, m);
+                }
+            }
             return 1;
+        }
+        if (msg[0] == 2u && tab >= ID_TAB0 && tab < ID_TAB_LXR && s->ui_lxr_tab) {
+            s->ui_lxr_tab = 0;
+            if (tab == ID_TAB_FX && page == 3 && s->ui_lxr_on) {
+                fw_pad_refresh(view);            /* already on stock's page 3: only the knobs change */
+                return 1;
+            }
         }
     }
     if (s->ui_eligible != 1 && s->ui_eligible != 2 && s->ui_eligible != 4)
@@ -537,10 +553,6 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
                 int cur = fw_setting(store, P_LFO_BEAT) != 0;
                 post_pad_param(view, (void *)store, ref_id, P_LFO_BEAT, !cur);
                 fw_pad_refresh(view);
-                if (*(const int32_t *)(view + VIEW_PAGE) == 1) {
-                    view[VIEW_LIST_HID] = 1;
-                    view[VIEW_KNOB_HID] = 0;
-                }
                 apply_layout(s, view, 2);
             } else if (id == ID_LOOP) {   /* Trig */
                 int cur = fw_setting(store, P_LFO_TRIG) != 0;
@@ -548,18 +560,10 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
             } else if (id == ID_ENV2) {   /* LFO 2 */
                 s->ui_lfo3 = 0;
                 fw_pad_refresh(view);
-                if (*(const int32_t *)(view + VIEW_PAGE) == 1) {
-                    view[VIEW_LIST_HID] = 1;
-                    view[VIEW_KNOB_HID] = 0;
-                }
                 apply_layout(s, view, 2);
             } else if (id == ID_ENV1) {   /* LFO 3 */
                 s->ui_lfo3 = 1;
                 fw_pad_refresh(view);
-                if (*(const int32_t *)(view + VIEW_PAGE) == 1) {
-                    view[VIEW_LIST_HID] = 1;
-                    view[VIEW_KNOB_HID] = 0;
-                }
                 apply_layout(s, view, 2);
             }
         } else if (s->ui_eligible == 4) {

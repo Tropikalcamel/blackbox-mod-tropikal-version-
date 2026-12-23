@@ -15,3 +15,9 @@ test_bank2.py
 test_b2load.py
 test_scales.py
 test_scl_parse.py
+# LXR pads: engine, and the six tabs with real knob turns
+test_lxr.py
+test_lxr_tabs.py
+# LXR 0j: pads without a sample, and setting numbers the engine acts on
+test_lxr_nosample.py
+test_engine_ids.py

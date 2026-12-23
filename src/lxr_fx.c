@@ -328,8 +328,25 @@ void lxr_fx_register_b2(void *table)
     fw_fx_reg_num(table,  P_INS_RM_FREQ,  FX_TYPE_PCT, "Freq:",   0, 1000, "insrmfreq");
 }
 
+/* LFO 1 on a pad without a sample. Stock gives its settings (8..0xd) to cell type 3 (a pad with a sample, 0x08093fdc)
+   but not to type 0x4c (a pad without one, 0x08094242), and fw_set drops a setting the store does not have: on an LXR
+   pad every LFO 1 knob read back 0. Same values as stock's; both types end in the call we hang on (0x0809423c), type 3
+   with the settings already there. */
+static void lfo1_defaults(void *store)
+{
+    static const uint16_t first[6][2] = {{0x08, 0}, {0x09, 100}, {0x0b, 1000}, {0x0d, 0}, {0x0c, 0}, {0x0a, 0}};
+    const uint8_t *e = *(const uint8_t *const *)((const uint8_t *)store + 4);
+    unsigned n = *(const uint16_t *)((const uint8_t *)store + 0xa);
+    for (unsigned i = 0; e && i < n; i++)
+        if (*(const uint16_t *)(e + 8u * i) == first[0][0])
+            return;
+    for (unsigned i = 0; i < 6; i++)
+        fw_fx_store_add(store, first[i][0], first[i][1]);
+}
+
 void lxr_fx_defaults_b2(void *store)
 {
+    lfo1_defaults(store);
     fw_fx_store_add(store, P_INS_LD_MODEL, LXR_DRV_TUBE);
     fw_fx_store_add(store, P_INS_LD_DRIVE, 400);
     fw_fx_store_add(store, P_INS_LD_COLOR, 500);

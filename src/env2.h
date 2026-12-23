@@ -67,7 +67,7 @@ struct env2_state {
     uint8_t ui_open;               /* 1 when Sync|Loop|Env 2|Env 1 strip is open */
     uint8_t ui_env2;               /* 1 when knobs 4..7 show Env 2, 0 = Env 1 */
     uint8_t ui_pad;                /* last pad index shown */
-    uint8_t ui_eligible;           /* 0=none, 1=Env2(p0), 2=LFO(p2), 3=FX(p3) */
+    uint8_t ui_eligible;           /* 0=none, 1=Env2(p0), 2=LFO(p2), 3=FX(p3), 4=LXR tab (p3 + ui_lxr_tab) */
     uint8_t ui_lfo3;               /* 0=LFO 2, 1=LFO 3 on Page 2 */
     uint8_t ui_ins_type;           /* last P_INS value seen on Page 3 (FX) */
     struct env2_cfg cfg[ENV2_PADS];
@@ -75,6 +75,7 @@ struct env2_state {
     uint8_t btns[5][ENV2_BTN_SZ];  /* 0 = '...', 1..4 = Sync, Loop, Env 2, Env 1 */
     uint8_t ui_lxr_p2;             /* 0=LXR Page 1 (8 knobs), 1=LXR Page 2 (6 knobs) */
     uint8_t ui_lxr_on;             /* 1 if last PadView pad was in LXR mode */
+    uint8_t ui_lxr_tab;            /* LXR pads, stock page 3: 1 = the LXR tab (sixth), 0 = FX */
 };
 
 /* Bank 1 entry points */

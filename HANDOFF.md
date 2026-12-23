@@ -1,5 +1,26 @@
 # BBox-lxr (`lxr-synth`) Handoff
 
+## LXR 0j (2026-12-23, committed on `lxr-synth`, includes 0i; UNIT-TESTED by Roi 2026-12-23: all working) - READ FIRST
+- **LFO 1 bug (unit test 1):** its knobs snapped back to 0 because a pad without a sample (cell type 0x4C, every LXR pad) has no LFO 1 settings in stock, and stock ignores a set on a missing setting. Fix: `lfo1_defaults()` in `src/lxr_fx.c` (bank 2) adds stock's six defaults. Test: `test_lxr_nosample.py`.
+- **MIDI leak on Tube (Roi, unit):** the drive's Model was setting 0xAF. The audio engine reads 0xAF as "the pad live MIDI plays", so Tube (0) also sent notes to pad 1. Roi chose new numbers: Model 0xA9, Ring Mod Wave 0xAA, Freq 0xA5 (`src/lxr_fx.h`): no-ops in the engine and both pad classes, registered by none of the 28 branch builds whose registration ran (BBox-seq-0m3 would not run). Tests: `test_engine_ids.py`, `test_param_ids.py`. My first pick (0x19E, 0x1A2, 0x1A4) hit Prism's block, written as base + k in `master.c`; `test_param_ids.py` caught it. No number above 0x10C is free any more.
+- **Save format:** settings are saved by name, so names and old projects are unchanged. Pads without a sample now also save LFO 1's six settings; stock knows the names. No new RAM; sample pads still 109 of 112 settings, pads without one 93.
+- **PC build (GCC 15.2.1):** `.cave` 56,023 (689 free), `.bank2` 309,394, `BBEXTRA.BIN` 309,440, B2_ID 0xed87ade3, `BLACKBOX.bin` 784,719 (sha256 07819a36daa301dd...). No new hooks.
+- **Tests:** full run 67 of 89 pass; the 22 failures are the same as on 0h and 0i. Test pair: `E:\bbox mod\flash-lxr-0j`.
+- **Found, not changed:** Clip with Colour up keeps a steady tone (about 760 to 1,400 Hz) after the sound ends. Drive's settings refresh about 23 times a second, so an LFO on Drive moves in steps. LXR settings 0xE0 and 0xEC are engine numbers too, but are never sent to the engine by the setter.
+- **Found, not changed:** `env2_defaults` (`src/env2.c`) runs twice on a project load and adds its Env 2 to Cutoff route each time. A pad with 12 routes of its own came back with 10 (emulator).
+- **Open:** hide the dead Pos tab on LXR pads (mock-up shown, not answered).
+
+## LXR 0i (2026-12-23, never committed alone, part of 0j; test folder `E:\bbox mod\flash-lxr-0i`; on the unit LFO 1's knobs reset and Tube leaked MIDI)
+- **Why:** stock PadView treats only pages 0, 2, 3 as knob pages; 1 and 4 are lists. 0h had the LFO on page 1, 0h.1 had FX there. The exact failing spot on the unit is not proven.
+- **What:** LXR pads show Main, Pos, LFO, FX, Conf, LXR. Stock's five tabs keep their pages; LXR is a sixth button on stock page 3 plus `env2_state.ui_lxr_tab`. All page 1 workarounds removed (`env2_ui.c`, `padmod2.c`, `master.c`). Pos has no effect on an LXR pad (Roi's choice).
+- **PC build (GCC 15.2.1):** `.cave` 56,031 (681 free), `.bank2` 309,298, `BBEXTRA.BIN` 309,344, B2_ID 0x4c1579d4, `BLACKBOX.bin` 784,727 (sha256 094c310f06c40ff3...). No new hooks; 1 byte in `env2_state`; `DYN_END` and save format unchanged.
+- **Tests:** `test_lxr_tabs.py` (new, real stock view and knob turns) all pass. Full run: 65 of 87 suites pass; the other 22 fail the same way on 0h (8 have no numpy or host gcc on this PC; the rest are old and not looked into).
+- **Not covered by tests:** the real GUI / app tasks, fast knob turns, models other than Drum 1, the Beat / Trig / LFO 3 buttons, the unit.
+- **Next:** on the unit check LFO knobs, LFO 1/2/3 on an LXR sound, tab order, and that sample pads are unchanged. Commit only on Roi's go.
+- **Unit test 1 (Roi, 2026-12-23):** LFO 2 and 3 work on LXR pads. LFO 1 "does not" (not yet known whether its knobs or its modulation). Roi finds the dead Pos tab odd.
+- **LFO 1 trace (emulator only):** matrix source 4, the settings store and the real LXR audio path all work; rate curve and beat table equal stock's (0x08060538, 0x080EC9F4). Defaults are slow: Saw at 0.16 Hz, and Beat starts at 32 beats; with Trig on at the default rate the value stays near -1. No code changed yet.
+- Everything below describes 0h.
+
 ## State
 - **Worktree:** `E:\bbox mod\BBox-lxr` (branch `lxr-synth`, local commit on top of `c14ca90` / `LXR 0g.5`)
 - **Latest staged build:** `LXR 0h`, `B2_ID 0x80217c47` (PC build, ARM GCC 15.2.1; staged in `E:\bbox mod\flash-lxr-0h\`)

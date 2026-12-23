@@ -112,8 +112,8 @@ check("Release reaches IDLE (stage 0, level 0.0)", st == 0 and lvl == 0.0, (st, 
 
 # 5. PadView UI regression test: P_MODE=0x8b (0=Sample -> eligible, 1=Clip -> ineligible) + '...' click
 VIEW = 0xC0100000
-e.uc.mem_map(VIEW, 0x10000)
-e.uc.mem_write(VIEW, bytes(0x10000))
+e.uc.mem_map(VIEW, 0x12000)   # the whole view: the sixth tab button is at + 0x10818
+e.uc.mem_write(VIEW, bytes(0x12000))
 # Stub UI calls so env2_ui_tick_b2 / env2_ui_msg_b2 run cleanly in isolation
 for addr in (0x080A3D34, 0x080AEC44, 0x080AEC90, 0x080A3758, 0x080AE586, 0x080A3DEC, 0x080C3B98, 0x080A3E00, 0x080A93FC, 0x080A8678, 0x080AED14, 0x08093ECC, 0x080B892C):
     e.stub(addr, lambda: None)

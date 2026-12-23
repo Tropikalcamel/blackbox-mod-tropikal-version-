@@ -4,7 +4,7 @@ Verifies:
 1. DYN_LXR backing store (0 pad-store entries): voice + 14 params read/write/clamp/reset + DYN_WANT.
 2. Waveform screen knobs: non-zero ranges ([1,6], [0,4], [0,1000], [0,1000]), list text ("Drum 1", "Saw"),
    and sel_forward_b2 writes + WAVE_DIRTY (regression for flash-lxr-0a dead knobs).
-3. PadView LXR tab: Main | LFO | FX | LXR | Conf routing, Page 1 (8 knobs) / Page 2 (6 knobs) toggle,
+3. PadView LXR tab: Main | Pos | LFO | FX | Conf | LXR routing (LXR = stock page 3 + ui_lxr_tab), Page 1 (8 knobs) / Page 2 (6 knobs) toggle,
    and non-LXR pads untouched.
 4. Real LXR-02 DSP audio rendering for all 6 voices (Drum 1..3, Snare, Cymbal, HiHat) with stock fresh
    Page 0 defaults (Attack=0, Decay=0, Sustain=1000, Release=200, Filter=0, Reso=0) -> audible, finite signal.
@@ -159,6 +159,8 @@ e.stub(0x080A5038, lambda: added.append((e.arg(1), e.arg(2))))
 e.w32(ENV2_OFF, 0x32564E45)  # ENV2_MAGIC
 # ui_lxr_p2 sits at end of struct env2_state: 0x1C + 16*12 + 16*32*20 + 5*0x2C0 = 0x369C
 UI_LXR_P2 = ENV2_OFF + 0x1C + 16 * 12 + 16 * 32 * 20 + 5 * 0x2C0
+UI_LXR_TAB = UI_LXR_P2 + 2   # 1 = page 3 shows the LXR tab, 0 = FX
+e.uc.mem_write(UI_LXR_TAB, bytes([1]))
 
 # Pad 0 is Snare (v=4): Page 1 = 6 (WAVE..RPT), Page 2 = 6 (P.AMT, P.DEC, CLICK..DRIVE)
 e.uc.mem_write(UI_LXR_P2, bytes([0]))
@@ -494,15 +496,27 @@ check("LXR RingMod renders audible finite audio",
 # FX tab knob lists for Insert = 5 (LXR Drv: 7 knobs) and Insert = 6 (RingMod: 4 knobs)
 fx_vals = {0x8B: 0, 0x1B6: 5}
 e.stub(0x08093E9C, lambda: e.uc.reg_write(UC_ARM_REG_R0, fx_vals.get(e.arg(1), 0) & 0xFFFFFFFF))
-e.uc.mem_write(DYN_LXR_VOICE, bytes(16))  # non-LXR pad -> page 3 is FX tab
+e.uc.mem_write(DYN_LXR_VOICE, bytes(16))  # non-LXR pad: page 3 is the FX tab whatever ui_lxr_tab says
 e.call("env2_pages_b2", MEM, CELL, LIST, 3)
 drv_knobs = [pid for pid, _ in added]
 fx_vals[0x1B6] = 6
 e.call("env2_pages_b2", MEM, CELL, LIST, 3)
 rm_knobs = [pid for pid, _ in added]
 check("FX tab lists 7 knobs for LXR Drv and 4 knobs for RingMod",
-      drv_knobs == [0x1B6, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3, 0x1BE] and rm_knobs == [0x1B6, 0xC5, 0xC6, 0x1BE],
+      drv_knobs == [0x1B6, 0xA9, 0xB0, 0xB1, 0xB2, 0xB3, 0x1BE] and rm_knobs == [0x1B6, 0xAA, 0xA5, 0x1BE],
       (drv_knobs, rm_knobs))
+# LXR 0i: an LXR pad keeps stock's pages: 2 = LFO, 3 = FX (tab flag 0) or LXR (flag 1), 1 = Pos (left alone)
+e.uc.mem_write(DYN_LXR_VOICE, bytes([1]) + bytes(15))
+pages = {}
+for pg, flag in ((1, 0), (2, 0), (2, 1), (3, 0), (3, 1)):
+    added.clear()
+    e.uc.mem_write(UI_LXR_TAB, bytes([flag]))
+    e.call("env2_pages_b2", MEM, CELL, LIST, pg)
+    pages[pg, flag] = [pid for pid, _ in added]
+check("0i: LXR pad lists: page 1 untouched, page 2 = LFO, page 3 = FX or LXR by the tab flag",
+      pages[1, 0] == [] and pages[2, 0] == pages[2, 1] == [8, 9, 0xB, 8, 0x1A9, 0x1AA, 0x1AB, 0x1AC]
+      and pages[3, 0] == rm_knobs and pages[3, 1][0] in (P_LXR_WAVE, 0x186), pages)
+e.uc.mem_write(DYN_LXR_VOICE, bytes(16))
 
 # 11. Bug 1 + ENV 2 on LXR regression tests
 # 11a. ENV 2 stale _hdr clear on insert_cmd_b2 + no 2x tick in insert_process_b2
@@ -709,55 +723,24 @@ check("0g.9: lfo2_tick ticks LFO 2/3 on LXR with s->active==0; insert_cmd_b2 set
       and lfo2_ph_before > 0 and lfo2_ph_after == 0,
       (round(lfo2_val, 3), round(lfo3_val, 3), hex(dtrigs), hex(lfo2_ph_before), hex(lfo2_ph_after)))
 
-# 14. LXR 0h: padmod2_note routes MSG_KNOB (0x32) on LXR Page 1 to 0x080a86a0 and guards 0x66 sync_vis
+# 14. LXR 0i: no page 1 workaround left: knob, refresh and visibility messages on an LXR pad all go to stock's own
+# handlers (test_lxr_tabs.py turns the knobs through them)
 PM_OFF = MEM + DYN_ORIGIN + 0x43E00
 e.uc.mem_write(PM_OFF, bytes(0x100))
 e.w32(PM_OFF, 0x504D4F44)  # PADMOD_MAGIC, open=0
-knob_calls = []
-e.stub(0x080A86A0, lambda: knob_calls.append((e.arg(0), e.arg(1), e.arg(2))))
 KMSG = 0xC0184400
-e.uc.mem_write(KMSG, struct.pack("<HHIHHii", 0x32, 0, 0, 0, 0, 2, 400))
 e.uc.mem_write(PVIEW + 0xD814, struct.pack("<H", 0x0000))  # pad 0
-e.uc.mem_write(PVIEW + 0xF6CC, struct.pack("<i", 1))
 e.uc.mem_write(DYN_LXR_VOICE, bytes([1]) + bytes(15))       # pad 0 is LXR
-e.uc.mem_write(PVIEW + 0xA618, bytes([1]))                  # even if sync_vis had hidden it!
-r_lxr_p1 = call4("padmod2_note", MEM, PVIEW, KMSG, 0)
-kh_after_knob = e.uc.mem_read(PVIEW + 0xA618, 1)[0]
-lh_after_knob = e.uc.mem_read(PVIEW + 0xD80, 1)[0]
-e.uc.mem_write(DYN_LXR_VOICE, bytes(16))                    # pad 0 is Stock
-e.uc.mem_write(PVIEW + 0xA618, bytes([1]))
-r_stk_p1 = call4("padmod2_note", MEM, PVIEW, KMSG, 0)
-check("0h: padmod2_note forces knob grid visible on LXR Page 1, routes MSG_KNOB to 0x080a86a0, passes stock through",
-      r_lxr_p1 == 0 and knob_calls == [(PVIEW + 0xA5E8, 2, 400)] and kh_after_knob == 0 and lh_after_knob == 1
-      and r_stk_p1 == 0xFFFFFFFF,
-      (hex(r_lxr_p1), knob_calls, kh_after_knob, lh_after_knob, hex(r_stk_p1)))
-
-# 14b. LXR 0h: env2_ui_msg_b2 intercepts 0x14e on LXR Page 1 (blocks stock sync_vis) and padmod2_note guards 0x66
-e.uc.mem_write(DYN_LXR_VOICE, bytes([1]) + bytes(15))
-e.uc.mem_write(PVIEW + 0xD80, bytes([0]))
-e.uc.mem_write(PVIEW + 0xA618, bytes([1]))
-posted_152 = []
-e.stub(0x080A82AC, value=0x09)  # focused param = LFO Rate (0x09)
-e.stub(0x080AED14, lambda: posted_152.append((e.r32(e.arg(1)) & 0xFFFF, e.r32(e.arg(1) + 0x0C))))
-MSG14E = 0xC0184500
-e.uc.mem_write(MSG14E, struct.pack("<HHIHHii", 0x14E, 0, 0, 0, 0, 0, 0))
-r_14e = e.call("env2_ui_msg_b2", ENV2_OFF, PVIEW, MSG14E, count=5_000_000) or ret()
-lh_14e = e.uc.mem_read(PVIEW + 0xD80, 1)[0]
-kh_14e = e.uc.mem_read(PVIEW + 0xA618, 1)[0]
-# Simulate stock PadView::refresh (0x080b892c) calling sync_vis (hiding knob grid) on 0x66
-def stub_refresh_clobber():
-    e.uc.mem_write(PVIEW + 0xD80, bytes([0]))
-    e.uc.mem_write(PVIEW + 0xA618, bytes([1]))
-e.stub(0x080B892C, stub_refresh_clobber)
-MSG66 = 0xC0184540
-e.uc.mem_write(MSG66, struct.pack("<HHIHHii", 0x66, 0, 0, 0, 0, 0, 0))
-r_66 = call4("padmod2_note", MEM, PVIEW, MSG66, 0)
-lh_66 = e.uc.mem_read(PVIEW + 0xD80, 1)[0]
-kh_66 = e.uc.mem_read(PVIEW + 0xA618, 1)[0]
-check("0h: 0x14e blocked from sync_vis (posts 0x152 can=1) and 0x66 restores knob grid visibility",
-      r_14e == 1 and lh_14e == 1 and kh_14e == 0 and posted_152 == [(0x152, 1)]
-      and r_66 == 0 and lh_66 == 1 and kh_66 == 0,
-      (r_14e, lh_14e, kh_14e, posted_152, hex(r_66), lh_66, kh_66))
+stock_all = []
+for pg in range(5):
+    e.uc.mem_write(PVIEW + 0xF6CC, struct.pack("<i", pg))
+    for t in (0x32, 0x66, 0x67, 0xD4):
+        e.uc.mem_write(KMSG, struct.pack("<HHIHHii", t, 0, 0, 0, 0, 2, 400))
+        stock_all.append(call4("padmod2_note", MEM, PVIEW, KMSG, 0) == 0xFFFFFFFF)
+    e.uc.mem_write(KMSG, struct.pack("<HHIHHii", 0x14E, 0, 0, 0, 0, 0, 0))
+    e.call("env2_ui_msg_b2", ENV2_OFF, PVIEW, KMSG, count=5_000_000)
+    stock_all.append(ret() == 0)
+check("0i: knob, refresh and 0x14e messages on LXR pads reach stock's handlers on every page", all(stock_all), stock_all)
 
 # 15. LXR 0g.9: sel_view_tick_b2 refreshes Waveform knobs when switching pads and on external change
 e.uc.mem_write(DYN_LXR_VOICE, bytes([1, 4]) + bytes(14))  # pad 0 = Drum 1, pad 1 = Snare

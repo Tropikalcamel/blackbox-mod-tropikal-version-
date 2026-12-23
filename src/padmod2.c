@@ -190,17 +190,6 @@ static void popup_close(uint8_t *mem, struct padmod *p, uint8_t *view)
     p->open = 0;                                 /* keep ks->magic intact so Keys only re-attaches ks->box */
 }
 
-static int padview_is_lxr_lfo(uint8_t *mem, uint8_t *view)
-{
-    if (!mem || !view || *(const int32_t *)(view + 0xf6ccu) != 1)
-        return 0;
-    uint16_t ref = *(const uint16_t *)(view + 0xd814u);
-    unsigned row = (ref >> 4) & 0xfu, col = ref & 0xfu;
-    if ((ref >> 8) != 0u || row >= 4u || col >= 4u)
-        return 0;
-    return DYN_LXR_VOICE(mem)[row * 4u + col] != 0u;
-}
-
 static void popup_open(uint8_t *mem, struct padmod *p, uint8_t *view)
 {
     static const char *const blank3[PM_SLOTS] = { "", "", "" };
@@ -208,10 +197,7 @@ static void popup_open(uint8_t *mem, struct padmod *p, uint8_t *view)
     uint8_t *box = ks->box;
 
     p->cell = *(const uint16_t *)(APP + APP_PAD_CELL);
-    if (padview_is_lxr_lfo(mem, view))
-        p->param = ((uint16_t (*)(uint8_t *))FN(0x080a82acu))(view + 0xa5e8u);
-    else
-        p->param = fw_sel_param(view);
+    p->param = fw_sel_param(view);
     read_slots(p);
 
     if (ks->magic == KS_MAGIC) {
@@ -274,32 +260,8 @@ int padmod2_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     (void)view;
     struct padmod *p = state(mem);
     ensure_init(p);
-    if (!p->open) {
-        if (padview_is_lxr_lfo(mem, view)) {
-            uint16_t t = msg[0];
-            if (t == MSG_KNOB) {
-                view[0xd80u] = 1;
-                view[0xa618u] = 0;
-                ((void (*)(uint8_t *, int, int))FN(0x080a86a0u))(view + 0xa5e8u, (int16_t)msg[6], (int16_t)msg[8]);
-                view[0xd80u] = 1;
-                view[0xa618u] = 0;
-                return 0;
-            }
-            if (t == 0x66u || t == 0x67u) {
-                ((void (*)(uint8_t *))FN(0x080b892cu))(view);
-                view[0xd80u] = 1;
-                view[0xa618u] = 0;
-                return 0;
-            }
-            if (t == NOTE_LEAVE_B) {
-                ((int (*)(uint8_t *, const uint16_t *))FN(0x080b91ccu))(view, msg);
-                view[0xd80u] = 1;
-                view[0xa618u] = 0;
-                return 0;
-            }
-        }
+    if (!p->open)
         return PM_STOCK;
-    }
 
     uint16_t type = msg[0];
     uint16_t id = msg[6];
@@ -318,32 +280,8 @@ int padmod2_note(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     struct padmod *p = state(mem);
     ensure_init(p);
-    if (!p->open) {
-        if (padview_is_lxr_lfo(mem, view)) {
-            uint16_t t = msg[0];
-            if (t == MSG_KNOB) {
-                view[0xd80u] = 1;
-                view[0xa618u] = 0;
-                ((void (*)(uint8_t *, int, int))FN(0x080a86a0u))(view + 0xa5e8u, (int16_t)msg[6], (int16_t)msg[8]);
-                view[0xd80u] = 1;
-                view[0xa618u] = 0;
-                return 0;
-            }
-            if (t == 0x66u || t == 0x67u) {
-                ((void (*)(uint8_t *))FN(0x080b892cu))(view);
-                view[0xd80u] = 1;
-                view[0xa618u] = 0;
-                return 0;
-            }
-            if (t == NOTE_LEAVE_B) {
-                ((int (*)(uint8_t *, const uint16_t *))FN(0x080b91ccu))(view, msg);
-                view[0xd80u] = 1;
-                view[0xa618u] = 0;
-                return 0;
-            }
-        }
+    if (!p->open)
         return PM_STOCK;
-    }
     uint16_t type = msg[0];
     if (type == NOTE_LEAVE_A || type == NOTE_LEAVE_B) {
         popup_close(mem, p, view);
