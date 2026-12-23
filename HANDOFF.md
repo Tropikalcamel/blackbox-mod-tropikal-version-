@@ -1,6 +1,13 @@
 # BBox-lxr (`lxr-synth`) Handoff
 
-## LXR 0j (2026-12-23, committed on `lxr-synth`, includes 0i; UNIT-TESTED by Roi 2026-12-23: all working) - READ FIRST
+## LXR 0k (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-23: all working) - READ FIRST
+- **What:** the Pos tab is hidden on LXR pads (Roi's choice): Main, LFO, FX, Conf, LXR, 64 px each. Sample pads keep stock's five.
+- **How:** every open goes through stock's 0x080B87B4, which writes the page at view + 0xF6CC. `env2_ui_tick_b2` turns page 1 into page 0 on an LXR pad, lights Main and refreshes. So a pad opened with the last pad's Pos page, or one that becomes LXR while on Pos, lands on Main. Going back to a sample pad from there also shows Main.
+- **Save format, RAM, hooks:** unchanged.
+- **PC build (GCC 15.2.1):** `.cave` 56,023 (689 free), `.bank2` 309,450, `BBEXTRA.BIN` 309,472, B2_ID 0x4b8fee8a, `BLACKBOX.bin` 784,719 (sha256 14bd0c0c0e6a4180...). Test pair: `E:\bbox mod\flash-lxr-0k`.
+- **Test:** `test_lxr_tabs.py` extended. Full run 67 of 89 pass, the same 22 fail as on 0j.
+
+## LXR 0j (2026-12-23, committed on `lxr-synth`, includes 0i; UNIT-TESTED by Roi 2026-12-23: all working)
 - **LFO 1 bug (unit test 1):** its knobs snapped back to 0 because a pad without a sample (cell type 0x4C, every LXR pad) has no LFO 1 settings in stock, and stock ignores a set on a missing setting. Fix: `lfo1_defaults()` in `src/lxr_fx.c` (bank 2) adds stock's six defaults. Test: `test_lxr_nosample.py`.
 - **MIDI leak on Tube (Roi, unit):** the drive's Model was setting 0xAF. The audio engine reads 0xAF as "the pad live MIDI plays", so Tube (0) also sent notes to pad 1. Roi chose new numbers: Model 0xA9, Ring Mod Wave 0xAA, Freq 0xA5 (`src/lxr_fx.h`): no-ops in the engine and both pad classes, registered by none of the 28 branch builds whose registration ran (BBox-seq-0m3 would not run). Tests: `test_engine_ids.py`, `test_param_ids.py`. My first pick (0x19E, 0x1A2, 0x1A4) hit Prism's block, written as base + k in `master.c`; `test_param_ids.py` caught it. No number above 0x10C is free any more.
 - **Save format:** settings are saved by name, so names and old projects are unchanged. Pads without a sample now also save LFO 1's six settings; stock knows the names. No new RAM; sample pads still 109 of 112 settings, pads without one 93.
@@ -8,7 +15,6 @@
 - **Tests:** full run 67 of 89 pass; the 22 failures are the same as on 0h and 0i. Test pair: `E:\bbox mod\flash-lxr-0j`.
 - **Found, not changed:** Clip with Colour up keeps a steady tone (about 760 to 1,400 Hz) after the sound ends. Drive's settings refresh about 23 times a second, so an LFO on Drive moves in steps. LXR settings 0xE0 and 0xEC are engine numbers too, but are never sent to the engine by the setter.
 - **Found, not changed:** `env2_defaults` (`src/env2.c`) runs twice on a project load and adds its Env 2 to Cutoff route each time. A pad with 12 routes of its own came back with 10 (emulator).
-- **Open:** hide the dead Pos tab on LXR pads (mock-up shown, not answered).
 
 ## LXR 0i (2026-12-23, never committed alone, part of 0j; test folder `E:\bbox mod\flash-lxr-0i`; on the unit LFO 1's knobs reset and Tube leaked MIDI)
 - **Why:** stock PadView treats only pages 0, 2, 3 as knob pages; 1 and 4 are lists. 0h had the LFO on page 1, 0h.1 had FX there. The exact failing spot on the unit is not proven.

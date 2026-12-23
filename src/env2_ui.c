@@ -49,6 +49,8 @@ typedef void (*list_add_fn)(void *list, unsigned param, int val);
 #define VIEW_PAGE     0xf6ccu
 #define VIEW_BAR1     0xfa48u      /* tab bar 1, the one lfo_tabs always shows */
 #define VIEW_TAB(i)   (0x104f8u + (i) * 0xa0u)   /* bar 1's buttons: Main Pos LFO FX Conf; 5 is built by stock, never used */
+#define TAB_MAIN      0u
+#define TAB_POS       1u
 #define TAB_FX        3u
 #define TAB_LXR       5u
 #define TABS          6u
@@ -112,17 +114,20 @@ static void build_ui(struct env2_state *s, uint8_t *view)
     s->ui_built = 1;
 }
 
-/* LXR pads: Main Pos LFO FX Conf LXR. Stock treats pages 0, 2 and 3 as knob pages and 1 and 4 as lists (0x080b886c,
+/* LXR pads: Main LFO FX Conf LXR (Pos does nothing for a synth voice: hidden). Stock treats pages 0, 2 and 3 as knob pages and 1 and 4 as lists (0x080b886c,
  * 0x080b8898, 0x080b91cc, 0x080b929a), so the tabs keep stock's pages and LXR shares page 3 with FX (ui_lxr_tab). */
 static void tabs_layout(uint8_t *view, int is_lxr)
 {
-    int n = is_lxr ? (int)TABS : (int)TABS - 1;
-    for (int i = 0; i < n; i++) {
-        int32_t x = 320 * i / n;
-        int32_t r[4] = {x, 0, 320 * (i + 1) / n - x - 1, 38};
-        fw_set_rect(view + VIEW_TAB((uint32_t)i), r);
+    int32_t x = 0;
+    for (uint32_t i = 0; i < TABS; i++) {
+        int off = i == (is_lxr ? TAB_POS : TAB_LXR);
+        fw_set_hidden(view + VIEW_TAB(i), off);
+        if (off)
+            continue;
+        int32_t r[4] = {x, 0, 63, 38};           /* five tabs either way, on stock's own places */
+        fw_set_rect(view + VIEW_TAB(i), r);
+        x += 64;
     }
-    fw_set_hidden(view + VIEW_TAB(TAB_LXR), !is_lxr);
 }
 
 static struct lxr_state *lxr_of(uint8_t *mem)
@@ -190,6 +195,13 @@ void env2_ui_tick_b2(struct env2_state *s, uint8_t *view)
         s->ui_lxr_on = (uint8_t)is_lxr;
         tabs_layout(view, is_lxr);
         fw_set_lit(view + VIEW_TAB(TAB_FX), page == 3);
+        fw_pad_refresh(view);
+    }
+    if (is_lxr && page == (int)TAB_POS) {        /* any open (0x080b87b4) can ask for Pos, e.g. the page of the last pad: Main */
+        page = (int)TAB_MAIN;
+        *(int32_t *)(view + VIEW_PAGE) = page;
+        fw_set_lit(view + VIEW_TAB(TAB_POS), 0);
+        fw_set_lit(view + VIEW_TAB(TAB_MAIN), 1);
         fw_pad_refresh(view);
     }
     if (is_lxr) {                                /* stock lights the page's own tab: move it off FX (no redraw if unchanged) */

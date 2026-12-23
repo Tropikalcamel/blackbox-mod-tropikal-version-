@@ -323,14 +323,14 @@ def knob_page(lxr=False, prep=lambda: None):
     return errs, moved
 
 
-def layout(n):
-    """-> what is wrong with the tab bar when it should show n tabs"""
+def layout(want):
+    """-> what is wrong with the tab bar when it should show these tabs"""
     errs = []
     if hidden(BAR1) or not hidden(BAR0):
         errs.append("bar 1 is not the bar shown")
     vis = [i for i in range(6) if not hidden(tab(i))]
     names = [e.cstr(tab(i) + 0x65) for i in vis]
-    if vis != list(range(n)) or names != LABELS[:n]:
+    if vis != want or names != [LABELS[i] for i in want]:
         errs.append(f"tabs {vis} {names}")
     end = 0
     for i in vis:                                                     # stock leaves a 1 px line right of each tab
@@ -346,25 +346,26 @@ def layout(n):
 
 
 # ---- 1. the tab bar ----
+STOCK_TABS, LXR_TABS = [MAIN, POS, LFO, FX, CONF], [MAIN, LFO, FX, CONF, LXR]      # LXR 0k: Pos hidden
 posts.clear()
 stock_rects = [rect(tab(i)) for i in range(5)]                        # as stock's constructor placed them
 check("stock's five tabs are 64 px each", [r[0] for r in stock_rects] == [0, 64, 128, 192, 256], stock_rects)
 open_view(SAMPLE_PAD, 0)
-check("sample pad at boot: five tabs, the sixth hidden", not layout(5) and hidden(tab(LXR)), layout(5))
+check("sample pad at boot: five tabs, the sixth hidden", not layout(STOCK_TABS) and hidden(tab(LXR)), layout(STOCK_TABS))
 for go in range(2):
     open_view(LXR_PAD, 0)
-    check(f"LXR pad ({go + 1}): Main Pos LFO FX Conf LXR fill 320 px", not layout(6), layout(6))
+    check(f"LXR pad ({go + 1}): Main LFO FX Conf LXR fill 320 px, no Pos", not layout(LXR_TABS), layout(LXR_TABS))
     open_view(SAMPLE_PAD, 0)
     check(f"back on a sample pad ({go + 1}): five tabs on stock's own rects",
-          not layout(5) and hidden(tab(LXR)) and [rect(tab(i)) for i in range(5)] == stock_rects,
-          (layout(5), [rect(tab(i)) for i in range(5)]))
+          not layout(STOCK_TABS) and hidden(tab(LXR)) and [rect(tab(i)) for i in range(5)] == stock_rects,
+          (layout(STOCK_TABS), [rect(tab(i)) for i in range(5)]))
 
 # ---- 5. touch ----
 open_view(LXR_PAD, 0)
 x, y, w, h = rect(tab(LXR))
-check("a touch at the middle of the sixth tab finds its button", hit(x + w // 2, y + h // 2) == tab(LXR),
+check("a touch at the middle of the LXR tab finds its button", hit(x + w // 2, y + h // 2) == tab(LXR),
       hex(hit(x + w // 2, y + h // 2)))
-check("so do the other five", [hit(rect(tab(i))[0] + 20, 19) for i in range(5)] == [tab(i) for i in range(5)])
+check("so do the other four, and nothing finds Pos", [hit(rect(tab(i))[0] + 20, 19) for i in LXR_TABS] == [tab(i) for i in LXR_TABS])
 open_view(SAMPLE_PAD, 0)
 check("a sample pad has no sixth tab to touch: Conf is there", hit(x + w // 2, 19) == tab(CONF), hex(hit(x + w // 2, 19)))
 
@@ -387,7 +388,7 @@ for go in range(2):
     check(f"LXR while on FX ({go + 1}): no page post, the LXR knobs, LXR lit",
           down == [] and not [p for p in up if p[0] == 0x12E] and flag() == 1 and page_now() == 3 and lit() == [LXR] and
           shown() == lxr_ids != fx_ids, (down, up, flag(), lit(), shown()))
-for i, page in ((MAIN, 0), (POS, 1), (LFO, 2), (CONF, 4)):             # FX: above
+for i, page in ((MAIN, 0), (LFO, 2), (CONF, 4)):             # FX: above
     if not flag():
         tap_tab(LXR)
     was = (flag(), lit())
@@ -404,6 +405,35 @@ check("... and the LXR pad again: one tab lit, matching its knobs",
 note(0x66, LXR_PAD)
 tick()
 check("a parameter-change note leaves one tab lit", len(lit()) == 1, lit())
+
+# ---- Pos: on a sample pad it works, an LXR pad never stays there ----
+open_view(SAMPLE_PAD, 0)
+tap_tab(POS)
+check("a sample pad still opens Pos: page 1, the list up, Pos lit",
+      page_now() == 1 and not grid_up() and lit() == [POS], (page_now(), grid_up(), lit()))
+open_view(LXR_PAD, 0)
+main_ids = shown()
+_, main_moved = knob_page()                                           # Main opened directly. Gain 4 and Cutoff 0xc8 rest in a centre
+check("Main opened directly: at least seven of its knobs edit",        # detent (stock, the same on a sample pad)
+      len(main_moved) >= 7, [hex(m) for m in main_moved])
+for was_flag in (0, 1):                                               # the LXR tab was the last one used, or not
+    tap_tab(LXR if was_flag else FX)
+    open_view(SAMPLE_PAD, 1)
+    open_view(LXR_PAD, 1)
+    check(f"an LXR pad opened on Pos (LXR tab used before: {was_flag}) shows Main: knobs up, only Main lit",
+          page_now() == 0 and grid_up() and lit() == [MAIN] and shown() == main_ids, (page_now(), grid_up(), lit(), shown()))
+    _, moved = knob_page()
+    check("... and its knobs edit the same as on Main opened directly", moved == main_moved, [hex(m) for m in moved ^ main_moved])
+open_view(SAMPLE_PAD, 1)
+uc.mem_write(STATE + 0x90, bytes([1, 1]) + bytes(14))                 # the pad on screen turns into an LXR pad
+tick()
+check("a pad on Pos that becomes an LXR pad goes to Main", page_now() == 0 and lit() == [MAIN] and not layout(LXR_TABS),
+      (page_now(), lit(), layout(LXR_TABS)))
+uc.mem_write(STATE + 0x90, bytes([1]) + bytes(15))
+tick()
+check("... and back to a sample pad: stock's five tabs, Main lit", lit() == [MAIN] and not layout(STOCK_TABS),
+      (lit(), layout(STOCK_TABS)))
+open_view(LXR_PAD, 0)
 
 # ---- 2 + 3. the knobs ----
 tap_tab(LFO)
@@ -450,7 +480,7 @@ tap(249, 201)
 
 # ---- 6. the rule, whatever the tabs are ----
 bad = []
-for i in range(6):
+for i in LXR_TABS:
     tap_tab(i)
     knobs = i in (MAIN, LFO, FX, LXR)
     if grid_up() != knobs or (page_now() in KNOB_PAGES) != knobs:
@@ -458,10 +488,11 @@ for i in range(6):
 check("every LXR tab with knobs sits on a stock knob page (0, 2, 3), the lists on 1 and 4", not bad, bad)
 
 # ---- the test bites: the old bug, made in emulator memory and registers only ----
-# LFO opens stock's page 1, and our page builder puts the LFO's list there (env2_pages_b2's page argument 1 -> 2).
+# On the sample pad (an LXR pad now leaves page 1 by itself): LFO opens stock's page 1, and our page builder puts the LFO's list there (env2_pages_b2's page argument 1 -> 2).
 page_of[2] = 1
 uc.hook_add(UC_HOOK_CODE, lambda *_: uc.reg_read(UC_ARM_REG_R3) == 1 and uc.reg_write(UC_ARM_REG_R3, 2),
             begin=e.sym["env2_pages_b2"], end=e.sym["env2_pages_b2"])
+open_view(SAMPLE_PAD, 0)
 tap_tab(LFO)
 right_list = shown().get(1) == 9 and shown().get(4) == 0x1A9
 errs, moved = knob_page()
