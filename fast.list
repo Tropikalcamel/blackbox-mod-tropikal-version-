@@ -23,3 +23,5 @@ test_lxr_nosample.py
 test_engine_ids.py
 # LXR 0l: a pad keeps its 12 modulation slots on a project load
 test_mod_slots.py
+# LXR 0m: Drive Clip goes silent after the sound
+test_lxr_clip.py

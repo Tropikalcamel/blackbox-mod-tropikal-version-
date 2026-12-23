@@ -218,7 +218,11 @@ void lxr_drv_block(struct lxr_drv_state *s, unsigned model, float drive, float c
     } else {
         /* LXR_DRV_CLIP (LXR-02 RAT: op-amp slew + 1N914 diode clipper) */
         const double gain = 1.0 + (double)drive * 2304.0;
-        const double fb_k = (double)color * 0.125;
+        /* Colour feeds the output back in front of a gain of up to 2305. The loop's peak gain is 0.1664 * gain * fb_k (at
+         * 2 kHz, Tone and Output up), 6.6 at the default knobs: it whistled for good after the hit, as the insert sits
+         * behind the voice's envelope. Held at 0.9 x Colour (LXR 0m, Roi's choice by ear). */
+        double fb_max = 5.407 / gain;
+        const double fb_k = (double)color * (fb_max < 0.125 ? fb_max : 0.125);
         for (int c = 0; c < 2; c++) {
             float *x = ch[c];
             if (!x)
