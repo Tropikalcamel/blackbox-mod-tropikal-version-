@@ -173,6 +173,33 @@ check("GEN live: an old project (no lv) loads with live off",
 check("GEN live: lv out of range is live off", r.load(project([(0, 0, 0, '<gen dd="5" lv="7"/>')])) == 1
       and bytes(e.uc.mem_read(entry_at(0, 0) + 30, 1)) == bytes([1]))
 
+# PITCH 3: the pitch / pads settings (struct gen_pset, 15 bytes a cell) ride in the same <gen> tag as p0 .. pe
+PSET = MEM + ((GEN_OFFSET + 0x2D4 + 7) & ~7)
+PS = bytes([5 | 0x20, 55, 20, 60, 30, 25, 10, 70, 0xE2, 0x95, 0x31, 0x02, 17, 0x31, 0x02])   # flags (on, pads), grav -30, ..., oct, pseed, pads
+PS_B = bytes(range(1, 16))
+r.load(xml)
+e.uc.mem_write(PSET + (2 * 5 + 3) * 15, PS)
+e.uc.mem_write(PSET + 4 * 15, b"\0" * 15)
+res, xmlp, _, _ = r.save(e.sym["savexml"])
+c23 = re.search(rb'<cell row="2" column="3" layer="1" seqsublayer="0"[^>]*>.*?</cell>', xmlp, re.S)
+check("PITCH 3: a cell with pitch settings writes p0 .. pe in its <gen> tag",
+      res == 1 and c23 is not None and all(f' p{k:x}="{PS[k]}"'.encode() in c23.group(0) for k in range(15)),
+      c23.group(0)[-300:] if c23 else "")
+c00 = re.search(rb'<cell row="0" column="0" layer="1" seqsublayer="0"[^>]*>.*?</cell>', xmlp, re.S)
+check("...a cell with all-zero settings writes none (stock-sized file)", c00 is not None and b" p0=" not in c00.group(0))
+e.uc.mem_write(PSET + (2 * 5 + 3) * 15, b"\0" * 15)
+check("...the file loads again", r.load(xmlp) == 1)
+check("...and the settings come back exactly", bytes(e.uc.mem_read(PSET + (2 * 5 + 3) * 15, 15)) == PS,
+      bytes(e.uc.mem_read(PSET + (2 * 5 + 3) * 15, 15)).hex())
+check("...an old file (a <gen> without p0 ..) loads them off", r.load(xml) == 1
+      and bytes(e.uc.mem_read(PSET + (2 * 5 + 3) * 15, 15)) == bytes(15))
+e.uc.mem_write(PSET + 0, PS_B)
+check("...a project without <gen> clears a cell's settings", r.load(BASE) == 1 and bytes(e.uc.mem_read(PSET, 15)) == bytes(15))
+r.load(xml)
+e.uc.mem_write(PSET + 0, PS_B)
+r.call(e.sym["seqmod_defaults"], seq(0, 0), 0x7a, 0)
+check("...stock resetting the cell drops its settings", bytes(e.uc.mem_read(PSET, 15)) == bytes(15))
+
 BAD = project([(0, 0, 0, '<gen dd="5000" ds="-1" dr="99" cp="7" dy="101" gp="3" cm="1001" gr="1001" tp="x" sc="106" rt="12"/>')])
 check("a project with out-of-range GEN values loads", r.load(BAD) == 1)
 k = knobs(0, 0)

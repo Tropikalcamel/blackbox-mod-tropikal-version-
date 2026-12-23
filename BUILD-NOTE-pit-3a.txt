@@ -1,0 +1,27 @@
+BUILD-NOTE: PIT 3a = PIT 2b + the Pitch tabs, saving, and the 3 pads output. On the unit 2026-12-23: pitch works, the 3 pads output does not (see HANDOFF-pitch-stage3.md).
+Date: 2026-12-23. Tree: E:\bbox mod\BBox-seq-pg, branch seqmod-pitch2 (9f935b5 + uncommitted stage 3). PC build, GCC 15.2.1, normal build (no
+PITCH_TEST): pitch is OFF until you turn it on for a GEN.
+Files: BLACKBOX.bin + BBEXTRA.BIN (bank 2 changed: copy both, one install restart). Version reads "PIT 3a".
+
+What changed
+- PIT tab: Stability, Evolve, Range, Gravity, Wire, Ornament, Intiqal, Lock, PITCH On/Off, Reseed pitch. Starts at 60 / 30 / 50, Lock 50.
+- PIT2 tab: Evolve / Range mode, Direction, Motif, Phrase, Chords, Follow, Dum / Tak / Clap octave (-3 .. +3), Reseed rhy / all.
+- SETUP tab: OUTPUT 1 pad / 3 pads. 3 pads: a pad fader (1 .. 8) and a note fader each for Dum, Tak and Clap. Only Tak takes the pitch.
+- All of it is saved in the project (attributes p0 .. pe on the <gen> tag; stock ignores the tag).
+
+Good to know
+- 3 pads needs the sequence in PADS mode. In KEYS mode stock sends every note to the Play Pad; the tab then says "KEYS seq needs PADS".
+  Changing a sequence between KEYS and PADS clears its notes (stock behaviour), so try it on a new or copied sequence.
+- In 3 pads the note goes out as it is: on a Slicer pad C2 = slice 1, C#2 = slice 2 ..; C-1 (fader fully left) = the pad's own pitch / slice.
+- In 3 pads with pitch on, Tak moves around the TAK NOTE, and the GEN root adds up to 11 semitones. Use the Tak octave to move it.
+- Whole notes only. Quarter tones come from the Keys tuning, with Keys on the same scale and root as the GEN.
+- Trills, slides and grace notes are not played yet. Legato, Decay and octave chance are not built.
+
+Check on the unit (use a copy of a project)
+1. A GEN with LIVE on, nothing touched: sounds as before (fixed notes).
+2. PIT: PITCH On. A melody plays. Move Stability and Range: it changes. PIT2: move the Dum / Tak / Clap octaves by ear.
+3. A new PADS sequence, GEN LIVE, SETUP, OUTPUT 3 pads: Dum, Tak and Clap each on their own pad and note. Put two on the same pad.
+4. A Slicer kit pad: move DUM NOTE from C2 up, the slice changes.
+5. 3 pads + PITCH On: only Tak is melodic, Dum and Clap stay plain.
+6. BAKE with 3 pads: the baked notes play the same pads. Turn LIVE off to hear them alone.
+7. Save, load another project, load this one again: all the pitch and pad settings are back.

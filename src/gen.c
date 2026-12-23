@@ -12,6 +12,7 @@
  * so the last project's knobs do not stay on.
  *
  * Attribute names: dd/ds/dr/dp/dx = Dum density/spread/rotation/Drive/seed, td/ts/tr/tp/tx = Tak (tp = Life),
+ * p0 .. pf = the pitch / pads settings (struct gen_pset, one raw byte 0..255 each, in order; written only when any is non-zero; missing = 0 = off),
  * gr grid, cm clap macro, cp coupling, dy dyn, gp grouping, dn/tn/cn bake notes, lv live bits (GEN 1e: 0..3, bit 0 LIVE; written when non-zero; missing = 0). Meter and length come from Ratio and Step Count at bake.
  */
 #include <stdint.h>
@@ -71,6 +72,14 @@ struct gen_pset *gen_pset(uint8_t *mem, int i)
     if (!entry(mem, 0) || i < 0 || i >= GEN_ALL)       /* entry(0) starts the tables (and the settings) if needed */
         return 0;
     return (struct gen_pset *)((uint8_t *)mem + GEN_PSET_OFFSET) + i;
+}
+
+static void pset_clear(uint8_t *mem, int i)          /* a cell's pitch / pads settings back to off */
+{
+    struct gen_pset *ps = gen_pset(mem, i);
+    if (ps)
+        for (uint32_t k = 0; k < sizeof *ps; k++)
+            ((uint8_t *)ps)[k] = 0;
 }
 
 struct gen_knobs *gen_entry(uint8_t *mem, int i)
@@ -140,6 +149,7 @@ struct gen_knobs *gen_get(uint8_t *mem, const void *seq)
     if (!g)
         return 0;
     if (!g->used) {
+        pset_clear(mem, gen_cell_index(seq));
         gen_defaults(g);
         keys_scale(g);
         g->used = 1;
@@ -152,8 +162,10 @@ struct gen_knobs *gen_get(uint8_t *mem, const void *seq)
 void gen_drop(uint8_t *mem, const void *seq)
 {
     struct gen_knobs *g = gen_find(mem, seq);
-    if (g)
+    if (g) {
         g->used = 0;
+        pset_clear(mem, gen_cell_index(seq));
+    }
 }
 
 /* ---- save ---- */
@@ -199,6 +211,15 @@ void gen_save(uint8_t *mem, void *prn, const void *seq)
     attr_int(prn, "cn", g->clp_note);
     if (g->used & 12u)                                   /* GEN live (bit 2, REPLACE bit 3): stock ignores it */
         attr_int(prn, "lv", (g->used >> 2) & 3);
+    const uint8_t *pb = (const uint8_t *)gen_pset(mem, gen_cell_index(seq));    /* PITCH 3: the pitch / pads settings */
+    int any = 0;
+    for (unsigned k = 0; pb && k < sizeof(struct gen_pset); k++)
+        any |= pb[k];
+    if (any) {
+        static const char names[16][3] = {"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "pa", "pb", "pc", "pd", "pe", "pf"};
+        for (unsigned k = 0; k < sizeof(struct gen_pset); k++)
+            attr_int(prn, names[k], pb[k]);
+    }
     fw_close_el(prn, 0);
 }
 
@@ -218,6 +239,7 @@ void gen_load(uint8_t *mem, const void *seq, const void *element)
     struct gen_knobs *g = entry(mem, gen_cell_index(seq));
     if (!g || !element)
         return;
+    pset_clear(mem, gen_cell_index(seq));
     const void *el = fw_first_child(element, "gen");
     if (!el) {
         g->used = 0;
@@ -244,5 +266,11 @@ void gen_load(uint8_t *mem, const void *seq, const void *element)
     g->dum_note     = (uint8_t)rd(el, "dn", 36, 0, 127);
     g->tak_note     = (uint8_t)rd(el, "tn", 38, 0, 127);
     g->clp_note     = (uint8_t)rd(el, "cn", 39, 0, 127);
+    {
+        static const char names[16][3] = {"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "pa", "pb", "pc", "pd", "pe", "pf"};
+        uint8_t *pb = (uint8_t *)gen_pset(mem, gen_cell_index(seq));
+        for (unsigned k = 0; pb && k < sizeof(struct gen_pset); k++)
+            pb[k] = (uint8_t)rd(el, names[k], 0, 0, 255);
+    }
     g->used = (uint8_t)(1u | (unsigned)rd(el, "lv", 0, 0, 3) << 2);   /* the live bits after the data bit; no lv (a file from 1d or older) = live off */
 }

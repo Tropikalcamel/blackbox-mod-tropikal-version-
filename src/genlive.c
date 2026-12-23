@@ -105,7 +105,7 @@ static int64_t grid_t(int64_t k, int64_t unit, unsigned n, unsigned d)     /* st
     return floor_div(2 * k * unit * (int64_t)d + (int64_t)n, 2 * (int64_t)n);
 }
 
-static void lane_note(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, uint32_t voice,
+static void lane_note(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, uint32_t voice, uint16_t chan,
                       uint8_t vel, int64_t t, int32_t gated, int32_t whole, unsigned rat)
 {
     int32_t gate = gated, apart = whole;
@@ -117,7 +117,7 @@ static void lane_note(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a
     }
     if (gate < 1)
         gate = 1;
-    ratchet_play(seq, clock, a3, a5, voice, EV_CHAN, vel, t, gate);
+    ratchet_play(seq, clock, a3, a5, voice, chan, vel, t, gate);
     for (unsigned j = 1, i = 0; j < rat; j++) {
         while (i < RATCHET_HITS && s->hit[i].seq)
             i++;
@@ -126,7 +126,7 @@ static void lane_note(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a
         s->hit[i].voice = voice;
         s->hit[i].t = t + (int64_t)j * apart;
         s->hit[i].gate = gate;
-        s->hit[i].chan = EV_CHAN;
+        s->hit[i].chan = chan;
         s->hit[i].vel = vel;
         s->hit[i].seq = seq;
         s->hits_used++;
@@ -191,6 +191,11 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
     struct gen_pitch_out *po = (struct gen_pitch_out *)&a->gen_pitch;
     int pitched = gen_pitch_run(mem, cell, g, &p, bar, o, po, 0);
 
+    /* PADS output (gen.h GEN_PSET_PADS): each lane plays its own pad, chan 0x100 | pad as drum mode does (stock's note-on, 0x0805cf1a: PADS
+       mode takes the pad from the channel; KEYS mode, setting 0xb8 = 1, sends every note to the Play Pad, 0xb9), the note raw (a Slicer: 36 = slice 1; not through the sequence's scale).
+       Pitch on: only Tak is pitched, around its note; Dum and Clap stay plain hits. */
+    const struct gen_pset *ps = gen_pset(mem, cell);
+    int padm = ps && (ps->flags & GEN_PSET_PADS);
     float duty = *(const float *)(pat + PAT_DUTY);
     if (!(duty > 0.01f && duty < 1.0f))
         duty = 1.0f;
@@ -222,18 +227,22 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
             }
             if (!rolls(seed, bar, st, lane, prob))
                 continue;
-            if (pitched) {
-                int m = gen_pitch_midi(g, po, lane, st);      /* lane 0 Dum, 1 Tak, 2 Clap */
-                if (m >= 0)
-                    pitch = (unsigned)m;
+            if (pitched && (!padm || lane == 1)) {
+                int m = gen_pitch_midi(g, po, lane, st, pitched);      /* lane 0 Dum, 1 Tak, 2 Clap */
+                if (m >= 0) {
+                    if (padm)
+                        m = (int)g->tak_note + m - 60;           /* around the Tak note */
+                    pitch = (unsigned)(m < 0 ? 0 : m > 127 ? 127 : m);
+                }
                 gpct = gen_pitch_gate(po, lane, st);
             }
             if (rat > RATCHET_MAX)
                 rat = RATCHET_MAX;
             int32_t whole = (int32_t)(grid_t(k + gate, unit, n, d) - at);       /* gate steps of the ratio grid */
             int32_t gated = (int32_t)((float)whole * duty * (float)gpct / 100.0f + 0.5f);
-            uint32_t voice = fw_voice(pat + PAT_SCALE, pitch);
-            lane_note(s, seq, clock, a3, a5, voice, (uint8_t)(vel < 1 ? 1 : vel > 127 ? 127 : vel), base + at, gated, whole,
+            uint32_t voice = padm ? pitch : fw_voice(pat + PAT_SCALE, pitch);
+            uint16_t chan = padm ? (uint16_t)(EV_CHAN + GEN_PSET_PAD(ps, lane)) : EV_CHAN;
+            lane_note(s, seq, clock, a3, a5, voice, chan, (uint8_t)(vel < 1 ? 1 : vel > 127 ? 127 : vel), base + at, gated, whole,
                       (unsigned)rat);
         }
     }

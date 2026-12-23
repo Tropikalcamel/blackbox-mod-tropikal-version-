@@ -32,7 +32,7 @@ struct gen_page {
     uint8_t bake_mode;                                 /* 0 Replace, 1 Merge */
     uint8_t layer;                                     /* the edited pattern 0..3 */
     volatile uint8_t bake_req;                         /* BAKE tapped (the tick does it) */
-    uint8_t _r2;
+    uint8_t seq_mode;                                  /* the sequence's mode: 0 PADS, 1 KEYS, 2 MIDI (3 pads needs PADS; a Drum sequence never shows GEN) */
     uint16_t sid;                                      /* the shown sequence's ref id (row << 4 | col, as the roll's) */
     uint16_t baked;                                    /* notes the last BAKE wrote (its box) */
 };

@@ -73,8 +73,9 @@ void gen_pitch_eval(const struct gen_pitch_params *pp, const struct gen_params *
 /* genpitchplay.c (PITCH stage 2): the players' side. mem = the master block; cell = 0..79 */
 struct gen_knobs;
 int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struct gen_params *gp, uint32_t bar,
-                  struct gen_out *o, struct gen_pitch_out *po, int task);   /* task: 0 audio, 1 GUI (stack probe) */
-void gen_pitch_probe_text(const uint8_t *mem, char *out);   /* test build: "A.... G...." room in bytes */        /* 0 = pitch off for this cell, o untouched */
-int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, int lane, int st);   /* note, or -1 */
+                  struct gen_out *o, struct gen_pitch_out *po, int task);   /* task: 0 audio, 1 GUI (stack probe). 0 = pitch off for this cell, o untouched;
+                                                              else pk = 1 | octave offsets, to pass on to gen_pitch_midi */
+void gen_pitch_probe_text(const uint8_t *mem, char *out);   /* test build: "A.... G...." room in bytes */
+int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, int lane, int st, int pk);   /* note, or -1 */
 int gen_pitch_gate(const struct gen_pitch_out *po, int lane, int st);  /* percent */
 #endif

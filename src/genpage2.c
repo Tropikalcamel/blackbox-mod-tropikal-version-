@@ -59,6 +59,7 @@ typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int z
 #define P_STEPS       0x86                       /* Step Count */
 #define P_RATIO_N     0x166
 #define P_RATIO_D     0x16b
+#define P_SEQ_MODE    0xb7                       /* layer 0: 0 PADS, 1 KEYS, 2 MIDI */
 
 #define MAGIC         0x47504731u                /* "GPG1" */
 #define SEEN_MS       150
@@ -223,6 +224,17 @@ static int value_of(struct gen_knobs *g, int row, int col, int *lo, int *hi)
     return *lo < 0 ? *v : *(uint16_t *)v;
 }
 
+enum { SK_NOTE, SK_SEED, SK_PAD };                    /* SETUP row kinds: 1 pad: notes, seeds. 4 pads: pads, notes, seeds */
+static int su_kind(int padm, int row)
+{
+    return !padm ? (row ? SK_SEED : SK_NOTE) : row == 0 ? SK_PAD : row == 1 ? SK_NOTE : SK_SEED;
+}
+static void pads_toggle(struct gen_pset *ps);
+static struct gen_pset *pset_of(const struct gen_page *pg);
+static void pit_turn(struct gen_page *pg, int col, int steps);                 /* the PIT and PIT2 tabs (below draw_setup) */
+static void pit_fader(struct gen_page *pg, int row, int col, int x);
+static void pit_tap(struct gen_page *pg, struct gen_knobs *g, int row, int col);
+
 static void knob_turn(struct gen_page *pg, struct gen_knobs *g, int col, int steps)
 {
     int lo, hi, step, row = pg->row;
@@ -247,12 +259,25 @@ static void knob_turn(struct gen_page *pg, struct gen_knobs *g, int col, int ste
         pg->stale = pg->dirty = 1;
         return;
     }
+    if (pg->tab == 1 || pg->tab == 2) {
+        pit_turn(pg, col, steps);
+        return;
+    }
     if (pg->tab == 3) {                                 /* SETUP: row 0 the three notes, row 1 the two seeds */
         uint8_t *nv[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
-        if (row == 0 && col < 3) {
-            int v = *nv[col] + steps;
-            *nv[col] = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
-        } else if (row == 1 && col < 2) {
+        struct gen_pset *ps = pset_of(pg);
+        int padm = ps && (ps->flags & GEN_PSET_PADS), kind = su_kind(padm, row);
+        if (kind == SK_PAD) {
+            int v = (int)GEN_PSET_PAD(ps, col) + steps;
+            GEN_PSET_PAD_SET(ps, col, v < 0 ? 0 : v > 7 ? 7 : v);
+        } else if (kind == SK_SEED && col == 2) {
+            if (ps && steps)
+                pads_toggle(ps);
+        } else if (kind == SK_NOTE && col < 3) {
+            uint8_t *np = nv[col];
+            int v = *np + steps;
+            *np = (uint8_t)(v < 0 ? 0 : v > 127 ? 127 : v);
+        } else if (kind == SK_SEED && col < 2) {
             struct gen_rhy *l = col ? &g->tak : &g->dum;
             l->seed += (uint32_t)steps;
             pg->stale = 1;
@@ -474,8 +499,41 @@ static int bake_pat(const struct gen_page *pg)
     return pg->bake_to <= 3 ? pg->bake_to : pg->layer;
 }
 
+static struct gen_pset *pset_of(const struct gen_page *pg);
+
+static int su_padm(const struct gen_page *pg)
+{
+    const struct gen_pset *ps = pset_of(pg);
+    return ps && (ps->flags & GEN_PSET_PADS);
+}
+/* rows (y up): row r of the SETUP tab is at SU_NOTE_Y - r x 36; the 4-pads layout has three and a short BAKE row */
+static int su_big_y(const struct gen_page *pg) { return su_padm(pg) ? 22 : SU_BIG_Y; }
+static int su_big_h(const struct gen_page *pg) { return su_padm(pg) ? 18 : SU_BIG_H; }
+static int su_hit(const struct gen_page *pg, int y)      /* the row at y, or -1 */
+{
+    int n = su_padm(pg) ? 3 : 2;
+    for (int r = 0; r < n; r++)
+        if (y >= SU_NOTE_Y - r * (ROW_H + 1) && y < SU_NOTE_Y - r * (ROW_H + 1) + ROW_H + 1)
+            return r;
+    return -1;
+}
+
+static void pads_toggle(struct gen_pset *ps)         /* PADS output on / off; the first time the engines get pads 1 .. 4 */
+{
+    ps->flags ^= GEN_PSET_PADS;
+    if ((ps->flags & GEN_PSET_PADS) && !ps->pad[0] && !ps->pad[1]) {
+        for (int e = 0; e < 4; e++)
+            GEN_PSET_PAD_SET(ps, e, e);
+    }
+}
+
 static void draw_setup(struct gen_page *pg, struct gen_knobs *g, void *cv)
 {
+    static const struct gen_pset zero_ps = {.flags = 0};
+    struct gen_pset *ps = pset_of(pg);
+    if (!ps)
+        ps = (struct gen_pset *)&zero_ps;
+    int padm = (ps->flags & GEN_PSET_PADS) != 0;
     char t[40], *p;
     int nd = 0, nt = 0, nc = 0, len_ = pg->len ? pg->len : 16;
     for (int s = 0; s < len_ && s < GEN_STEPS; s++) {
@@ -504,23 +562,296 @@ static void draw_setup(struct gen_page *pg, struct gen_knobs *g, void *cv)
         *p++ = *s;
     *p = 0;
     small(t, 8, SU_INFO_Y, C_TEXT, cv);
-    static const char *const nl[3] = {"DUM NOTE", "TAK NOTE", "CLP NOTE"};
-    static const uint8_t nc_[3] = {C_TEAL, C_YELLOW, C_ORANGE};
-    const uint8_t *nv[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
-    for (int i = 0; i < 3; i++) {
-        note_name(*nv[i], t);
-        slider(i * 80, SU_NOTE_Y, nl[i], t, *nv[i], 127, nc_[i], cv);
+    int by = su_big_y(pg), bh = su_big_h(pg);
+    for (int r = 0; r < (padm ? 3 : 2); r++) {
+        int y = SU_NOTE_Y - r * (ROW_H + 1), kind = su_kind(padm, r);
+        if (kind == SK_PAD) {                           /* PADS output: each engine's pad (engines may share one) */
+            static const char *const pl[3] = {"DUM PAD", "TAK PAD", "CLP PAD"};
+            static const uint8_t pc_[3] = {C_TEAL, C_YELLOW, C_ORANGE};
+            for (int i = 0; i < 3; i++) {
+                int pd = (int)GEN_PSET_PAD(ps, i);
+                num(t, pd + 1);
+                slider(i * 80, y, pl[i], t, pd, 7, pc_[i], cv);
+            }
+            if (pg->seq_mode) {                         /* stock takes the pad from the note only in PADS mode (0x0805cf1a) */
+                static const char *const md[3] = {"", "KEYS seq", "MIDI seq"};
+                small(md[pg->seq_mode % 3], 244, y + 20, C_ORANGE, cv);
+                small("needs PADS", 244, y + 8, C_ORANGE, cv);
+            }
+        } else if (kind == SK_NOTE) {                   /* the note a hit plays (a Slicer pad: its slice) */
+            const uint8_t *nv4[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
+            for (int i = 0; i < 3; i++) {
+                static const char *const nl4[3] = {"DUM NOTE", "TAK NOTE", "CLP NOTE"};
+                static const uint8_t nc4[3] = {C_TEAL, C_YELLOW, C_ORANGE};
+                note_name(*nv4[i], t);
+                slider(i * 80, y, nl4[i], t, *nv4[i], 127, nc4[i], cv);
+            }
+            live_button(244, y + 4, 72, 28, (g->used & GEN_LIVE) != 0, cv);
+        } else {
+            num(t, (int)(g->dum.seed % 1000u));
+            slider(0, y, "DUM SEED", t, (int)(g->dum.seed % 1000u), 999, C_TEAL, cv);
+            num(t, (int)(g->tak.seed % 1000u));
+            slider(80, y, "TAK SEED", t, (int)(g->tak.seed % 1000u), 999, C_YELLOW, cv);
+            button2(164, y + 4, 72, 28, "OUTPUT", padm ? "3 pads" : "1 pad", cv);
+        }
     }
-    live_button(244, SU_NOTE_Y + 4, 72, 28, (g->used & GEN_LIVE) != 0, cv);
-    num(t, (int)(g->dum.seed % 1000u));
-    slider(0, SU_SEED_Y, "DUM SEED", t, (int)(g->dum.seed % 1000u), 999, C_TEAL, cv);
-    num(t, (int)(g->tak.seed % 1000u));
-    slider(80, SU_SEED_Y, "TAK SEED", t, (int)(g->tak.seed % 1000u), 999, C_YELLOW, cv);
-    if (pg->row < 2)
-        frame(0, pg->row ? SU_SEED_Y : SU_NOTE_Y, 320, ROW_H, C_ORANGE, cv);
-    box(4, SU_BIG_Y, 152, SU_BIG_H, C_BLUE, cv);
-    big("BAKE", 80, SU_BIG_Y + SU_BIG_H / 2 - 8, C_TEXT, cv);
-    button2(164, SU_BIG_Y, 152, SU_BIG_H, "Reseed all", "[ new seeds ]", cv);
+    if (pg->row < (padm ? 3 : 2))
+        frame(0, SU_NOTE_Y - pg->row * (ROW_H + 1), 320, ROW_H, C_ORANGE, cv);
+    box(4, by, 152, bh, C_BLUE, cv);
+    big("BAKE", 80, by + bh / 2 - 8, C_TEXT, cv);
+    button2(164, by, 152, bh, "Reseed all", bh < 30 ? "" : "[ new seeds ]", cv);
+}
+
+
+/* ---- PIT and PIT2 tabs (PITCH stage 3; mocks gen-tab2-pitch-v5 and gen-tab3-pit2-v4) ----
+   The settings are the cell's struct gen_pset (gen.h). Three rows of four, as the RHY tab: the knobs move the outlined row,
+   a tap on a row picks it, a tap on a button / mode cycles it. PIT: faders, the pitch On button, Reseed pitch.
+   PIT2: mode buttons, Chords, Follow, the three octaves, Reseed rhy / all. */
+
+static struct gen_pset *pset_of(const struct gen_page *pg)
+{
+    return gen_pset((uint8_t *)pg - GEN_PAGE_OFFSET, gen_cell_index(pg->seq));
+}
+
+static const char *const pit_names[2][4] = {{"STABILITY", "EVOLVE", "RANGE", "GRAVITY"}, {"WIRE", "ORNAMENT", "INTIQAL", ""}};
+static const char *const evo_names[3] = {"1 Mutate", "2 Select", "3 vs Seed"};
+static const char *const rng_names[3] = {"1 Width", "2 Split", "3 Leap"};
+static const char *const dir_names[3] = {"Down", "Off", "Up"};
+static const char *const mot_names[3] = {"1 Seeded", "2 Root+5th", "3 Dyn roll"};
+static const char *const phr_names[3] = {"Off", "Clap ends", "Call&echo"};
+
+/* fader (row 0..1, col) -> its byte, range; 0 = not a fader */
+static int pit_fader_of(struct gen_pset *ps, int row, int col, int *lo, int *hi, int8_t **sp, uint8_t **up)
+{
+    static const uint8_t off[2][4] = {{1, 2, 3, 8}, {4, 5, 6, 0}};   /* byte offsets in struct gen_pset (flags 0 ... grav 8) */
+    if (row > 1 || (row == 1 && col == 3) || !ps)
+        return 0;
+    *lo = 0;
+    *hi = 100;
+    *sp = 0;
+    *up = 0;
+    if (row == 0 && col == 3) {
+        *lo = -100;
+        *sp = &ps->grav;
+    } else {
+        *up = (uint8_t *)ps + off[row][col];
+    }
+    return 1;
+}
+
+static int pit_get(struct gen_pset *ps, int row, int col, int *lo, int *hi)
+{
+    int8_t *sp;
+    uint8_t *up;
+    if (row == 2 && col == 0) {
+        *lo = 0; *hi = 100;
+        return ps->lock;
+    }
+    if (!pit_fader_of(ps, row, col, lo, hi, &sp, &up))
+        return 0;
+    return sp ? *sp : *up;
+}
+
+static void pit_set(struct gen_pset *ps, int row, int col, int v)
+{
+    int lo = 0, hi = 100;
+    int8_t *sp;
+    uint8_t *up;
+    if (row == 2 && col == 0) {
+        up = &ps->lock;
+    } else if (!pit_fader_of(ps, row, col, &lo, &hi, &sp, &up)) {
+        return;
+    } else if (sp) {
+        *sp = (int8_t)(v < lo ? lo : v > hi ? hi : v);
+        return;
+    }
+    *up = (uint8_t)(v < 0 ? 0 : v > 100 ? 100 : v);
+}
+
+/* the first look at PIT / PIT2: all-zero knobs would play one flat note, so they start at the values Roi heard in PIT 2b */
+static void pit_start(struct gen_page *pg)
+{
+    struct gen_pset *ps = pset_of(pg);
+    if (!ps || (ps->flags & GEN_PSET_INIT))
+        return;
+    ps->flags |= GEN_PSET_INIT;
+    ps->stab = 60;
+    ps->evolve = 30;
+    ps->range = 50;
+    ps->lock = 50;
+}
+
+static void pit_btn(int x, int y, const char *a, const char *b, int on, void *cv)    /* a label over a value, as the mock's boxes */
+{
+    box(x + 4, y + 3, 72, ROW_H - 6, on ? C_BLUE : C_BAR, cv);
+    box(x + 4, y + ROW_H - 5, 72, 2, C_BLUE, cv);
+    small(a, x + 40 - len(a) * 3, y + 19, on ? C_BG : C_TEXT, cv);
+    small(b, x + 40 - len(b) * 3, y + 5, on ? C_BG : C_TEXT, cv);
+}
+
+static void oct_text(int v, char *t)
+{
+    t[0] = v < 0 ? '-' : '+';
+    t[1] = (char)('0' + (v < 0 ? -v : v));
+    t[2] = 0;
+}
+
+static void draw_pit(struct gen_page *pg, void *cv)
+{
+    struct gen_pset *ps = pset_of(pg);
+    static const struct gen_pset none_ps = {.flags = 0};
+    if (!ps)
+        ps = (struct gen_pset *)&none_ps;
+    for (int r = 0; r < 3; r++) {
+        int y = ROW_Y(r);
+        for (int c = 0; c < 4; c++) {
+            int x = c * 80, lo, hi, v;
+            char t[16];
+            if (r == 1 && c == 3) {
+                pit_btn(x, y, "PITCH", (ps->flags & GEN_PSET_ON) ? "On" : "Off", (ps->flags & GEN_PSET_ON) != 0, cv);
+            } else if (r == 2 && c == 3) {
+                pit_btn(x, y, "Reseed pitch", "[ new seed ]", 0, cv);
+            } else if ((r == 2 && c == 0) || r < 2) {
+                v = pit_get(ps, r, c, &lo, &hi);
+                const char *nm = r == 2 ? "LOCK" : pit_names[r][c];
+                small(nm, x + 4, y + 22, C_TEXT, cv);
+                num(t, v);
+                small_r(t, x + 76, y + 22, C_TEXT, cv);
+                int tx = x + 4, tw = 68, at = tx + (v - lo) * tw / (hi - lo);
+                int from = lo < 0 ? tx + tw / 2 : tx;
+                box(tx, y + 9, tw, 3, C_TRACK, cv);
+                box(at < from ? at : from, y + 9, at < from ? from - at : at - from, 3, C_BLUE, cv);
+                box(at - 2, y + 3, 4, 15, C_TEXT, cv);
+            }
+        }
+        if (r == pg->row)
+            frame(0, y, 320, ROW_H, C_ORANGE, cv);
+    }
+}
+
+static void draw_pit2(struct gen_page *pg, void *cv)
+{
+    struct gen_pset *ps = pset_of(pg);
+    static const struct gen_pset none_ps = {.flags = 0};
+    char t[8];
+    if (!ps)
+        ps = (struct gen_pset *)&none_ps;
+    const char *lab[3][4] = {{"Evolve mode", "Range mode", "Direction", "Motif"}, {"Phrase", "Chords", "Follow", "Dum octave"}, {"Reseed rhy", "Reseed all", "Tak octave", "Clap octave"}};
+    for (int r = 0; r < 3; r++) {
+        int y = ROW_Y(r);
+        for (int c = 0; c < 4; c++) {
+            const char *v = "";
+            int on = 0;
+            if (r == 0)
+                v = c == 0 ? evo_names[((ps->mode >> 6) & 3) % 3] : c == 1 ? rng_names[((ps->mode >> 4) & 3) % 3] : c == 2 ? dir_names[(GEN_PSET_GDIR(ps->flags) + 1) % 3] : mot_names[(ps->mode & 3) % 3];
+            else if (r == 1 && c == 0)
+                v = phr_names[((ps->mode >> 2) & 3) % 3];
+            else if (r == 1 && c == 1) {
+                on = (ps->flags & GEN_PSET_CHORD) != 0;
+                v = on ? "On" : "Off";
+            } else if (r == 1 && c == 2)
+                v = (ps->flags & GEN_PSET_SCALE) ? "Scale" : "Maqam";
+            else if (r == 1 || (r == 2 && c >= 2)) {
+                oct_text(GEN_PSET_OCT(ps, r == 1 ? 0 : c - 1), t);
+                v = t;
+            } else
+                v = "[ new seed ]";
+            pit_btn(c * 80, y, lab[r][c], v, on, cv);
+        }
+        if (r == pg->row)
+            frame(0, y, 320, ROW_H, C_ORANGE, cv);
+    }
+}
+
+/* PIT2: the slot (row, col) one step on (steps may be negative: a knob), wrapping the modes, clamping the octaves */
+static void pit2_step(struct gen_page *pg, struct gen_pset *ps, struct gen_knobs *g, int row, int col, int steps)
+{
+    int v;
+    if (row == 0 && col == 3) {
+        v = ((ps->mode & 3) + steps % 3 + 3) % 3;
+        ps->mode = (uint8_t)((ps->mode & ~3u) | (unsigned)v);
+    } else if (row == 0 && col == 0) {
+        v = (((ps->mode >> 6) & 3) + steps % 3 + 3) % 3;
+        ps->mode = (uint8_t)((ps->mode & ~0xc0u) | ((unsigned)v << 6));
+    } else if (row == 0 && col == 1) {
+        v = (((ps->mode >> 4) & 3) + steps % 3 + 3) % 3;
+        ps->mode = (uint8_t)((ps->mode & ~0x30u) | ((unsigned)v << 4));
+    } else if (row == 0 && col == 2) {
+        v = (GEN_PSET_GDIR(ps->flags) + 1 + steps % 3 + 3) % 3;
+        GEN_PSET_GDIR_SET(ps, v - 1);
+    } else if (row == 1 && col == 0) {
+        v = (((ps->mode >> 2) & 3) + steps % 3 + 3) % 3;
+        ps->mode = (uint8_t)((ps->mode & ~0xcu) | ((unsigned)v << 2));
+    } else if (row == 1 && col == 1) {
+        if (steps)
+            ps->flags ^= GEN_PSET_CHORD;
+    } else if (row == 1 && col == 2) {
+        if (steps)
+            ps->flags ^= GEN_PSET_SCALE;
+    } else if ((row == 1 && col == 3) || (row == 2 && col >= 2)) {
+        int l = row == 1 ? 0 : col - 1;
+        v = GEN_PSET_OCT(ps, l) + steps;
+        GEN_PSET_OCT_SET(ps, l, v < -3 ? -3 : v > 3 ? 3 : v);
+    } else if (row == 2 && col < 2 && steps) {          /* Reseed rhy / all: new rhythm seeds (all: the pitch seed too) */
+        g->dum.seed = gen_xor32(g->dum.seed ^ strip_now());
+        g->tak.seed = gen_xor32(g->tak.seed ^ (strip_now() << 7) ^ 0x9e3779b9u);
+        if (col)
+            ps->pseed = (uint8_t)(ps->pseed + 1 + (strip_now() & 0x7f));
+        pg->stale = 1;
+    }
+    pg->dirty = 1;
+}
+
+static void pit_turn(struct gen_page *pg, int col, int steps)
+{
+    struct gen_pset *ps = pset_of(pg);
+    struct gen_knobs *g = gen_get((uint8_t *)pg - GEN_PAGE_OFFSET, pg->seq);
+    int row = pg->row;
+    if (!ps || !g || row > 2)
+        return;
+    if (pg->tab == 2) {
+        pit2_step(pg, ps, g, row, col, steps);
+        return;
+    }
+    if (row == 1 && col == 3) {
+        if (steps)
+            ps->flags ^= GEN_PSET_ON;
+    } else if (row == 2 && col == 3) {
+        if (steps)
+            ps->pseed = (uint8_t)(ps->pseed + 1 + (strip_now() & 0x7f));
+    } else if (row < 2 || (row == 2 && col == 0)) {
+        int lo, hi, v = pit_get(ps, row, col, &lo, &hi);
+        pit_set(ps, row, col, v + steps * 5);
+    }
+    pg->dirty = 1;
+}
+
+static void pit_fader(struct gen_page *pg, int row, int col, int x)
+{
+    struct gen_pset *ps = pset_of(pg);
+    int lo, hi, f = x - (col * 80 + 4);
+    f = f < 0 ? 0 : f > 68 ? 68 : f;
+    if (!ps || pg->tab != 1 || !((row < 2 && !(row == 1 && col == 3)) || (row == 2 && col == 0)))
+        return;
+    pit_get(ps, row, col, &lo, &hi);
+    pit_set(ps, row, col, lo + ((f * (hi - lo) + 34) / 68 + 2) / 5 * 5);
+    pg->dirty = 1;
+}
+
+static void pit_tap(struct gen_page *pg, struct gen_knobs *g, int row, int col)   /* a tap on a button / mode */
+{
+    struct gen_pset *ps = pset_of(pg);
+    if (!ps)
+        return;
+    if (pg->tab == 2) {
+        int l = row == 1 && col == 3 ? 0 : row == 2 && col >= 2 ? col - 1 : -1;
+        pit2_step(pg, ps, g, row, col, l >= 0 && GEN_PSET_OCT(ps, l) >= 3 ? -6 : 1);   /* an octave tapped past +3 starts again at -3 */
+    } else if (row == 1 && col == 3) {
+        ps->flags ^= GEN_PSET_ON;
+    } else if (row == 2 && col == 3) {
+        ps->pseed = (uint8_t)(ps->pseed + 1 + (strip_now() & 0x7f));
+    }
+    pg->dirty = 1;
 }
 
 static void draw(struct gen_page *pg, void *cv)
@@ -575,8 +906,13 @@ static void draw(struct gen_page *pg, void *cv)
     num(p, len_);
     small(t, GRID_X, INFO_Y, C_TEXT, cv);
     /* rows */
-    for (int r = 0; r < 3; r++)
-        draw_row(pg, g, r, cv);
+    if (pg->tab == 1)
+        draw_pit(pg, cv);
+    else if (pg->tab == 2)
+        draw_pit2(pg, cv);
+    else
+        for (int r = 0; r < 3; r++)
+            draw_row(pg, g, r, cv);
 tabs:;
     static const char *const tabs[4] = {"RHY", "PIT", "PIT2", "SETUP"};
     for (int i = 0; i < 4; i++) {
@@ -658,7 +994,7 @@ static void follow(struct gen_page *pg, uint8_t *view)
     struct { uint32_t tag; uint16_t id, r; } ref = {0, *(const uint16_t *)(view + VIEW_SEQ + 4), 0};
     unsigned id = ref.id;
     const void *seq = 0;
-    int steps = 16, n = 1, d = 1;
+    int steps = 16, n = 1, d = 1, mode = 0;
     if ((id & 0xff) >> 4 <= 3 && (id & 0xf) <= 4) {
         uint8_t *a = fw_cell(APP, &ref, 0);
         unsigned layer = fw_cell_param(a, P_LAYER) & 0xff;
@@ -668,6 +1004,11 @@ static void follow(struct gen_page *pg, uint8_t *view)
         steps = (int)fw_cell_param(c, P_STEPS);
         n = (int)fw_cell_param(c, P_RATIO_N);
         d = (int)fw_cell_param(c, P_RATIO_D);
+        mode = (int)(fw_cell_param(a, P_SEQ_MODE) & 3u);
+    }
+    if (mode != pg->seq_mode) {
+        pg->seq_mode = (uint8_t)mode;
+        pg->dirty = 1;
     }
     pg->sid = (uint16_t)id;
     steps = steps < 1 ? 1 : steps > GEN_STEPS ? GEN_STEPS : steps;
@@ -723,11 +1064,11 @@ static int tick_per_step(uint8_t *a0, uint8_t *cell)
 }
 
 /* is there a note of this pitch at this start already? */
-static int has_note(const struct ev_list *l, unsigned pitch, uint32_t start)
+static int has_note(const struct ev_list *l, unsigned pitch, uint32_t start, unsigned chan)
 {
     for (uint32_t i = 0; i < l->count; i++) {
         const struct event *e = &(*l->pool)[l->handles[i] & 0x3fff];
-        if (e->type == 1 && e->pitch == pitch && e->start == start)
+        if (e->type == 1 && e->pitch == pitch && e->start == start && e->chan == chan)
             return 1;
     }
     return 0;
@@ -759,6 +1100,8 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
     fill_params(pg, g, &p);
     gen_eval(&p, 0, &o);
     int pitched = gen_pitch_run((uint8_t *)pg - GEN_PAGE_OFFSET, gen_cell_index(pg->seq), g, &p, 0, &o, &po, 1);
+    const struct gen_pset *bps = gen_pset((uint8_t *)pg - GEN_PAGE_OFFSET, gen_cell_index(pg->seq));
+    int padm = bps && (bps->flags & GEN_PSET_PADS);   /* PADS output: the genlive.c rules, the events carry chan 0x100 | pad */
     for (int s = 0; s < len_ && s < GEN_STEPS; s++)
         for (int k = 0; k < 3; k++) {
             const struct gen_lane_o *L = k == 0 ? &o.dum : &o.tak;
@@ -780,17 +1123,21 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
             } else {
                 continue;
             }
-            if (pitched) {
-                int m = gen_pitch_midi(g, &po, k, s);   /* the note the player would take; MUT works from it */
-                if (m >= 0)
-                    pitch = (unsigned)m;
+            if (pitched && (!padm || k == 1)) {
+                int m = gen_pitch_midi(g, &po, k, s, pitched);   /* the note the player would take; MUT works from it */
+                if (m >= 0) {
+                    if (padm)
+                        m = (int)g->tak_note + m - 60;
+                    pitch = (unsigned)(m < 0 ? 0 : m > 127 ? 127 : m);
+                }
                 gate = gate * gen_pitch_gate(&po, k, s) / 100;
                 if (gate < 1)
                     gate = 1;
             }
-            struct event ev = {1, (uint8_t)(prob < 100 ? prob : 0), EV_CHAN, (uint32_t)(s * unit), (uint32_t)(gate * unit), 0,
+            uint16_t chan = padm ? (uint16_t)(EV_CHAN + GEN_PSET_PAD(bps, k)) : EV_CHAN;
+            struct event ev = {1, (uint8_t)(prob < 100 ? prob : 0), chan, (uint32_t)(s * unit), (uint32_t)(gate * unit), 0,
                                (uint16_t)pitch, (uint16_t)vel, (uint16_t)rat, 0};
-            if (has_note(l, pitch, ev.start))
+            if (has_note(l, pitch, ev.start, chan))
                 continue;                               /* stock's add would toggle it off: skip instead */
             ev.id = (*(uint32_t *)(APP + APP_ID_COUNTER))++;
             last = ev.id;
@@ -874,11 +1221,21 @@ static void fader_at(struct gen_page *pg, struct gen_knobs *g, int row, int col,
 {
     int f = x - (col * 80 + 4);
     f = f < 0 ? 0 : f > 68 ? 68 : f;
+    if (pg->tab == 1) {
+        pit_fader(pg, row, col, x);
+        return;
+    }
+    if (pg->tab == 2)
+        return;
     if (pg->tab == 3) {
-        if (row == 0 && col < 3) {
+        struct gen_pset *ps = pset_of(pg);
+        int padm = ps && (ps->flags & GEN_PSET_PADS), kind = su_kind(padm, row);
+        if (kind == SK_PAD) {
+            GEN_PSET_PAD_SET(ps, col, (f * 7 + 34) / 68);
+        } else if (kind == SK_NOTE && col < 3) {
             uint8_t *nv[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
             *nv[col] = (uint8_t)((f * 127 + 34) / 68);
-        } else if (row == 1 && col < 2) {
+        } else if (kind == SK_SEED && col < 2) {
             struct gen_rhy *l = col ? &g->tak : &g->dum;
             l->seed = l->seed - l->seed % 1000u + (uint32_t)((f * 999 + 34) / 68);
             pg->stale = 1;
@@ -901,14 +1258,14 @@ static void gp_down(uint8_t *w, const int32_t *pt)
     int x = pt[0], y = pt[1];
     if (!g)
         return;
-    if (y < TAB_H) {                                    /* the tabs: RHY and SETUP exist so far */
-        if (x < 80 || x >= 240) {
-            pg->tab = x < 80 ? 0 : 3;
-            pg->stale = 1;
-            pg->row = 0;
-            pg->popup = 0;
-            pg->dirty = 1;
-        }
+    if (y < TAB_H) {                                    /* the tabs: RHY | PIT | PIT2 | SETUP */
+        pg->tab = (uint8_t)(x / 80 > 3 ? 3 : x / 80);
+        if (pg->tab == 1 || pg->tab == 2)
+            pit_start(pg);
+        pg->stale = 1;
+        pg->row = 0;
+        pg->popup = 0;
+        pg->dirty = 1;
         return;
     }
     if (pg->popup) {                                    /* a choice tapped, or a tap outside: the pop-up shuts */
@@ -950,21 +1307,25 @@ static void gp_down(uint8_t *w, const int32_t *pt)
                 pg->bake_to = (uint8_t)((bake_pat(pg) + 1) & 3);
             else
                 pg->bake_mode ^= 1;
-        } else if (y >= SU_NOTE_Y && y < SU_NOTE_Y + ROW_H + 1) {
-            pg->row = 0;
-            if (x < 240) {
-                pg->drag = (uint8_t)(2 + x / 80);
-                fader_at(pg, g, 0, x / 80, x);
-            } else {
+        } else if (y >= SU_NOTE_Y - 2 * (ROW_H + 1) && y < SU_NOTE_Y + ROW_H + 1 && su_hit(pg, y) >= 0) {
+            struct gen_pset *ps = pset_of(pg);
+            int padm = ps && (ps->flags & GEN_PSET_PADS), r = su_hit(pg, y), kind = su_kind(padm, r), c = x / 80 > 3 ? 3 : x / 80;
+            pg->row = (uint8_t)r;
+            if (kind == SK_SEED) {
+                if (x < 160) {
+                    pg->drag = (uint8_t)(2 + r * 4 + c);
+                    fader_at(pg, g, r, c, x);
+                } else if (x < 240) {
+                    if (ps)
+                        pads_toggle(ps);                /* OUTPUT: 1 pad / 4 pads */
+                }
+            } else if (x < 240) {
+                pg->drag = (uint8_t)(2 + r * 4 + c);
+                fader_at(pg, g, r, c, x);
+            } else if (kind == SK_NOTE) {
                 g->used ^= GEN_LIVE;                    /* GEN 1e: LIVE on / off (this pattern's GEN plays from the audio block) */
             }
-        } else if (y >= SU_SEED_Y && y < SU_SEED_Y + ROW_H) {
-            pg->row = 1;
-            if (x < 160) {
-                pg->drag = (uint8_t)(6 + x / 80);
-                fader_at(pg, g, 1, x / 80, x);
-            }
-        } else if (y >= SU_BIG_Y && y < SU_BIG_Y + SU_BIG_H) {
+        } else if (y >= su_big_y(pg) && y < su_big_y(pg) + su_big_h(pg)) {
             if (x < 160) {
                 pg->bake_req = 1;                       /* BAKE: the next tick does it */
             } else {                                    /* Reseed all: new seeds from the clock */
@@ -975,6 +1336,23 @@ static void gp_down(uint8_t *w, const int32_t *pt)
         }
         pg->acc[0] = pg->acc[1] = pg->acc[2] = pg->acc[3] = 0;
         pg->dirty = 1;
+        return;
+    }
+    if (pg->tab == 1 || pg->tab == 2) {
+        for (int r = 0; r < 3; r++)
+            if (y >= ROW_Y(r) && y < ROW_Y(r) + ROW_H) {
+                int col = x / 80 > 3 ? 3 : x / 80;
+                pg->row = (uint8_t)r;
+                pg->acc[0] = pg->acc[1] = pg->acc[2] = pg->acc[3] = 0;
+                if (pg->tab == 1 && ((r < 2 && !(r == 1 && col == 3)) || (r == 2 && col == 0))) {
+                    pg->drag = (uint8_t)(2 + r * 4 + col);
+                    fader_at(pg, g, r, col, x);
+                } else {
+                    pit_tap(pg, g, r, col);
+                }
+                pg->dirty = 1;
+                return;
+            }
         return;
     }
     for (int r = 0; r < 3; r++)

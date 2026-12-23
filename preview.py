@@ -445,6 +445,58 @@ if __name__ == "__main__":
             touch(80, 40, 30495)                              # BAKE: the box says how many
             shot(f"preview/gen-setup-baked-{tag}.png", theme)
             sys.exit(0)
+        if os.environ.get("PADS"):                            # the SETUP tab with the OUTPUT option (genpage2.c draw_setup)
+            def touch(x, y, t):
+                w = PG + 4
+                e.uc.mem_write(g["MSG"] + 0x40, struct.pack("<ii", x, y))
+                e.call(e.r32(e.r32(w) + 16) & ~1, w, g["MSG"] + 0x40, count=50_000_000)
+                frame(t)
+            touch(280, 10, 30300)                             # SETUP, output 1 pad
+            shot(f"preview/gen-setup-1pad-{tag}.png", theme)
+            touch(200, 95, 30310)                             # OUTPUT: 3 pads
+            touch(6, 130, 30320)                              # the pad row picked (finger at the track start: pad 1)
+            knob(1, 0, 30322)
+            knob(1, 1, 30330)                                 # Tak pad 2
+            knob(2, 4, 30332)                                 # Clp pad 7
+            touch(6, 95, 30350)                               # the note row picked
+            knob(0, 12, 30360)                                # Dum note C-1 -> C0 .. as a Slicer slice
+            shot(f"preview/gen-setup-3pads-{tag}.png", theme)
+            PARAMS[0xB7] = 1                                  # a KEYS sequence: the hint
+            frame(30380)
+            shot(f"preview/gen-setup-3pads-keys-{tag}.png", theme)
+            sys.exit(0)
+        if os.environ.get("PIT"):                             # the PIT and PIT2 tabs (genpage2.c draw_pit, draw_pit2)
+            def touch(x, y, t):
+                w = PG + 4
+                e.uc.mem_write(g["MSG"] + 0x40, struct.pack("<ii", x, y))
+                e.call(e.r32(e.r32(w) + 16) & ~1, w, g["MSG"] + 0x40, count=50_000_000)
+                frame(t)
+            touch(120, 10, 30300)                             # the PIT tab
+            shot(f"preview/gen-pit-default-{tag}.png", theme)
+            knob(0, 11, 30400)                                # Stability 0 -> 55
+            knob(1, 4, 30410)
+            knob(3, -6, 30420)                                # Gravity -30
+            touch(6, 75, 30430)                               # row 1 picked (finger at the track start: Wire 0)
+            knob(0, 6, 30440)                                 # Wire 30
+            knob(1, 5, 30450)
+            touch(280, 75, 30455)                             # PITCH On
+            shot(f"preview/gen-pit-edited-{tag}.png", theme)
+            touch(200, 10, 30500)                             # the PIT2 tab
+            shot(f"preview/gen-pit2-default-{tag}.png", theme)
+            touch(280, 70, 30510)                             # Dum octave: tap = +1
+            touch(280, 70, 30520)
+            touch(280, 70, 30525)                             # +3
+            touch(200, 40, 30530)                             # row 2 picked
+            knob(2, -2, 30540)                                # Tak octave -2
+            knob(3, 1, 30550)                                 # Clap octave +1
+            touch(40, 75, 30560)
+            knob(0, 1, 30570)                                 # Phrase next
+            touch(120, 75, 30575)                            # Chords on
+            touch(40, 110, 30580)
+            knob(2, 2, 30585)                                 # Direction Up
+            knob(3, 1, 30590)                                 # Motif next
+            shot(f"preview/gen-pit2-edited-{tag}.png", theme)
+            sys.exit(0)
         knob(0, 25, 30300)                                    # Dum Dens 50 -> 75
         knob(3, 30, 30400)                                    # Dum Drive 50 -> 80
         shot(f"preview/gen-rhy-dum-{tag}.png", theme)

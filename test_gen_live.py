@@ -58,8 +58,13 @@ played = []                                                       # (voice, velo
 last_t = {"t": 0}
 
 
+played_chan = []                                                  # the channel of each note-on (the 5th argument, on the stack)
+
+
 def on_note():
     played.append((e.arg(1), e.arg(2), last_t["t"]))
+    from unicorn.arm_const import UC_ARM_REG_SP
+    played_chan.append(struct.unpack("<I", bytes(e.uc.mem_read(e.uc.reg_read(UC_ARM_REG_SP), 4)))[0] & 0xFFFF)
 
 
 def on_t2off():
@@ -126,6 +131,7 @@ def ratio(n, d, slot=0):
 
 def reset():
     played.clear()
+    played_chan.clear()
     e.uc.mem_write(SEQ + 0x70, bytes(0x204))
     e.uc.mem_write(HITS_USED, bytes(8 + 24 * 32))
 
@@ -412,6 +418,36 @@ before = len(played)
 tick(0, 3840)
 check("hit table full: the pass still plays its notes", len(played) - before > 0)
 check("... and the table is still 32 entries of the old kind", all(e.r32(HITS + 24 * i) == 1 for i in range(32)))
+put(0, 1, 2, K)
+
+# ---- PITCH 3: PADS output (gen.h GEN_PSET_PADS): each lane plays its own pad, chan 0x100 | pad ----
+PSET_A = BLOCK + ((0x56800 + 0x44110 + 0x1800 + 0x2D4 + 7) & ~7)
+PS7 = PSET_A + 7 * 15                                              # cell (1, 2), pattern A = entry 7
+pattern()
+ratio(1, 1)
+K2 = knobs(clap=1000)
+put(0, 1, 2, K2)
+notes, _ = run(pass_of(16, 1, 1))
+check("pads off: every note-on has chan 0x100", len(played_chan) > 0 and set(played_chan) == {0x100}, set(played_chan))
+e.uc.mem_write(PS7, bytes([0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 3 << 4, 5]))   # PADS; Dum pad 2, Tak pad 4, Clap pad 6
+np_, _ = run(pass_of(16, 1, 1))
+by = {36: 0x101, 38: 0x103, 39: 0x105}
+check("pads on: the same notes at the same ticks as with pads off", np_ == notes, (np_[:3], notes[:3]))
+check("... each lane on its pad: Dum 0x101, Tak 0x103, Clap 0x105",
+      len(played_chan) == len(played) and all(by[v] == c for (v, _vel, _t), c in zip(played, played_chan)),
+      list(zip([p[0] for p in played], played_chan))[:4])
+check("... and all three lanes sound", {c for c in played_chan} == {0x101, 0x103, 0x105}, set(played_chan))
+check("... ratchet hits keep the lane's pad", all(struct.unpack("<IIqiHH", bytes(e.uc.mem_read(HITS + 24 * i, 24)))[4] in (0x101, 0x103, 0x105)
+      for i in range(32) if e.r32(HITS + 24 * i)))
+e.uc.mem_write(PS7, bytes([0x21, 60, 30, 50, 0, 0, 0, 50, 0, 0, 0, 0, 7, 0, 0]) + b"")   # pitch on + PADS, pads 1, 1, 1
+e.uc.mem_write(PS7 + 13, bytes([0, 0]))
+npp, _ = run(pass_of(16, 1, 1))
+tak = [v for (v, _vel, _t), c in zip(played, played_chan) if c == 0x100 and v not in (36, 39)]
+dum = {v for (v, _vel, _t), c in zip(played, played_chan) if v in (36, 39)}
+check("pads + pitch on, all lanes on pad 1: every note-on is chan 0x100", len(played_chan) > 0 and set(played_chan) == {0x100}, set(played_chan))
+check("... Dum and Clap stay plain hits (36 and 39 only); Tak is pitched around its note (38)",
+      dum <= {36, 39} and len(set(tak)) > 1 and all(20 <= v <= 60 for v in tak), (sorted(dum), sorted(set(tak))))
+e.uc.mem_write(PS7, bytes(15))
 put(0, 1, 2, K)
 
 # ---- save / load of the live bits is in test_gen_save.py ----

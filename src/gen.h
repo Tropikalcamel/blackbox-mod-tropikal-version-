@@ -49,21 +49,33 @@ struct gen_knobs {
 _Static_assert(sizeof(struct gen_knobs) == 36, "gen_knobs packing");
 
 
-/* PITCH stage 2: the pitch engine's per-sequence settings (80 x 10 B), the keys block's tail right behind pattern A. All
+/* PITCH stage 2: the pitch engine's per-sequence settings (80 x 12 B), the keys block's tail right behind pattern A. All
    zero = pitch off (GEN plays its three fixed notes as before). Zeroed whenever pattern A's table is (re)started (gen.c
    entry(), boot). Not saved yet: the Pitch tab and its <gen> attributes are stage 3. Values are percent. */
 #define GEN_PSET_OFFSET  ((GEN_OFFSET + GEN_BYTES + 7u) & ~7u)
 #define GEN_PSET_ON      1u     /* flags bit 0: use the pitch engine */
 #define GEN_PSET_CHORD   2u     /* bit 1: chord_on */
 #define GEN_PSET_SCALE   4u     /* bit 2: follow = Scale (else Maqam) */
-#define GEN_PSET_GDIR(f) ((int)(((f) >> 3) & 3u) - 1)   /* bits 3-4: gravdir + 1 */
+#define GEN_PSET_PADS    0x20u  /* bit 5: output = one pad per engine (else all on the sequence's own pad) */
+#define GEN_PSET_GDIR(f) ((((f) >> 3) & 3u) == 1u ? 1 : (((f) >> 3) & 3u) == 2u ? -1 : 0)   /* bits 3-4: 0 Off, 1 Up, 2 Down (all zero = Off) */
+#define GEN_PSET_GDIR_SET(ps, d) ((ps)->flags = (uint8_t)(((ps)->flags & ~0x18u) | ((d) > 0 ? 8u : (d) < 0 ? 16u : 0u)))
+#define GEN_PSET_INIT    0x40u  /* bit 6: the knobs were given their start values (the first look at the PIT / PIT2 tab) */
 struct gen_pset {
     uint8_t flags, stab, evolve, range, wire, orn, intiqal, lock;   /* 0..100 */
     int8_t  grav;                                                   /* -100..100 */
     uint8_t mode;                  /* bits 0-1 motif, 2-3 phrase, 4-5 rangemode, 6-7 evomode */
+    uint8_t oct[2];                /* PITCH 3: octave offsets, signed nibbles -3..+3: oct[0] = Dum | Tak << 4, oct[1] = Clap (bits 4-7 spare) */
+    uint8_t pseed;                 /* PITCH 3: the pitch's own seed (0 = none; Reseed pitch changes it) */
+    uint8_t pad[2];                /* PADS output: the pad (0..7 = pad 1..8) of each destination, nibbles: pad[0] = Dum | Tak << 4, pad[1] = Clap */
 };
-_Static_assert(sizeof(struct gen_pset) == 10, "gen_pset packing");
-#define GEN_PSET_BYTES   (GEN_ALL * 10u)
+_Static_assert(sizeof(struct gen_pset) == 15, "gen_pset packing");
+#define GEN_PSET_BYTES   (GEN_ALL * 15u)
+#define GEN_PSET_PAD(ps, e)  (((ps)->pad[(e) >> 1] >> (((e) & 1) * 4)) & 7u)   /* destination 0 Dum, 1 Tak (the pitched one), 2 Clap */
+#define GEN_PSET_PAD_SET(ps, e, v) ((ps)->pad[(e) >> 1] = (uint8_t)(((ps)->pad[(e) >> 1] & ~(15u << (((e) & 1) * 4))) | (((unsigned)(v) & 7u) << (((e) & 1) * 4))))
+_Static_assert(GEN_PSET_OFFSET + GEN_PSET_BYTES <= 0x56800u + 0x44110u + 0x2000u, "the settings stay inside keystrip.c's 0x2000 block");
+/* lane 0 Dum, 1 Tak, 2 Clap: octave offset -3..+3 (0 = the engine's own base: Dum C2, Tak and Clap C4) */
+#define GEN_PSET_OCT(ps, l)  ((int)(((ps)->oct[(l) >> 1] >> (((l) & 1) * 4)) & 15u) - ((((ps)->oct[(l) >> 1] >> (((l) & 1) * 4)) & 8u) ? 16 : 0))
+#define GEN_PSET_OCT_SET(ps, l, v) ((ps)->oct[(l) >> 1] = (uint8_t)(((ps)->oct[(l) >> 1] & ~(15u << (((l) & 1) * 4))) | (((unsigned)(v) & 15u) << (((l) & 1) * 4))))
 
 struct gen_block {
     uint32_t magic;

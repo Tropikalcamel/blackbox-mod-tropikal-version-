@@ -257,6 +257,26 @@ touch(80, 40, 30268)
 frame(30270)
 check("Merge on the same hits adds nothing (stock's add would have toggled them off)",
       len(evs(0)) == len(ev) and not calls["add"], (len(evs(0)), len(ev), len(calls["add"])))
+# PITCH 3: PADS output: Bake writes each lane's notes on its own pad (chan 0x100 | pad), pitches unchanged
+PS0 = SDRAM + ((0x56800 + 0x44110 + 0x1800 + 0x2D4 + 7) & ~7)          # cell 0's gen_pset (15 bytes)
+before_ids = {x["id"] for x in evs(0)}
+e.uc.mem_write(PS0, bytes([0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 3 << 4, 5]))   # PADS: Dum pad 2, Tak pad 4, Clap pad 6
+calls["add"].clear()
+touch(80, 22, 30271)                                 # BAKE, the short bar of the 3-pads layout
+frame(30272)
+new = [x for x in evs(0) if x["type"] == 1 and x["id"] not in before_ids]
+check("pads on, Merge: BAKE adds each lane's notes again on its own pad (the old chan 0x100 ones do not block them)",
+      len(new) == first and len(calls["add"]) == first, (len(new), first, len(calls["add"])))
+check("... Dum on chan 0x101, Tak 0x103, Clap 0x105, the pitches still 36 / 38 / 39",
+      all({36: 0x101, 38: 0x103, 39: 0x105}[x["pitch"]] == x["chan"] for x in new), [(x["pitch"], x["chan"]) for x in new[:4]])
+check("... the roll's own filter still passes them (high byte 1)",
+      all((struct.unpack("<I", struct.pack("<BBH", 1, x["cond"], x["chan"]))[0] & _mask) == _want for x in new))
+e.uc.mem_write(PS0, bytes(15))
+_n = e.r32(cells[0] + 0x18 + 4)                      # take our test notes out again: the checks below count pattern A's
+_hs = [h for h in struct.unpack(f"<{_n}H", bytes(e.uc.mem_read(HAND(0), _n * 2)))
+       if e.r32(POOL(0) + h * 0x18 + 12) in before_ids]
+e.uc.mem_write(HAND(0), struct.pack(f"<{len(_hs)}H", *_hs))
+e.w32(cells[0] + 0x18 + 4, len(_hs))
 touch(40, 178, 30272)                                # Bake to: B
 check("Bake to tapped: pattern B", e.r8(BAKE_TO) == 1)
 touch(80, 40, 30274)
@@ -330,6 +350,39 @@ seq(0x00)
 frame(30700)
 # the page left open while the roll is left: THAT sequence comes back on GEN (Roi 2026-12-22: several GENs at once)
 g["tap"](0x27, 30800)
+frame(30802)
+# ---- PITCH 3: the PIT / PIT2 tabs and the 3-pads hint, through the page's own touch and knob code ----
+PS_ = lambda: bytes(e.uc.mem_read(PS0, 15))
+e.uc.mem_write(PS0, bytes(15))
+touch(120, 10, 30804)
+check("PIT tab, first look: the knobs start at Stab 60, Evolve 30, Range 50, Lock 50 (all zero = one flat note), pitch still off",
+      e.r8(TAB) == 1 and PS_()[1:4] == bytes([60, 30, 50]) and PS_()[7] == 50 and PS_()[0] == 0x40, PS_().hex())
+touch(280, 75, 30806)
+check("...PITCH tapped: on", PS_()[0] & 1 == 1)
+touch(4, 110, 30808)
+check("...a finger at the left end of Stability: 0", PS_()[1] == 0, PS_()[1])
+touch(120, 10, 30810)
+check("...the tab again does not put the start values back", PS_()[1] == 0, PS_()[1])
+touch(200, 10, 30812)
+dirs = []
+for i in range(4):
+    dirs.append(PS_()[0] >> 3 & 3)
+    touch(200, 110, 30814 + i)
+check("PIT2: Direction starts Off; taps go Up, Down, Off", dirs == [0, 1, 2, 0], dirs)
+octs = []
+for i in range(8):
+    touch(280, 75, 30820 + i)
+    v = PS_()[10] & 15
+    octs.append(v - 16 if v > 7 else v)
+check("...Dum octave taps: +1 +2 +3, then -3 up to +1", octs == [1, 2, 3, -3, -2, -1, 0, 1], octs)
+check("...the Tak octave in the same byte is untouched", PS_()[10] >> 4 == 0)
+SEQ_MODE = TAB + 5
+for i, val in enumerate((0, 1, 2, 0)):
+    PARAMS[0xB7] = val
+    frame(30830 + i)
+    check(f"sequence mode {val} (PADS / KEYS / MIDI): the page knows it, for the needs-PADS hint", e.r8(SEQ_MODE) == val, e.r8(SEQ_MODE))
+e.uc.mem_write(PS0, bytes(15))
+touch(40, 10, 30840)
 frame(30850)
 check("GEN open on sequence 0x00", e.r8(SHOWN) == 1)
 frame(32000)                                         # a gap: the roll was left and entered again

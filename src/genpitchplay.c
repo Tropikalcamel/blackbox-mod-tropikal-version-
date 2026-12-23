@@ -72,7 +72,7 @@ int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struc
     if (!ps)
         return 0;
 #if GEN_PITCH_PRESET
-    (void)ps;
+    (void)ps;   /* (the octave offsets still come from ps) */
     P.stab = 600; P.evolve = 300; P.range = 500; P.wire = 0; P.orn = 0; P.intiqal = 0;
     P.grav = 0; P.lock = 50; P.motif = 0; P.phrase = 0; P.rangemode = 0; P.evomode = 0;
     P.chord_on = 0; P.follow = 0; P.gravdir = 0;
@@ -88,7 +88,7 @@ int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struc
 #endif
     P.scale = g->scale < GEN_NKEYS ? g->scale : 0;
     P.root = (uint8_t)((g->root + 9u) % 12u);               /* GEN's root 0 = A, the engine's 0 = C */
-    P.seed = g->tak.seed ^ (g->dum.seed * 0x9e3779b9u);
+    P.seed = g->tak.seed ^ (g->dum.seed * 0x9e3779b9u) ^ ((uint32_t)ps->pseed * 0x7f4a7c15u);
 #ifdef GEN_PITCH_PROBE
     {   /* the room below this frame: sp - the task's stack base (FreeRTOS pxCurrentTCB 0x2401f2a8, TCB + 0x30 = pxStack) */
         uint32_t sp, base = *(const uint32_t *)(*(const uint32_t *)0x2401f2a8u + 0x30u);
@@ -100,11 +100,15 @@ int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struc
     }
 #endif
     gen_pitch_eval(&P, gp, bar, o, po, evo_for(mem, cell));
-    return 1;
+    /* the return value carries the octave offsets on to gen_pitch_midi: bit 0 = on, then 3 x 4 bits (offset + 3) */
+    int pk = 1;
+    for (int l = 0; l < 3; l++)
+        pk |= (GEN_PSET_OCT(ps, l) + 3) << (4 + 4 * l);
+    return pk;
 }
 
 /* lane 0 Dum, 1 Tak, 2 Clap; st = step. -1 = this step has no pitch (play the fixed note) */
-int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, int lane, int st)
+int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, int lane, int st, int pk)
 {
     int deg, sc = g->scale < GEN_NKEYS ? g->scale : 0, shift = 0, desc = 0, oct = 0, base;
     int home = gen_home_tonic(sc, (int)((g->root + 9u) % 12u));
@@ -122,7 +126,7 @@ int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, in
     if (deg == GEN_DEG_NONE)
         return -1;
     int cents = gen_pitch_cents(sc, deg, desc, home + shift);
-    int m = base + oct + fdiv_(cents + 50, 100);
+    int m = base + oct + 12 * (((pk >> (4 + 4 * lane)) & 15) - 3) + fdiv_(cents + 50, 100);
     return m < 0 ? 0 : m > 127 ? 127 : m;
 }
 
