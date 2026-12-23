@@ -56,7 +56,7 @@ PLAIN_REGIONS = {"PS_OFFSET": "40",                  # filter_dsp.c: 20 pads x 2
                  "DYN_TABLE_OFFSET": "4 * 4",
                  "GEN_PSET_OFFSET": "GEN_PSET_BYTES"}   # gen.h: the pitch settings, 80 x 10 B (gen.c)        # dyn.h: the heap blocks' table, one word per slot (DYN_SLOTS)
 # a file that only uses an offset another file owns (the struct is checked there): (file, macro)
-KNOWN_USES = {("env2_dsp", "LFO_OFFSET"), ("genpitchplay", "ARP_OFFSET")}   # genpitchplay: the probe words (arp.c / seqmod.h own struct arp_state)
+KNOWN_USES = {("env2_dsp", "LFO_OFFSET"), ("genpitchplay", "ARP_OFFSET"), ("genlive", "SEQMOD_OFFSET")}   # genlive: the state seqmod.c owns, for drum_is; genpitchplay: the probe words (arp.c / seqmod.h own struct arp_state)
 # debug-only blocks that exclude each other (prof.c #errors on both)
 EXCLUSIVE = {frozenset({"SD_OFFSET", "PROF_OFFSET"})}
 VARIANTS = {"filter": ["-DSLICE_DIAG=1"], "prof": ["-DCPU_PROF=1"]}

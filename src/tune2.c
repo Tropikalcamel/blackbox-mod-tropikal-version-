@@ -355,15 +355,12 @@ static int load_index(struct tune *t)
     return 1;
 }
 
-static int load_cents(struct tune *t, unsigned scale_id, unsigned root_key)
+/* where Allami's 12 cents for this scale and root are in the table, 0 = none */
+static uint32_t cents_at(unsigned scale_id, unsigned root_key)
 {
-    int16_t tmp[12];
-    for (int i = 0; i < 12; i++)
-        tmp[i] = 0;
-
-    if (scale_id >= SCALE_SLOTS)
+    uint16_t off = 0;
+    if (scale_id >= SCALE_SLOTS || !table_read(TUNE_HDR_SIZE + scale_id * 2u, &off, 2))
         return 0;
-    uint16_t off = t->index[scale_id];
     if (!off)
         return 0;
 
@@ -378,8 +375,16 @@ static int load_cents(struct tune *t, unsigned scale_id, unsigned root_key)
     for (unsigned k = 0; k < root_key; k++)
         skip += (root_mask >> k) & 1u;
 
-    uint32_t rec_off = (uint32_t)off + 2u + skip * 24u;
-    if (!table_read(rec_off, tmp, 24))
+    return (uint32_t)off + 2u + skip * 24u;
+}
+
+static int load_cents(struct tune *t, unsigned scale_id, unsigned root_key)
+{
+    int16_t tmp[12];
+    for (int i = 0; i < 12; i++)
+        tmp[i] = 0;
+    uint32_t rec_off = cents_at(scale_id, root_key);
+    if (!rec_off || !table_read(rec_off, tmp, 24))
         return 0;
 
     for (int i = 0; i < 12; i++)
@@ -556,8 +561,72 @@ void tune_disk_poll(uint8_t *mem)
     }
 }
 
+/* Allami: the ratio for r0 semitones, moved by what the table says for the played key (cents[] = pitch classes, from root rk) */
+static float allami_ratio(int r0, int cents, int nk, int rk)
+{
+    float x = (float)(cents - (nk - rk) * 100) * 5.776226505e-04f;   /* ln(2) / 1200 */
+    return fw_stock_ratio(r0) * (1.0f + x * (1.0f + x * (0.5f + x * 0.16666667f)));
+}
+
+/* PITCH 0f: pitch class of the PLAYED note (absolute), not of note - root: a multisample zone's root (e.g. D) made r0 % 12 pick
+   the neighbour key's cents. Out of range -> old behaviour (root C). */
+static int key_of(int r0, int note)
+{
+    int nk = (note >= 0 && note < 128) ? note % 12 : r0 % 12;
+    return nk < 0 ? nk + 12 : nk;
+}
+
+/* Quarter tones lie half way between two keys: rounding alone takes the wrong one for 235 of the 1,272 scale / root pairs (the table
+   tunes the other key to the note). So GEN takes, of the rounded key and its neighbours, the one the table puts nearest to the
+   wanted pitch, both measured from the tonic (Allami moves some tonics a few cents). No table: the rounded key. */
+int tune_key(unsigned scale, unsigned root_key, int tonic, int want, int key)
+{
+    int16_t c[12];
+    uint32_t at = cents_at(scale, root_key);
+    if (!at || !table_read(at, c, 24))
+        return key;
+    int home = tonic + 50 >= 0 ? (tonic + 50) / 100 : -((-tonic - 50 + 99) / 100), best = key, err = 1 << 30;
+    for (int i = 0; i < 4; i++) {                       /* the key itself (it wins a tie), one below, one above; first the tonic's own shift */
+        int k = i == 0 ? home : i == 1 ? key : i == 2 ? key - 1 : key + 1;
+        int pc = ((k % 12) + 12) % 12, at_c = k * 100 + c[pc] - (pc - (int)root_key) * 100;
+        if (i == 0) {
+            want += at_c - tonic;
+            continue;
+        }
+        int d = at_c > want ? at_c - want : want - at_c;
+        if (d < err) {
+            err = d;
+            best = k;
+        }
+    }
+    return best;
+}
+
+#define MS_NOW (*(const volatile uint32_t *)0x2401f1a4u)
+
+/* a GEN's pitched note is about to sound on this pad (genlive.c gen_tune_note) */
+void tune_pad_mark(uint8_t *mem, unsigned pad, unsigned scale, unsigned root_key)
+{
+    struct tune *t = (struct tune *)(mem + TUNE_OFFSET);
+    if (t->magic != TUNE_MAGIC || pad > 15u || scale >= SCALE_SLOTS)
+        return;
+    t->gp_scale[pad] = (uint8_t)(scale + 1u);
+    t->gp_root[pad] = (uint8_t)(root_key % 12u);
+    t->gp_ms[pad] = MS_NOW;
+}
+
+/* the engine object's pad if a GEN marked it just now, else -1. Its id at + 0x18: bank << 16 | row << 8 | col (glide2.c) */
+static int marked_pad(const volatile struct tune *t, const uint8_t *engine)
+{
+    if (!engine)
+        return -1;
+    uint32_t id = *(const uint32_t *)(const void *)(engine + 0x18);
+    unsigned row = (id >> 8) & 0xffu, col = id & 0xffu, i = row * 4u + col;
+    return row < 4u && col < 4u && t->gp_scale[i] && MS_NOW - t->gp_ms[i] <= TUNE_MARK_MS ? (int)i : -1;
+}
+
 /* Audio task (scales.c tune_ratio): lockless pitch ratio calculation */
-float tune2_ratio(uint8_t *mem, int r0, int note)
+float tune2_ratio(uint8_t *mem, int r0, int note, const uint8_t *engine)
 {
 #ifdef TUNE_PROBE
     volatile struct tune *t = (volatile struct tune *)(mem + TUNE_OFFSET);
@@ -570,27 +639,30 @@ float tune2_ratio(uint8_t *mem, int r0, int note)
 #else
     const volatile struct tune *t = (const volatile struct tune *)(mem + TUNE_OFFSET);
 #endif
-    if (t->magic != TUNE_MAGIC || !t->tuning_on || !t->active)
+    if (t->magic != TUNE_MAGIC || !t->tuning_on)
+        return fw_stock_ratio(r0);
+    if (t->want_mode == TUNE_ALLAMI && t->index_state == 1u) {    /* PIT 3b: a GEN's note: its own scale and root, whatever Keys has */
+        int pad = marked_pad(t, engine);
+        if (pad >= 0) {
+            int rk = (int)t->gp_root[pad], nk = key_of(r0, note);
+            uint32_t at = cents_at(t->gp_scale[pad] - 1u, (unsigned)rk);
+            int16_t c;
+            if (!at || !table_read(at + (uint32_t)nk * 2u, &c, 2))
+                return fw_stock_ratio(r0);                          /* Allami has nothing for it: the plain keys */
+            return allami_ratio(r0, c, nk, rk);
+        }
+    }
+    if (!t->active)
         return fw_stock_ratio(r0);
 
     if (!t->mode) {
         /* Allami: 12-note pre-adjusted cents */
-        int rk = (int)t->root_key;
-        /* PITCH 0f: pitch class of the PLAYED note (absolute), not of note - root: a multisample zone's root
-           (e.g. D) made r0 % 12 pick the neighbour key's cents. Out of range -> old behaviour (root C). */
-        int nk = (note >= 0 && note < 128) ? note % 12 : r0 % 12;
-        if (nk < 0)
-            nk += 12;
+        int nk = key_of(r0, note);
 #ifdef TUNE_PROBE
         t->pr_path = 1;
         t->pr_nk = (uint8_t)nk;
 #endif
-
-        float base = fw_stock_ratio(r0);
-        float delta = (float)((int)t->allami_cents[nk] - (nk - rk) * 100);
-        float x = delta * 5.776226505e-04f;   /* ln(2) / 1200 */
-        float corr = 1.0f + x * (1.0f + x * (0.5f + x * 0.16666667f));
-        return base * corr;
+        return allami_ratio(r0, t->allami_cents[nk], nk, (int)t->root_key);
     }
 
     /* SCL mode: implicit unison 1/1 = 0 cents at degree 0;

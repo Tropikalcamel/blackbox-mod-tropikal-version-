@@ -37,3 +37,4 @@ test_gen_live_entry.py
 test_mut.py
 test_mutui.py
 test_gen_pitch.py
+test_gen_tune.py

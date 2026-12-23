@@ -447,10 +447,9 @@ void seqmod_ratchet_load(uint8_t *event, const void *element)
 
 /* MUT (mut.c): from seqmod_mut_thunk, at the note player's scale snap (bl 0x0806e960 @0x0805d2a4): frame = the
    player's sp (the note's event copy at + 0x30), pitch = what it snaps. Returns the pitch to snap. */
-int seqmod_mut_pitch(const uint8_t *frame, int pitch)
+int seqmod_mut_pitch(const uint8_t *frame, int pitch, const uint8_t *seq)
 {
-    unsigned m = *(const uint16_t *)(frame + 0x30 + MUT_FIELD);
-    return m && b2_live() ? mut_pitch(m, pitch) : pitch;
+    return b2_live() ? gen_player_note(master_block(), seq, frame, pitch) : pitch;   /* PIT 3b: + the pad's tuning (genlive.c) */
 }
 
 /* Batch 7, Drum in the mode list (drum.h). The list is stock's registration of 0xb7 with a 4th name (patches/seqmod.py).

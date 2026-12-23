@@ -7,8 +7,8 @@
  *    gen_pitch_eval. It also edits the rhythm in `o` (Wire: dropped hits, ratchets). Returns 0 when the cell has pitch off:
  *    the caller plays its three fixed notes as before.
  *  - gen_pitch_midi: a step's scale degree -> MIDI note. Step A: whole notes only. The engine's cents are rounded to the
- *    nearest key (the maqam's quarter tones land on the key the Keys tuning (Allami) then bends), so the quarter tones
- *    come from the Keys tuning hook, not from here; this only works while the Keys scale and root match GEN's.
+ *    key Allami tunes nearest to them (tune2.c tune_key), and the note's pad is marked with the GEN's scale and root
+ *    (genlive.c gen_tune_note), so the quarter tones come from the tuning hook with GEN's own scale, whatever Keys has.
  *    Base octave: Dum C2 (36), Tak and Clap C4 (60), plus the root's pitch class. Ear test: these are guesses.
  *  - Evolve state: 8 slots of gen_evo_state in the tail of the note repeat's block (repeat.h), claimed per cell.
  *
@@ -19,6 +19,7 @@
 #include "gen.h"
 #include "gen_pitch.h"
 #include "repeat.h"
+#include "tune.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -126,7 +127,7 @@ int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, in
     if (deg == GEN_DEG_NONE)
         return -1;
     int cents = gen_pitch_cents(sc, deg, desc, home + shift);
-    int m = base + oct + 12 * (((pk >> (4 + 4 * lane)) & 15) - 3) + fdiv_(cents + 50, 100);
+    int m = base + oct + 12 * (((pk >> (4 + 4 * lane)) & 15) - 3) + tune_key((unsigned)(g->scale < GEN_NKEYS ? g->scale : 0), (g->root + 9u) % 12u, home, cents, fdiv_(cents + 50, 100));
     return m < 0 ? 0 : m > 127 ? 127 : m;
 }
 

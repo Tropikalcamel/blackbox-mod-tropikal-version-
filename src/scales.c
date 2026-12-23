@@ -81,12 +81,12 @@ typedef void (*fb_load_fn)(uint8_t *app, const char *path, void *cell_ref, int l
 #define fw_fb_load      ((fb_load_fn)(0x080a0ac8u | 1u))
 #define TUNE_CARD_FOUND (*(const volatile uint8_t *)(0x240021a4u + 0x15u))
 
-float tune_ratio(int r0, int r1, int r2, int note)
+float tune_ratio(int r0, const uint8_t *engine, int r2, int note)
 {
     uint8_t *m = master_block();
     if (m && b2_live())
-        return tune2_ratio(m, r0, note);
-    (void)r1; (void)r2;
+        return tune2_ratio(m, r0, note, engine);
+    (void)r2;
     return fw_stock_ratio(r0);
 }
 

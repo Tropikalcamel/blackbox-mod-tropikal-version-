@@ -299,6 +299,7 @@ seqmod_arp_noteon_thunk:
 seqmod_mut_thunk:
     push    {r0, r2, r3, lr}
     add     r0, sp, #16
+    mov     r2, r5              @ the player's sequence (PIT 3b)
     bl      seqmod_mut_pitch
     mov     r1, r0
     pop     {r0, r2, r3, lr}

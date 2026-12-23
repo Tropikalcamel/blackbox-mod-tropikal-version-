@@ -33,6 +33,8 @@
 #include "gen.h"
 #include "gen_engine.h"
 #include "drum.h"
+#include "mut.h"
+#include "tune.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -50,6 +52,10 @@ typedef uint32_t (*voice_fn)(const void *pattern_scale, uint32_t pitch);
 #define PAT_SCALE     0x24
 #define PAT_BASE      0x38       /* int64: this pass's loop start */
 #define EV_CHAN       0x100      /* every stock note has chan 256 (bake) */
+#define SEQ_NOT_MIDI  0x59       /* 0 = MIDI mode (setting 0xb7) */
+#define SEQ_KEYS      0xca9      /* 1 = KEYS mode (setting 0xb8): every note goes to the Play Pad .. */
+#define SEQ_PLAY_PAD  0xcac      /* .. 0 .. 15 (setting 0xb9) */
+#define SEQMOD_OFFSET (0x56800u + 0x3e110u)   /* seqmod.c */
 
 static int64_t floor_div(int64_t a, int64_t b)           /* b > 0 */
 {
@@ -87,6 +93,37 @@ int gen_replace(seqmod_state_t *s, uint8_t *mem, const uint8_t *seq)
         return 0;
     struct gen_knobs *g = knobs_of(mem, seq, &pat, 0);
     return g && (g->used & GEN_LIVE);
+}
+
+/* PIT 3b, Allami: a note of this sequence is about to sound. If its GEN has the pitch on, the pad it goes to is marked with the
+   GEN's own scale and root (tune2.c reads the mark at the note-on, a moment later). Live notes, their ratchets, and baked notes
+   through stock's player come by here. The pad as stock's note-on picks it (0x0805cf0c): KEYS the Play Pad, else the channel's.
+   3 pads: only the Tak pad carries the melody. */
+void gen_tune_note(uint8_t *mem, const uint8_t *seq, unsigned chan)
+{
+    const uint8_t *pat;
+    int cell = 0;
+    struct gen_knobs *g = knobs_of(mem, seq, &pat, &cell);
+    if (!g || !seq[SEQ_NOT_MIDI])
+        return;
+    const struct gen_pset *ps = gen_pset(mem, cell);
+    if (!ps || !(ps->flags & GEN_PSET_ON) || (chan & 0x1e0u) != EV_CHAN || drum_is((seqmod_state_t *)(mem + SEQMOD_OFFSET), seq))
+        return;
+    unsigned pad = chan & 0x1fu;
+    if ((ps->flags & GEN_PSET_PADS) && pad != GEN_PSET_PAD(ps, 1))
+        return;
+    if (seq[SEQ_KEYS])
+        pad = *(const uint32_t *)(const void *)(seq + SEQ_PLAY_PAD);
+    tune_pad_mark(mem, pad, g->scale, (g->root + 9u) % 12u);
+}
+
+/* seqmod_mut_pitch (bank 1), at stock's player's scale snap: frame = the player's, the event's copy at + 0x30 */
+int gen_player_note(uint8_t *mem, const uint8_t *seq, const uint8_t *frame, int pitch)
+{
+    if (mem)
+        gen_tune_note(mem, seq, *(const uint16_t *)(const void *)(frame + 0x32));
+    unsigned m = *(const uint16_t *)(const void *)(frame + 0x30 + MUT_FIELD);
+    return m ? mut_pitch(m, pitch) : pitch;
 }
 
 /* duck_block, every block: is any GEN live (the note player's early-out must let the sequences through) */
@@ -240,8 +277,9 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
                 rat = RATCHET_MAX;
             int32_t whole = (int32_t)(grid_t(k + gate, unit, n, d) - at);       /* gate steps of the ratio grid */
             int32_t gated = (int32_t)((float)whole * duty * (float)gpct / 100.0f + 0.5f);
-            uint32_t voice = padm ? pitch : fw_voice(pat + PAT_SCALE, pitch);
+            uint32_t voice = padm || pitched ? pitch : fw_voice(pat + PAT_SCALE, pitch);   /* pitched: GEN's scale, not the sequence's */
             uint16_t chan = padm ? (uint16_t)(EV_CHAN + GEN_PSET_PAD(ps, lane)) : EV_CHAN;
+            gen_tune_note(mem, seq, chan);
             lane_note(s, seq, clock, a3, a5, voice, chan, (uint8_t)(vel < 1 ? 1 : vel > 127 ? 127 : vel), base + at, gated, whole,
                       (unsigned)rat);
         }

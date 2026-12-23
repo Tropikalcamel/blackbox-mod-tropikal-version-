@@ -23,6 +23,7 @@
 #include "seqmod.h"
 
 #define FN(addr) ((addr) | 1u)
+#define SEQMOD_OFFSET (0x56800u + 0x3e110u)            /* seqmod.c: the state's place in the master block */
 
 typedef void (*note_on_fn)(uint8_t *seq, uint32_t voice, uint32_t vel, int32_t offset, uint32_t chan, uint32_t a5);
 typedef void (*note_off_fn)(uint8_t *seq, uint32_t voice, int32_t a3, uint32_t chan, uint32_t a5);
@@ -138,7 +139,9 @@ void ratchet_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, u
         s->hit[i].seq = 0;                              /* taken before it plays: never twice */
         if (s->hits_used)
             s->hits_used--;
-        if (limit - t <= RATCHET_STALE)
+        if (limit - t <= RATCHET_STALE) {
+            gen_tune_note((uint8_t *)s - SEQMOD_OFFSET, seq, chan);
             ratchet_play(seq, clock, a3, a5, voice, chan, vel, t, gate);
+        }
     }
 }

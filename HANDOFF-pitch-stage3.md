@@ -34,6 +34,8 @@ Pitch works, the algorithms are "tuned quite okay". It needs more testing. Then:
 1. **3 pads output works in PADS mode** (Roi, 2026-12-23, after first reporting it dead): the sequence was in KEYS mode, where stock sends every
    note to the Play Pad. So the orange "needs PADS" hint is too easy to miss. Ideas, not decided: a clearer message when OUTPUT is tapped, or
    offer the mode switch there (stock clears the notes on KEYS <-> PADS, so never switch silently).
+   The melody on the TAK PAD works too (Roi tested, 2026-12-23: "very balanced"). Stock's real note-on run in the emulator agrees. By disassembly:
+   a Sample pad pitches by note - root (0x0805A734 -> 0x08058548); a Slicer only picks the slice, note - 36, clamped to the last (0x08065E9C).
 2. **Pads 1 .. 16, not 1 .. 8.** The nibbles hold 0 .. 15: change the 7u masks in gen.h, the slider and clamps in genpage2.c, the tests.
 3. **CHANCE fader after LOCK on PIT** (row 2, second slot): one chance for the whole engine, to thin a busy pattern quickly. Needs a byte in
    gen_pset (80 B of the 120 left) or a spare one; append it at the end, so saved files stay readable. Live and Bake.
@@ -48,6 +50,18 @@ Pitch works, the algorithms are "tuned quite okay". It needs more testing. Then:
    - the curve is flat at the top: the chance of a chord or neighbour note is already 84 % at 60 and 100 % at 100.
    Quick check on the unit: set Evolve to 0 and turn Stability and Range. If they are clear there, the memory is the cause.
    Changing this departs from emulator v52 (golden files): show Roi options first, his ear decides.
+
+7. **Allami from GEN's own scale: BUILT as PIT 3b** (Roi chose B, a tuning per pad, 2026-12-23: "two pads wont play at the same time").
+   `E:\bbox mod\flash-pit-3b`, note in BUILD-NOTE-pit-3b.txt. On the unit, Roi's ear, 2026-12-23: "sounds good".
+   - Each pitched GEN note (live, its ratchets, baked through stock's player) marks its pad with the GEN's scale and root (genlive.c gen_tune_note ->
+     tune2.c tune_pad_mark). tune2_ratio uses the mark for 20 ms, then the pad is on Keys again. Assumed, not measured on the unit: the note-on
+     is handled within those 20 ms. If a GEN pad sounds in the Keys scale now and then, raise TUNE_MARK_MS.
+   - tune_ratio's four callers all have the pad's engine object in r4 (disassembly only for 0x08065472 / 0x080657FE, thunk tune_ratio_b).
+   - Found by test_gen_tune.py: rounding a quarter tone to the nearest key took the wrong key in 235 of 1,272 scale / root pairs (PIT 2b, 3a too).
+     tune_key now takes the key Allami tunes to the pitch. Left: 44 pairs a comma (24 cents) off in Allami's own table (Keys plays them so too), and
+     Awsh and Besendidah on G# further off (ALLAMI.BIN data, not looked into).
+   - Pitched live notes skip the sequence's own Scale snap (pattern + 0x24); baked notes still pass it.
+   - Not covered: Intiqal's changed scales keep the home tuning (that needs C, cents per note).
 
 ## Open from before
 - Trills, slides, grace notes, Legato, Decay, octave chance: not built. Then step B (cents).

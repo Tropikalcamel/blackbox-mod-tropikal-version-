@@ -73,6 +73,11 @@ struct tune {
     char     scl_name[TUNE_NAME_MAX];     /* 24 B: display name */
     char     req_path[TUNE_PATH_MAX];     /* 128 B: .scl path to load */
     char     read_buf[TUNE_READ_BUF];     /* 256 B: streaming chunk buffer for pcmStreamer */
+    /* PIT 3b: a GEN's own tuning per pad (audio task only). A GEN's pitched note marks its pad just before the note-on; the mark
+       holds TUNE_MARK_MS, so a pad played by hand or by another sequence keeps the Keys tuning. Allami only. */
+    volatile uint32_t gp_ms[16];          /* when it was marked (stock's 1 ms ticks) */
+    volatile uint8_t  gp_scale[16];       /* the GEN's scale + 1, 0 = never marked */
+    volatile uint8_t  gp_root[16];        /* its root, 0 = C */
 #ifdef TUNE_PROBE
     volatile uint32_t pr_count;           /* tune2_ratio calls */
     volatile int16_t  pr_note, pr_r0;     /* last call's args */
@@ -88,7 +93,7 @@ _Static_assert((__builtin_offsetof(struct tune, req_path) & 3u) == 0, "req_path 
 _Static_assert((__builtin_offsetof(struct tune, read_buf) & 3u) == 0, "read_buf must be 4-aligned");
 
 /* bank 1 (scales.c) */
-float tune_ratio(int r0, int r1, int r2, int note);   /* r3 = played note (absolute), r1/r2 unused */
+float tune_ratio(int r0, const uint8_t *engine, int r2, int note);   /* r3 = played note (absolute), r1 = the pad's engine object, r2 unused */
 void tune_register(void *table);
 void tune_defaults(void *store);
 void tune_disk_step(void);
@@ -97,7 +102,10 @@ void tune_fb_audition(uint8_t *app, const char *path, int flag);
 void tune_fb_load(uint8_t *app, const char *path, void *cell_ref, int load_all);
 
 /* bank 2 (tune2.c) */
-float tune2_ratio(uint8_t *mem, int r0, int note);
+#define TUNE_MARK_MS 20u
+float tune2_ratio(uint8_t *mem, int r0, int note, const uint8_t *engine);   /* engine: the pad's engine object (its id at + 0x18), or 0 */
+int tune_key(unsigned scale, unsigned root_key, int tonic, int want, int key);   /* the key Allami tunes nearest to want (cents above C), key = the rounded one */
+void tune_pad_mark(uint8_t *mem, unsigned pad, unsigned scale, unsigned root_key);   /* audio task: pad 0..15, root_key 0 = C */
 void tune_poll(uint8_t *mem);
 void tune_disk_poll(uint8_t *mem);
 void tune2_open_browser(uint8_t *mem, uint8_t *app);

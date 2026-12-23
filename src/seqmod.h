@@ -300,6 +300,8 @@ void arp_live_tick(arp_state_t *a, uint8_t *engine, int frames);
 /* genlive.c, bank 2 (GEN 1e): live GEN playback */
 void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, const int64_t *win);
 int gen_replace(seqmod_state_t *s, uint8_t *mem, const uint8_t *seq);   /* GD 1a: not for a Drum sequence */
+void gen_tune_note(uint8_t *mem, const uint8_t *seq, unsigned chan);    /* PIT 3b: a note is about to sound: a pitched GEN marks its pad's tuning */
+int gen_player_note(uint8_t *mem, const uint8_t *seq, const uint8_t *frame, int pitch);   /* ... from stock's player (with MUT's pitch) */
 void gen_live_scan(arp_state_t *a, uint8_t *mem);
 
 /* Is the sequence's arp on (its lane record, seqmod_msg)? */

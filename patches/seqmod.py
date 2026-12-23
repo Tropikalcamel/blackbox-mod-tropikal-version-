@@ -182,8 +182,8 @@ PATCHES += [
     (0x080570B2, bl(0x080570B2, 0x0805F728), bl(0x080570B2, sym["glide_rate_thunk"])),
     (0x0805743A, bl(0x0805743A, 0x0805F728), bl(0x0805743A, sym["glide_rate_thunk"])),
     # PITCH 0e: second engine (Granular, MIDI single-sample) ratio calls, r0 = note - voice+0xb7c (0 -> 60)
-    (0x08065472, bl(0x08065472, 0x0805F6B8), bl(0x08065472, sym["tune_ratio"])),
-    (0x080657FE, bl(0x080657FE, 0x0805F6B8), bl(0x080657FE, sym["tune_ratio"])),
+    (0x08065472, bl(0x08065472, 0x0805F6B8), bl(0x08065472, sym["tune_ratio_b"])),
+    (0x080657FE, bl(0x080657FE, 0x0805F6B8), bl(0x080657FE, sym["tune_ratio_b"])),
     # SCL File Browser (Screen 8, *.scl): skip WAV audition and intercept Load
     (0x080B3E0A, bl(0x080B3E0A, 0x080A1560), bl(0x080B3E0A, sym["tune_fb_audition"])),
     (0x080B3E26, bl(0x080B3E26, 0x080A1560), bl(0x080B3E26, sym["tune_fb_audition"])),

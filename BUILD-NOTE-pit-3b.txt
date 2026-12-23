@@ -1,0 +1,23 @@
+BUILD-NOTE: PIT 3b = PIT 3a + Allami from the GEN's own scale. On the unit 2026-12-23, Roi: "sounds good".
+Date: 2026-12-23. Tree: E:\bbox mod\BBox-seq-pg, branch seqmod-pitch2 (3cb44cc + uncommitted). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "PIT 3b".
+
+What changed
+- With Tuning on Allami, the pads a GEN plays with PITCH On are tuned to THAT GEN's scale and root. Every other pad, and pads played by
+  hand, stay on the Keys scale. Works live and for baked notes. In 3 pads only the Tak pad (the melody) gets it.
+- Quarter tones: GEN now takes the key Allami tunes to the note. Before, 235 of the 1,272 scale / root pairs had some notes on the wrong
+  key, about a quarter tone off, also when Keys and GEN matched. So some maqamat sound different from PIT 3a, by design.
+- Pitched live GEN notes no longer pass the sequence's own Scale setting (it could move them off the GEN's scale). Baked notes still do.
+- Nothing new on the screen and nothing new in the project file.
+
+Limits
+- Two GENs on the same pad at the same moment: the last one wins. When Intiqal moves to another maqam, those notes keep the home tuning.
+- Tuning Off or Load SCL: as before.
+
+Check on the unit (Tools: Tuning = Allami)
+1. Keys on a plain scale (Major), GEN on a maqam with quarter tones (Rast, Bayati), PITCH On, LIVE: the quarter tones are there.
+2. While it plays, play another pad or Keys by hand: it is still in the Keys scale.
+3. Two GENs on two pads in two different maqamat at once: both right.
+4. BAKE, LIVE off: the baked notes keep the GEN's tuning.
+5. A maqam you know well, by ear, against PIT 3a: is each step now where it belongs?
+6. Nothing else changed: a normal Keys sequence with Allami sounds as before.

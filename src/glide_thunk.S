@@ -19,6 +19,7 @@ glide_start_thunk:
     bl      glide_start
     pop     {r0, lr}
     mov     r3, r7              /* tune_ratio's 4th argument: the played note (PITCH 0f) */
+    mov     r1, r4              /* ... its 2nd: the pad's engine object (PIT 3b) */
     b.w     tune_ratio
 
     .global glide_retune_thunk
@@ -31,6 +32,16 @@ glide_retune_thunk:
     mov     r1, r4
     bl      glide_start
     pop     {r0, r1, r3, lr}
+    mov     r1, r4
+    b.w     tune_ratio
+
+/* In place of `bl FUN_0805f6b8` on the second engine (Granular, MIDI single-sample, Slicer: 0x08065472, 0x080657fe): r4 = the pad's
+   engine object, r3 = the played note */
+    .global tune_ratio_b
+    .thumb_func
+    .type tune_ratio_b, %function
+tune_ratio_b:
+    mov     r1, r4
     b.w     tune_ratio
 
 /* In place of bl FUN_0805f728 (2^x, x in s0) in the voice reader (0x080570b2, 0x0805743a): voice in r4. */

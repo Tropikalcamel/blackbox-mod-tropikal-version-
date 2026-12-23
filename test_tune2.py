@@ -67,7 +67,7 @@ def read_cstr(e, addr, maxlen=256):
 
 def call_ratio(e, r0, note=None):
     """r0 = note - root as stock passes it; note = the played note (default: pad root C, 60)."""
-    e.call("tune2_ratio", MEM, r0 & 0xFFFFFFFF, (r0 + 60 if note is None else note) & 0xFFFFFFFF)
+    e.call("tune2_ratio", MEM, r0 & 0xFFFFFFFF, (r0 + 60 if note is None else note) & 0xFFFFFFFF, 0)
     raw = e.uc.reg_read(UC_ARM_REG_S0)
     return struct.unpack("<f", struct.pack("<I", raw))[0]
 

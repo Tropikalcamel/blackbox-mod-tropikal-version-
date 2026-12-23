@@ -43,6 +43,7 @@ roll = {"v": 0}
 e.stub(0x080C89D4, lambda: e.ret(roll["v"]))
 live = {"v": 1}
 e.stub(e.sym["b2_live"], lambda: e.ret(live["v"]))
+e.stub(e.sym["master_block"], lambda: e.ret(0))          # no block: MUT alone, no GEN tuning mark (that is in test_gen_tune.py)
 
 
 def mp(m, pitch, r):
