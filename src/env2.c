@@ -46,7 +46,8 @@ void env2_register(void *table)
     fw_reg_list(table, P_ENV2_SYNC, "Sync:",  off_on, 2, "env2sync");
 }
 
-/* Add Env 2 defaults + default 0% Env 2 -> Filter Cutoff routing in first free Cutoff slot. */
+/* Add Env 2 defaults + default 0% Env 2 -> Filter Cutoff routing in first free Cutoff slot, once: a project load runs a
+ * pad's defaults twice without clearing its routes (0x08095986). */
 void env2_defaults(void *store)
 {
     fw_store_add(store, P_ENV2_ATK,  0);
@@ -58,17 +59,53 @@ void env2_defaults(void *store)
 
     /* Only attach default Cutoff routing if this store is a full cell (mod array at +0x10 != 0) */
     if (*(const uint32_t *)((const uint8_t *)store + 0x10)) {
-        uint8_t tmp[16];
-        for (int sl = 0; sl < 3; sl++) {
-            if (!fw_mod_find(store, P_CUTOFF, sl, tmp)) {
-                struct { int32_t amt; uint16_t src, dst; int16_t slot, _r; } m = {
-                    0, (uint16_t)SRC_ENV2, (uint16_t)P_CUTOFF, (int16_t)sl, 0
-                };
-                fw_mod_set(store, &m);
-                break;
-            }
+        struct { int32_t amt; uint16_t src, dst; int16_t slot, _r; } m;
+        int to = -1;
+        for (int sl = 2; sl >= 0; sl--) {
+            if (!fw_mod_find(store, P_CUTOFF, sl, &m))
+                to = sl;
+            else if (m.src == (uint16_t)SRC_ENV2)
+                return;
+        }
+        if (to >= 0) {
+            m.amt = 0;
+            m.src = (uint16_t)SRC_ENV2;
+            m.dst = (uint16_t)P_CUTOFF;
+            m.slot = (int16_t)to;
+            fw_mod_set(store, &m);
         }
     }
+}
+
+/* A cell holds 12 routes and stock drops a new one when they are full. Our default route takes one of the 12, so a pad with
+ * 12 of its own lost one on every load. Replaces "cmp r0, #11; bls append" @0x08094b4c in stock's route setter (0x08094a98):
+ * when full, the new route takes the place of the default one while that is still at 0.
+ * In: r0 count, r1 the new route, r2 the routes (12 B: s32 amount, u16 source, u16 destination, s16 slot).
+ * r3, r5, r6, ip are free there. Returning lands on the setter's own pop. */
+__attribute__((naked)) void mod_set_full(void)
+{
+    __asm__ volatile(
+        "cmp   r0, #11\n"
+        "bls   3f\n"
+        "ldr   r5, =%c0\n"
+        "1: ldrd r3, r6, [r2]\n"
+        "cmp   r6, r5\n"
+        "it    eq\n"
+        "cmpeq r3, #0\n"
+        "beq   2f\n"
+        "adds  r2, #12\n"
+        "subs  r0, #1\n"
+        "bne   1b\n"
+        "bx    lr\n"
+        "2: ldrd r3, r6, [r1]\n"
+        "strd  r3, r6, [r2]\n"
+        "ldrh  r3, [r1, #8]\n"
+        "strh  r3, [r2, #8]\n"
+        "bx    lr\n"
+        "3: ldr r3, =0x08094b53\n"
+        "bx    r3\n"
+        ".ltorg\n"
+        :: "i"((uint32_t)P_CUTOFF << 16 | (uint32_t)SRC_ENV2));
 }
 
 /* Smart boot cell store sizing (replaces blind 64->96):

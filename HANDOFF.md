@@ -1,6 +1,14 @@
 # BBox-lxr (`lxr-synth`) Handoff
 
-## LXR 0k (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-23: all working) - READ FIRST
+## LXR 0l (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-23: all working) - READ FIRST
+- **Bug:** a pad with 12 modulation slots of its own lost two on every project load (found in the emulator). Our default Env 2 to Cutoff slot at 0% was added twice, because the loader runs a pad's defaults twice (0x08095986), and each copy took one of stock's 12 places.
+- **Fix (`src/env2.c`):** `env2_defaults` adds the default once. New hook `0x08094B4C` to `mod_set_full` (bank 1, 52 bytes): with 12 slots full, a new one takes the place of our default while it is still at 0%. Covers project load, pad type change (0x0809D308) and adding a slot by hand.
+- **Side effects:** an Env 2 to Cutoff slot the user leaves at 0% can also be replaced when the pad is full. A pad whose only such slot is number 2 or 3 still shows the empty default in slot 1.
+- **Save format, RAM:** unchanged. A route lost by an earlier save is not in the file and does not come back.
+- **PC build (GCC 15.2.1):** `.cave` 56,087 (625 free), bank 2 identical to 0k (id 0x4b8fee8a), `BLACKBOX.bin` 784,783 (sha256 1994c0e881d99ab5...). Test pair: `E:\bbox mod\flash-lxr-0l`.
+- **Test:** `test_mod_slots.py`. All 90 suites: 68 pass, the same 22 fail as on 0k. New hook recorded in `patch_targets.txt`.
+
+## LXR 0k (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-23: all working)
 - **What:** the Pos tab is hidden on LXR pads (Roi's choice): Main, LFO, FX, Conf, LXR, 64 px each. Sample pads keep stock's five.
 - **How:** every open goes through stock's 0x080B87B4, which writes the page at view + 0xF6CC. `env2_ui_tick_b2` turns page 1 into page 0 on an LXR pad, lights Main and refreshes. So a pad opened with the last pad's Pos page, or one that becomes LXR while on Pos, lands on Main. Going back to a sample pad from there also shows Main.
 - **Save format, RAM, hooks:** unchanged.
@@ -14,7 +22,6 @@
 - **PC build (GCC 15.2.1):** `.cave` 56,023 (689 free), `.bank2` 309,394, `BBEXTRA.BIN` 309,440, B2_ID 0xed87ade3, `BLACKBOX.bin` 784,719 (sha256 07819a36daa301dd...). No new hooks.
 - **Tests:** full run 67 of 89 pass; the 22 failures are the same as on 0h and 0i. Test pair: `E:\bbox mod\flash-lxr-0j`.
 - **Found, not changed:** Clip with Colour up keeps a steady tone (about 760 to 1,400 Hz) after the sound ends. Drive's settings refresh about 23 times a second, so an LFO on Drive moves in steps. LXR settings 0xE0 and 0xEC are engine numbers too, but are never sent to the engine by the setter.
-- **Found, not changed:** `env2_defaults` (`src/env2.c`) runs twice on a project load and adds its Env 2 to Cutoff route each time. A pad with 12 routes of its own came back with 10 (emulator).
 
 ## LXR 0i (2026-12-23, never committed alone, part of 0j; test folder `E:\bbox mod\flash-lxr-0i`; on the unit LFO 1's knobs reset and Tube leaked MIDI)
 - **Why:** stock PadView treats only pages 0, 2, 3 as knob pages; 1 and 4 are lists. 0h had the LFO on page 1, 0h.1 had FX there. The exact failing spot on the unit is not proven.

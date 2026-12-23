@@ -37,6 +37,8 @@ PATCHES = [
     hook(0x0809423C, 0x08093EF6, "lfo_defaults"),
     hook(0x08093F28, 0x08093E6A, "env2_cell_defaults_alloc"),
     hook(0x080949F4, 0x08093E6A, "env2_cell_alloc"),
+    # the route setter, 12 routes there already: the new one may replace our default Env 2 -> Cutoff at 0
+    (0x08094B4C, bytes.fromhex("0b2800d9"), bl(0x08094B4C, sym["mod_set_full"])),
     hook(0x080B8844, 0x080B8724, "lfo_tabs"),
     hook(0x080B8BCC, 0x080B8724, "lfo_tabs"),
     (0x080EFCF0, bytes(16), struct.pack("<8H", *range(0x1A9, 0x1B1))),   # Sample pads, page 3

@@ -97,7 +97,6 @@ normal 0x08092750 bl savexml
 normal 0x08092e14 bl savexml
 normal 0x08093f28 bl env2_cell_defaults_alloc
 normal 0x0809423c bl lfo_defaults
-normal 0x080949f4 bl env2_cell_alloc
 normal 0x080943b4 bl lfo_defaults
 normal 0x0809444a bl munchi_defaults_first
 normal 0x08094494 bl munchi_defaults_last
@@ -105,6 +104,8 @@ normal 0x080944a2 bl fx2_defaults
 normal 0x080944b8 bl fx2_defaults_last
 normal 0x08094500 bl mix_cell_defaults
 normal 0x08094886 bl comp_defaults
+normal 0x080949f4 bl env2_cell_alloc
+normal 0x08094b4c bl mod_set_full
 normal 0x08096ca8 bl savexml_load
 normal 0x08098e72 bl munchi_list
 normal 0x0809a69c word duck_source_codes
@@ -362,7 +363,6 @@ seqmod 0x08092750 bl savexml
 seqmod 0x08092e14 bl savexml
 seqmod 0x08093f28 bl env2_cell_defaults_alloc
 seqmod 0x0809423c bl lfo_defaults
-seqmod 0x080949f4 bl env2_cell_alloc
 seqmod 0x080943b4 bl lfo_defaults
 seqmod 0x08094426 bl seqmod_defaults
 seqmod 0x0809444a bl munchi_defaults_first
@@ -372,6 +372,8 @@ seqmod 0x080944b8 bl fx2_defaults_last
 seqmod 0x08094500 bl mix_cell_defaults
 seqmod 0x0809450c bl song_sec_defaults
 seqmod 0x08094886 bl comp_defaults
+seqmod 0x080949f4 bl env2_cell_alloc
+seqmod 0x08094b4c bl mod_set_full
 seqmod 0x08095cb6 bl seqmod_ratchet_load_thunk
 seqmod 0x08096ca8 bl savexml_load
 seqmod 0x08098456 bl ks_clr_gate
