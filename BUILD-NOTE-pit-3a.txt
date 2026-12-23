@@ -1,4 +1,4 @@
-BUILD-NOTE: PIT 3a = PIT 2b + the Pitch tabs, saving, and the 3 pads output. On the unit 2026-12-23: pitch works, the 3 pads output does not (see HANDOFF-pitch-stage3.md).
+BUILD-NOTE: PIT 3a = PIT 2b + the Pitch tabs, saving, and the 3 pads output. On the unit 2026-12-23: pitch works, the 3 pads output works in PADS mode (see HANDOFF-pitch-stage3.md).
 Date: 2026-12-23. Tree: E:\bbox mod\BBox-seq-pg, branch seqmod-pitch2 (9f935b5 + uncommitted stage 3). PC build, GCC 15.2.1, normal build (no
 PITCH_TEST): pitch is OFF until you turn it on for a GEN.
 Files: BLACKBOX.bin + BBEXTRA.BIN (bank 2 changed: copy both, one install restart). Version reads "PIT 3a".

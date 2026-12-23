@@ -1,7 +1,7 @@
 # HANDOFF - GEN pitch, stage 3 (2026-12-23)
 
 Worktree `E:\bbox mod\BBox-seq-pg`, branch `seqmod-pitch2`, last commit 9f935b5 (stage 2, local). Stage 3 is the commit after it.
-Unit test build: PIT 3a, `E:\bbox mod\flash-pit-3a`, note in BUILD-NOTE-pit-3a.txt. On the unit 2026-12-23: pitch works; the 3 pads output does NOT.
+Unit test build: PIT 3a, `E:\bbox mod\flash-pit-3a`, note in BUILD-NOTE-pit-3a.txt. On the unit 2026-12-23: pitch works; the 3 pads output works on a PADS-mode sequence.
 A rebuild of this commit's sources gives the flashed bank 2 file byte for byte.
 
 ## Done
@@ -31,9 +31,9 @@ A rebuild of this commit's sources gives the flashed bank 2 file byte for byte.
 
 ## Roi's remarks after PIT 3a on the unit (2026-12-23) = the next work
 Pitch works, the algorithms are "tuned quite okay". It needs more testing. Then:
-1. **3 pads output does not work.** Cause not found. The emulator tests stub stock's note-on, so they only prove we send chan 0x100 | pad.
-   First ask Roi: was the sequence in PADS mode, did SETUP show "needs PADS", what sounded (nothing, pad 1, the Play Pad)? Then run stock's real
-   note-on 0x0805CEF4 in the emulator. Not explained yet: seq + 0x5a != 0 makes it use the raw channel instead of the pad table (0x0805CF28).
+1. **3 pads output works in PADS mode** (Roi, 2026-12-23, after first reporting it dead): the sequence was in KEYS mode, where stock sends every
+   note to the Play Pad. So the orange "needs PADS" hint is too easy to miss. Ideas, not decided: a clearer message when OUTPUT is tapped, or
+   offer the mode switch there (stock clears the notes on KEYS <-> PADS, so never switch silently).
 2. **Pads 1 .. 16, not 1 .. 8.** The nibbles hold 0 .. 15: change the 7u masks in gen.h, the slider and clamps in genpage2.c, the tests.
 3. **CHANCE fader after LOCK on PIT** (row 2, second slot): one chance for the whole engine, to thin a busy pattern quickly. Needs a byte in
    gen_pset (80 B of the 120 left) or a spare one; append it at the end, so saved files stay readable. Live and Bake.
