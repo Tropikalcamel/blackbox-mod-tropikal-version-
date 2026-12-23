@@ -54,6 +54,8 @@ STOCK_MEMBERS = [("seqpage", "seqpage", "btn", "4 stock buttons"),
 PLAIN_REGIONS = {"PS_OFFSET": "40",                  # filter_dsp.c: 20 pads x 2 bytes
                  "XF_OFFSET": "2 * XF_FRAMES * 4",   # filter.h: 2 x XF_FRAMES floats
                  "DYN_TABLE_OFFSET": "4 * 4"}        # dyn.h: the heap blocks' table, one word per slot (DYN_SLOTS)
+# a file that only uses an offset another file owns (the struct is checked there): (file, macro)
+KNOWN_USES = {("env2_dsp", "LFO_OFFSET")}
 # debug-only blocks that exclude each other (prof.c #errors on both)
 EXCLUSIVE = {frozenset({"SD_OFFSET", "PROF_OFFSET"})}
 VARIANTS = {"filter": ["-DSLICE_DIAG=1"], "prof": ["-DCPU_PROF=1"]}
@@ -332,12 +334,32 @@ for base in cfiles:
             size, align, what = T.size(s), T.align(s), f"struct {structs[mac]}"
         elif mac in PLAIN_REGIONS:
             size, align, what = evaluate(PLAIN_REGIONS[mac], defs), 4, "plain"
+        elif (base, mac) in KNOWN_USES:
+            continue
         else:
             check(f"{base}.c: {mac} is a struct cast or in PLAIN_REGIONS (its size known)", False)
             continue
         if mac in regions and regions[mac][:2] != (off, size):
             check(f"{mac} the same in {regions[mac][3]} and {base}.c", False, f"{regions[mac][:2]} vs {(off, size)}")
         regions[mac] = (off, size, what, base + ".c", align)
+
+# blocks that are not cast through `mem + X_OFFSET`: the U Scale editor (keystrip2.c) and glide's table (inside the Mixer's)
+_kd = macros_of("keystrip")
+_o, _T, _s = struct_anywhere("ks_edit")
+_off = evaluate("KS_EDIT_OFFSET", _kd)
+if _s is not None and _off is not None:
+    regions["KS_EDIT_OFFSET"] = (_off, _T.size(_s), "struct ks_edit", "keystrip2.c", _T.align(_s))
+else:
+    check("struct ks_edit / KS_EDIT_OFFSET found", False)
+_gb = next((b for b in cfiles if "GLIDE_OFFSET(" in open(os.path.join(SRC, b + ".c"), encoding="utf-8", errors="replace").read()), None)
+if _gb:
+    _gd = macros_of(_gb)
+    _o, _T, _s = struct_anywhere("glide_tab", [_gb])
+    _off = evaluate("MIX_OFFSET + GLIDE_AT", _gd)
+    if _s is not None and _off is not None:
+        regions["GLIDE_TAB"] = (_off, _T.size(_s), "struct glide_tab", _gb + ".c", _T.align(_s))
+    else:
+        check("struct glide_tab / GLIDE_AT found", False)
 
 for mac, (off, size, what, f, align) in sorted(regions.items(), key=lambda kv: kv[1][0]):
     need = max(8, align)
@@ -354,6 +376,63 @@ for i, (a, ra) in enumerate(items):
         if ra[0] < rb[0] + rb[1] and rb[0] < ra[0] + ra[1]:
             overlaps.append(f"{a} {ra[0]:#x}+{ra[1]:#x} / {b} {rb[0]:#x}+{rb[1]:#x}")
 check(f"SDRAM sub-blocks ({len(items)}) do not overlap", not overlaps, "; ".join(overlaps))
+
+# ---- 2b. the permanent block's slot table (SDRAM-map.md): DYN_END pinned, every struct inside its slot, free space ----
+# (slot start relative to DYN_FIRST, slot bytes, name, the regions that live in it). Change a row, DYN_END or the pin
+# only together with SDRAM-map.md. SD_OFFSET / PROF_OFFSET are debug-only: they must fit their slot, they use no release bytes.
+PINNED_DYN_PERM = 0x16910          # DYN_END - DYN_FIRST; stock's pool is one bump allocator (SDRAM-map.md section 1)
+FREE_FLOOR = 2048                  # fail when less than this is left unused in the whole area
+DEBUG_ONLY = {"SD_OFFSET", "PROF_OFFSET"}
+SLOTS = [(0x0, 0x100, "dyn_state", ["DYN_STATE_OFFSET"]),
+         (0x100, 0x1000, "lfo + drum + gen2", ["LFO_OFFSET", "DRUM_OFFSET", "GEN2_OFFSET"]),
+         (0x1100, 0x4000, "S950 + hold + meter", ["S9_OFFSET", "HS_OFFSET", "PS_OFFSET", "METER_OFFSET", "SD_OFFSET", "PROF_OFFSET"]),
+         (0x5100, 0x800, "repeat", ["REPEAT_OFFSET"]),
+         (0x5900, 0x100, "clipper", ["CLIP_OFFSET"]),
+         (0x5a00, 0x1000, "filter crossfade", ["XF_OFFSET"]),
+         (0x6a00, 0x10, "heap table", ["DYN_TABLE_OFFSET"]),
+         (0x6a10, 0x1000, "seqmod", ["SEQMOD_OFFSET"]),
+         (0x7a10, 0x2c00, "pianostrip", ["STRIP_OFFSET", "GEN_PAGE_OFFSET", "MUT_UI_OFFSET"]),
+         (0xa610, 0x400, "songstrip", ["SONGSTRIP_OFFSET"]),
+         (0xaa10, 0x2000, "seqpage + padmod + macro matrix", ["SEQPAGE_OFFSET", "PADMOD_OFFSET", "MACRO_MAT_OFFSET"]),
+         (0xca10, 0x2000, "keystrip + gen", ["KEYS_OFFSET", "GEN_OFFSET"]),
+         (0xea10, 0x2000, "arp", ["ARP_OFFSET"]),
+         (0x10a10, 0x400, "tune", ["TUNE_OFFSET"]),
+         (0x10e10, 0xa00, "U Scale editor", ["KS_EDIT_OFFSET"]),
+         (0x11810, 0xc00, "mixer + glide", ["MIX_OFFSET", "GLIDE_TAB"]),
+         (0x12410, 0x100, "macros", ["MACRO_OFFSET"]),
+         (0x12510, 0xc00, "scales", ["SCALES_OFFSET"]),
+         (0x13110, 0x3800, "env2", ["ENV2_OFFSET"])]
+_perm = (TOTAL - PRISM) if PRISM is not None else None
+check(f"DYN_END - DYN_FIRST is the pinned {PINNED_DYN_PERM:#x} (stock's pool has no spare to give: move it only with SDRAM-map.md)",
+      _perm == PINNED_DYN_PERM, f"{_perm:#x}" if _perm is not None else "does not evaluate")
+_pos, _bad = 0, []
+for st, sz, nm, _m in SLOTS:
+    if st != _pos:
+        _bad.append(f"{nm} starts at {st:#x}, expected {_pos:#x}")
+    _pos = st + sz
+check("slot table tiles DYN_FIRST .. DYN_END without a gap or overlap", not _bad and _pos == PINNED_DYN_PERM,
+      "; ".join(_bad) + f" end {_pos:#x}")
+_listed = {m for _, _, _, ms in SLOTS for m in ms}
+check("every SDRAM region is in the slot table", set(regions) <= _listed, str(sorted(set(regions) - _listed)))
+check("every slot-table region exists", _listed <= set(regions), str(sorted(_listed - set(regions))))
+_tot_used = 0
+print("     slot                                    size   used   free")
+for st, sz, nm, ms in SLOTS:
+    used = 0
+    for m in ms:
+        if m not in regions:
+            continue
+        o, s = regions[m][0] - (PRISM or 0), regions[m][1]
+        check(f"slot '{nm}': {m} ({s:#x} B) lies inside {st:#x} + {sz:#x}", st <= o and o + s <= st + sz,
+              f"{o:#x} .. {o + s:#x}")
+        if m not in DEBUG_ONLY:
+            used += s
+    check(f"slot '{nm}': its blocks ({used:#x} B) fit {sz:#x}", used <= sz, f"{used:#x} > {sz:#x}")
+    _tot_used += used
+    print(f"     {nm:34s} {sz:6d} {used:6d} {sz - used:6d}")
+_free = PINNED_DYN_PERM - _tot_used
+print(f"     {'TOTAL':34s} {PINNED_DYN_PERM:6d} {_tot_used:6d} {_free:6d}   (release; SD / PROF debug blocks not counted)")
+check(f"at least {FREE_FLOOR} B of the permanent area unused ({_free} left)", _free >= FREE_FLOOR)
 mtext = open(os.path.join(SRC, "master.c"), encoding="utf-8", errors="replace").read()
 starts = {r[0] for r in regions.values()}
 table = regions.get("DYN_TABLE_OFFSET", (None, 0))

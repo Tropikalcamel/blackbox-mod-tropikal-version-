@@ -584,8 +584,6 @@ void seqmod_gen_save(void *prn, const void *seq)      /* savexml.c, after a cell
         gen_save(master_block(), prn, seq);
 }
 
-_Static_assert(sizeof(struct seqmod_state) <= SEQMOD_BYTES - GEN_BYTES, "GEN takes the tail of seqmod's block");
-_Static_assert(GEN_OFFSET == SEQMOD_OFFSET + SEQMOD_BYTES - GEN_BYTES, "gen.h and seqmod.c agree on the block");
 
 void seqmod_migrate(void)
 {

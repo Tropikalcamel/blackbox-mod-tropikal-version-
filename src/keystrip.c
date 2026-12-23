@@ -8,6 +8,7 @@
  * Memory: master.c's SDRAM block, KEYS_OFFSET (0x2000).
  */
 #include "keystrip.h"
+#include "gen.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -33,6 +34,8 @@ void chord_pick(uint8_t *view, int shape);
 #define KEYS_OFFSET   (PRISM_BYTES + 0x44110u)    /* master.c: EXTRA_BYTES gives it 0x2000 */
 #define SEEN_MS       150                         /* the page counts as on screen this long after its last frame */
 _Static_assert(sizeof(struct keystrip) <= 0x2000, "master.c's EXTRA_BYTES gives the Keys strip 0x2000");
+_Static_assert(sizeof(struct keystrip) <= 0x1800, "GEN pattern A (gen.h GEN_OFFSET) takes the block's tail from 0x1800");
+_Static_assert(GEN_OFFSET == KEYS_OFFSET + 0x1800u && 0x1800u + GEN_BYTES <= 0x2000u, "gen.h and keystrip.c agree on the block");
 _Static_assert(KEYS_OFFSET + KS_EDIT_GAP == KS_EDIT_OFFSET, "keystrip2.c finds the U Scale editor KS_EDIT_GAP past the strip");
 
 static struct keystrip *block(void)

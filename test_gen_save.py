@@ -33,7 +33,7 @@ def check(name, ok, detail=""):
 
 
 MEM = 0xC0100000                              # master_block() for the test: below the heap's permanent side
-GEN_OFFSET = 0x56800 + 0x3E110 + 0x1000 - 0x2D4
+GEN_OFFSET = 0x56800 + 0x44110 + 0x1800
 BLK = MEM + GEN_OFFSET
 BLK2 = MEM + ((0x56800 + 0x37800 + 0x1000 - (4 + 60 * 36)) & ~7)   # patterns B-D (gen.h GEN2_OFFSET)
 SEQ0 = 0x24021C88                             # cell (row 0, col 0), pattern A

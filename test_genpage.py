@@ -32,7 +32,7 @@ if g["fails"]:
 
 SDRAM = 0xC0000000
 PG = SDRAM + 0x56800 + 0x3F110 + 0x2940          # struct gen_page
-GEN = SDRAM + 0x56800 + 0x3E110 + 0x1000 - 0x2D4  # struct gen_block
+GEN = SDRAM + 0x56800 + 0x44110 + 0x1800  # struct gen_block
 CELL0 = GEN + 4                                   # cell 0's gen_knobs (36 bytes)
 OPEN, SHOWN, ROW = PG + 72, PG + 73, PG + 74
 WIDGET = PG + 4

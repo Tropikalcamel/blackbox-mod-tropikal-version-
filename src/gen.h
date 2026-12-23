@@ -1,7 +1,7 @@
 /* GEN 1g: comment touched on purpose so B2_ID changes and the loader gets fresh tries (the 1a payload spent its 2 on the unit). */
 /*
- * GEN state: per-sequence rhythm knobs. Lives in the tail of seqmod.c's 0x1000 SDRAM block (no layout change):
- * seqmod_state uses 0xd18 (ARM GCC 15.2.1, measured), GEN takes the last GEN_BYTES. Keyed by sequence cell
+ * GEN state: per-sequence rhythm knobs. Pattern A lives in the tail of keystrip.c's 0x2000 SDRAM block, from 0x1800 on
+ * (moved there from seqmod's block, which seqmod_state outgrew: GEN was 4 mod 8 there). Saved data is unchanged (the file). Keyed by sequence cell
  * (4 rows x 5 columns, pattern store A only), not by pointer: the cells sit at fixed addresses.
  * Save: savexml.c (bank 1) -> seqmod_gen_save -> gen_save, a <gen> element per cell that has GEN data.
  * Load: the cell loader's wrap (seqmod_gen_load_thunk) -> seqmod_gen_load -> gen_load.
@@ -16,7 +16,7 @@
 #define GEN_ALL       80                       /* x 4 patterns: index = pattern x 20 + row x 5 + col */
 #define GEN_MAGIC     0x47454e31u              /* "GEN1" */
 #define GEN_BYTES     0x2d4u                   /* 4 + 20 x 36 */
-#define GEN_OFFSET    (0x56800u + 0x3e110u + 0x1000u - GEN_BYTES)   /* seqmod's block, last GEN_BYTES */
+#define GEN_OFFSET    (0x56800u + 0x44110u + 0x1800u)   /* the tail of keystrip.c's 0x2000 block, right behind struct keystrip (0x1800); 8-aligned */
 #define GEN_APP_SEQ   0x24021c88u              /* APP + 0x1c00: cell (0,0)'s pattern store A */
 /* Patterns B-D (Roi 2026-12-22): a second table in the tail of lfo.c's 0x1000 block (struct lfo_state 0x59c, GCC 15.2.1;
    dyn.h LFO_OFFSET). Same 36 B entries, own magic. DYN_END unchanged (a bigger permanent block stopped a build booting,

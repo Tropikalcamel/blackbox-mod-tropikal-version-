@@ -33,7 +33,7 @@ e.w32(0x38800F70, BLOCK)
 e.w32(0x38800F74, BLOCK ^ 0x5052534D)
 STATE = BLOCK + 0x56800 + 0x3E110
 ARP = BLOCK + 0x56800 + 0x46110
-GEN_A = BLOCK + 0x56800 + 0x3E110 + 0x1000 - 0x2D4               # gen.h GEN_OFFSET
+GEN_A = BLOCK + 0x56800 + 0x44110 + 0x1800                       # gen.h GEN_OFFSET
 GEN_BCD = BLOCK + ((0x56800 + 0x37800 + 0x1000 - 0x874) & ~7)     # gen.h GEN2_OFFSET
 e.uc.mem_write(STATE, bytes(0x1000))
 e.uc.mem_write(ARP, bytes(0x2000))
