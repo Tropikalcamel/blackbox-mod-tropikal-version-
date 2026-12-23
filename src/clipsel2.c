@@ -582,10 +582,24 @@ static void take_tempo(struct str_bank *bk, uint8_t *view)
 #define fw_wave_tick ((void (*)(uint8_t *, uint8_t *))FN(0x080a6f20))
 #define fw_wave_draw ((void (*)(uint8_t *, void *))FN(0x080a6fdc))
 
+struct lxr_wave_cache {
+    uint32_t magic;
+    uint8_t  q;
+    uint8_t  _pad[3];
+    int32_t  v[4];
+};
+
 static void lxr_refresh_knobs(uint8_t *mem, struct lxr_state *lst, uint8_t *view, int force)
 {
     unsigned q = (unsigned)view_q(view) & 15u;
     int bound = *(int *)(view + VIEW_KNOB_TL + KNOB_PARAM) == (int)P_LXR_VOICE;
+    int v0 = lxr_get_param_b2(mem, lst, q, P_LXR_VOICE);
+    int v1 = lxr_get_param_b2(mem, lst, q, P_LXR_WAVE);
+    int v2 = lxr_get_param_b2(mem, lst, q, P_LXR_FM_AMT);
+    int v3 = lxr_get_param_b2(mem, lst, q, P_LXR_CLICK);
+    struct lxr_wave_cache *wc = mem ? (struct lxr_wave_cache *)(mem + DYN_LXR_LOAD_UI_OFFSET + 0xc0u) : 0;
+    int pad_changed = wc && (wc->magic != LXR_MAGIC || wc->q != (uint8_t)q);
+    int val_changed = pad_changed || (wc && (wc->v[0] != v0 || wc->v[1] != v1 || wc->v[2] != v2 || wc->v[3] != v3));
     if (!bound) {
         bind(view + VIEW_KNOB_TL, "Model:", (int)P_LXR_VOICE, KNOB_TYPE_INT);
         bind(view + VIEW_KNOB_TR, "Wave:",  (int)P_LXR_WAVE,  KNOB_TYPE_INT);
@@ -597,11 +611,21 @@ static void lxr_refresh_knobs(uint8_t *mem, struct lxr_state *lst, uint8_t *view
         fw_knob_range(view + VIEW_KNOB_BR, 0, 1000);
         force = 1;
     }
-    if (force) {
-        fw_knob_value(view + VIEW_KNOB_TL, lxr_get_param_b2(mem, lst, q, P_LXR_VOICE));
-        fw_knob_value(view + VIEW_KNOB_TR, lxr_get_param_b2(mem, lst, q, P_LXR_WAVE));
-        fw_knob_value(view + VIEW_KNOB_BL, lxr_get_param_b2(mem, lst, q, P_LXR_FM_AMT));
-        fw_knob_value(view + VIEW_KNOB_BR, lxr_get_param_b2(mem, lst, q, P_LXR_CLICK));
+    if (force || val_changed) {
+        fw_knob_value(view + VIEW_KNOB_TL, v0);
+        fw_knob_value(view + VIEW_KNOB_TR, v1);
+        fw_knob_value(view + VIEW_KNOB_BL, v2);
+        fw_knob_value(view + VIEW_KNOB_BR, v3);
+        if (wc) {
+            wc->magic = LXR_MAGIC;
+            wc->q = (uint8_t)q;
+            wc->v[0] = v0;
+            wc->v[1] = v1;
+            wc->v[2] = v2;
+            wc->v[3] = v3;
+        }
+        if (pad_changed)
+            view[VIEW_WAVE + WAVE_DIRTY] = 1;
     }
 }
 

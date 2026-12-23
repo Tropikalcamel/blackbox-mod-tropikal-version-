@@ -22,9 +22,9 @@
 #include "Soundengine/FxBus.h"
 
 #include "lxr_ctx.h"
-#define cymbalVoice (lxr_s->cymbal)
+#define cymbalVoice (*cv)
 //---------------------------------------------------
-static void Cymbal_setPan_s(struct lxr_state *lxr_s, const uint8_t pan)
+static void Cymbal_setPan_s(CymbalVoice *cv, const uint8_t pan)
 {
 	//cymbalVoice.panL = squareRootLut[127-pan];
 	//cymbalVoice.panR = squareRootLut[pan];
@@ -32,14 +32,14 @@ static void Cymbal_setPan_s(struct lxr_state *lxr_s, const uint8_t pan)
 }
 //---------------------------------------------------
 
-void lxr_cymbal_init(struct lxr_state *lxr_s)
+void lxr_cymbal_init_one(CymbalVoice *cv)
 {
 
 	initOnePole(&cymbalVoice.FaderVolumeFilter);
 	setOnePoleCoef(&cymbalVoice.FaderVolumeFilter,0.1);
 
 	SnapEg_init(&cymbalVoice.snapEg);
-	Cymbal_setPan_s(lxr_s, 0);
+	Cymbal_setPan_s(cv, 0);
 	cymbalVoice.vol = 0.8f;
 
 	//cymbalVoice.panModifier = 1.f;
@@ -83,13 +83,13 @@ void lxr_cymbal_init(struct lxr_state *lxr_s)
 }
 
 //---------------------------------------------------
-static void Cymbal_updatePan_s(struct lxr_state *lxr_s)
+static void Cymbal_updatePan_s(CymbalVoice *cv)
 {
 	cymbalVoice.triggeredPanL = sqrtf((127-cymbalVoice.pan)/127.f);
 	cymbalVoice.triggeredPanR = sqrtf(cymbalVoice.pan/127.f);
 }
 //---------------------------------------------------
-void lxr_cymbal_trigger(struct lxr_state *lxr_s, const uint8_t vel, const uint8_t note)
+void lxr_cymbal_trigger(CymbalVoice *cv, const uint8_t vel, const uint8_t note)
 {
 	lfo_retrigger(4);
 	//update velocity modulation
@@ -121,10 +121,10 @@ void lxr_cymbal_trigger(struct lxr_state *lxr_s, const uint8_t vel, const uint8_
 
 	SnapEg_trigger(&cymbalVoice.snapEg);
 
-	Cymbal_updatePan_s(lxr_s);
+	Cymbal_updatePan_s(cv);
 }
 //---------------------------------------------------
-IN_ITCM_RAM void lxr_cymbal_async(struct lxr_state *lxr_s)
+IN_ITCM_RAM void lxr_cymbal_async(CymbalVoice *cv)
 {
 	//calc the osc  vol eg
 	cymbalVoice.egValueOscVol = slopeEg2_calc(&cymbalVoice.oscVolEg);
@@ -155,7 +155,7 @@ IN_ITCM_RAM void lxr_cymbal_async(struct lxr_state *lxr_s)
 
 }
 //---------------------------------------------------
-void lxr_cymbal_sync(struct lxr_state *lxr_s, int16_t* buf, const uint8_t size)
+void lxr_cymbal_sync(CymbalVoice *cv, int16_t* buf, const uint8_t size)
 {
 		int16_t mod[size];
 		int16_t mod2[size];

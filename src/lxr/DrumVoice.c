@@ -26,24 +26,23 @@
 
 #include "lxr_ctx.h"
 #define ampSmoothValue 0.1f
-#define voiceArray (lxr_s->drum)
+#define voiceArray (dv)
 //---------------------------------------------------
-IN_ITCM_RAM static void setPan_s(struct lxr_state *lxr_s, const uint8_t voiceNr, const uint8_t pan)
+IN_ITCM_RAM static void setPan_s(DrumVoice *dv, const uint8_t pan)
 {
-	voiceArray[voiceNr].pan = pan;
+	dv->pan = pan;
 }
 //---------------------------------------------------
-void drum_setPhase_s(struct lxr_state *lxr_s, const uint8_t phase, const uint8_t voiceNr)
+void drum_setPhase_s(DrumVoice *dv, const uint8_t phase)
 {
 	const uint32_t startPhase = (phase/127.f)*0xffffffff;
-	voiceArray[voiceNr].osc.startPhase = startPhase;
-	voiceArray[voiceNr].modOsc.startPhase = startPhase;
+	dv->osc.startPhase = startPhase;
+	dv->modOsc.startPhase = startPhase;
 }
 //---------------------------------------------------
-void lxr_drum_init(struct lxr_state *lxr_s)
+void lxr_drum_init_one(DrumVoice *dv)
 {
-	int i;
-	for(i=0;i<NUM_DRUM_VOICES;i++)
+	const int i = 0;
 	{
 
 		initOnePole(&voiceArray[i].FaderVolumeFilter);
@@ -61,7 +60,7 @@ void lxr_drum_init(struct lxr_state *lxr_s)
 #endif
 
 		SnapEg_init(&voiceArray[i].snapEg);
-		setPan_s(lxr_s, i, 0);
+		setPan_s(dv, 0);
 		voiceArray[i].vol = 0.8f;
 		//voiceArray[i].panModifier = 1.f;
 		voiceArray[i].fmModAmount = 0.5f;
@@ -107,14 +106,15 @@ void lxr_drum_init(struct lxr_state *lxr_s)
 	}
 }
 //---------------------------------------------------
-static void Drum_updatePan_s(struct lxr_state *lxr_s, const uint8_t voiceNr)
+static void Drum_updatePan_s(DrumVoice *dv)
 {
-	voiceArray[voiceNr].triggeredPanL = sqrtf((127-voiceArray[voiceNr].pan)/127.f);
-	voiceArray[voiceNr].triggeredPanR = sqrtf(voiceArray[voiceNr].pan/127.f);
+	dv->triggeredPanL = sqrtf((127-dv->pan)/127.f);
+	dv->triggeredPanR = sqrtf(dv->pan/127.f);
 }
 //---------------------------------------------------
-void lxr_drum_trigger(struct lxr_state *lxr_s, const uint8_t voiceNr, const uint8_t vol, const uint8_t note)
+void lxr_drum_trigger(DrumVoice *dv, const uint8_t vol, const uint8_t note)
 {
+	const uint8_t voiceNr = 0;
 
 	lfo_retrigger(voiceNr);
 
@@ -172,11 +172,12 @@ void lxr_drum_trigger(struct lxr_state *lxr_s, const uint8_t voiceNr, const uint
 	SVF_reset(&voiceArray[voiceNr].filter);
 
 	//update pan value
-	Drum_updatePan_s(lxr_s, voiceNr);
+	Drum_updatePan_s(dv);
 }
 //---------------------------------------------------
-IN_ITCM_RAM void lxr_drum_async(struct lxr_state *lxr_s, const uint8_t voiceNr)
+IN_ITCM_RAM void lxr_drum_async(DrumVoice *dv)
 {
+	const uint8_t voiceNr = 0;
 
 
 	//add modulation eg to osc freq (1 = no change. a+eg = original freq + modulation
@@ -231,8 +232,9 @@ IN_ITCM_RAM void lxr_drum_async(struct lxr_state *lxr_s, const uint8_t voiceNr)
 }
 
 //---------------------------------------------------
-IN_ITCM_RAM void lxr_drum_sync(struct lxr_state *lxr_s, const uint8_t voiceNr, int16_t* buf, const uint8_t size)
+IN_ITCM_RAM void lxr_drum_sync(DrumVoice *dv, int16_t* buf, const uint8_t size)
 {
+	const uint8_t voiceNr = 0;
 
 
 	int16_t modBuf[size];

@@ -71,8 +71,15 @@ def call5(fn, r0, r1, r2, r3, s0, count=5_000_000):
     e.call(fn, r0, r1, r2, r3, count=count)
     return ret()
 
+
+def call6(fn, r0, r1, r2, r3, s0, s1, count=5_000_000):
+    e.w32(STACK, s0)
+    e.w32(STACK + 4, s1)
+    e.call(fn, r0, r1, r2, r3, count=count)
+    return ret()
+
 e.uc.mem_write(DYN_STATE, bytes(0x100))
-e.uc.mem_write(LST, bytes(0x2000))
+e.uc.mem_write(LST, bytes(0x4000))
 e.w32(DYN_LXR_PTR, LST)
 
 # 1. DYN_LXR backing store
@@ -193,13 +200,13 @@ e.stub(0x08093E9C, lambda: e.uc.reg_write(UC_ARM_REG_R0, stock_main.get(e.arg(1)
 for v_idx in range(6):
     call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_VOICE, v_idx + 1)
     call5("lxr_sync_pad_b2", MEM, LST, 0, CELL, 0)
-    e.call("lxr_post_trigger", LST, v_idx, 60, 127)
+    e.call("lxr_post_trigger", LST, 0, 60, 127)
     peak = 0.0
     finite = True
     for _ in range(4):
         e.uc.mem_write(LBUF, bytes(256 * 4))
         e.uc.mem_write(RBUF, bytes(256 * 4))
-        call5("lxr_render_voice", LST, v_idx, LBUF, RBUF, 256, count=20_000_000)
+        call6("lxr_render_voice", LST, 0, v_idx + 1, LBUF, RBUF, 256, count=20_000_000)
         samples = struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4))
         for s in samples:
             if not math.isfinite(s):
@@ -211,7 +218,7 @@ for v_idx in range(6):
 
 # 4b. Filter regression: Saw with LP closed (-850) must attenuate high-freq energy vs wide-open (0), and BP (2) must differ from Off (6)
 def render_hf_energy(flt_mode, flt_knob):
-    e.uc.mem_write(LST, bytes(0x2000))
+    e.uc.mem_write(LST, bytes(0x4000))
     e.call("lxr_init", LST, count=5_000_000)
     call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_VOICE, 1)
     call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_WAVE, 2)  # Saw
@@ -224,7 +231,7 @@ def render_hf_energy(flt_mode, flt_knob):
     for _ in range(4):
         e.uc.mem_write(LBUF, bytes(256 * 4))
         e.uc.mem_write(RBUF, bytes(256 * 4))
-        call5("lxr_render_voice", LST, 0, LBUF, RBUF, 256, count=20_000_000)
+        call6("lxr_render_voice", LST, 0, 1, LBUF, RBUF, 256, count=20_000_000)
         for s in struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4)):
             d = s - prev
             hf += d * d
@@ -256,7 +263,7 @@ for label, op, pad_id, note_v, vel_v in (
     ("Pad Trigger 0x18", 0x18, 0x0000, 0, 100),
     ("Pads tap 0x8b", 0x8B, 0x0000, 0, 0),
 ):
-    e.uc.mem_write(LST, bytes(0x2000))
+    e.uc.mem_write(LST, bytes(0x4000))
     e.call("lxr_init", LST, count=5_000_000)
     call5("lxr_sync_pad_b2", MEM, LST, 0, CELL, 0)
     e.uc.mem_write(CMD, bytes(0x20))
@@ -269,7 +276,7 @@ for label, op, pad_id, note_v, vel_v in (
     op_after = e.uc.mem_read(CMD, 1)[0]
     e.uc.mem_write(LBUF, bytes(256 * 4))
     e.uc.mem_write(RBUF, bytes(256 * 4))
-    call5("lxr_render_voice", LST, 0, LBUF, RBUF, 256, count=20_000_000)
+    call6("lxr_render_voice", LST, 0, 1, LBUF, RBUF, 256, count=20_000_000)
     pk = max(abs(s) for s in struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4)))
     check(f"insert_cmd_b2 triggers LXR on {label} and consumes cmd (peak={pk:.3f})",
           op_after == 0 and pk > 0.02, (op_after, pk))
@@ -318,7 +325,7 @@ DYN_LXR_CFG = MEM + DYN_ORIGIN + 0x43B80
 e.uc.mem_write(DYN_LXR_VOICE, bytes(16))
 e.w32(DYN_STATE + 8, 0)  # clear want
 e.uc.mem_write(DYN_LXR_CFG, bytes(0x280))
-e.uc.mem_write(LST, bytes(0x2000))  # simulate DYN_LXR not yet initialized
+e.uc.mem_write(LST, bytes(0x4000))  # simulate DYN_LXR not yet initialized
 
 # Mock TinyXML2 tree handles: 0x100=doc, 0x101=document, 0x102=session, 0x103=lxr, 0x104=lpad
 lpad_attrs = {"p": 3, "v": 5, "k0": 3, "k1": 777, "k4": -250, "k13": 888}
@@ -496,6 +503,368 @@ rm_knobs = [pid for pid, _ in added]
 check("FX tab lists 7 knobs for LXR Drv and 4 knobs for RingMod",
       drv_knobs == [0x1B6, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3, 0x1BE] and rm_knobs == [0x1B6, 0xC5, 0xC6, 0x1BE],
       (drv_knobs, rm_knobs))
+
+# 11. Bug 1 + ENV 2 on LXR regression tests
+# 11a. ENV 2 stale _hdr clear on insert_cmd_b2 + no 2x tick in insert_process_b2
+e.uc.mem_write(DYN_LXR_VOICE, bytes([1]) + bytes(15))
+e.uc.mem_write(ENV2_OFF, bytes(0x1C + 16 * 12 + 20))
+e.uc.mem_write(ENV2_OFF, struct.pack("<IfIII", 0x32564E45, 120.0, 0, 0, 0))
+STALE_VOICE = 0xC0187000
+e.uc.mem_write(STALE_VOICE, bytes(0x60))  # state @ +0x2c = 0 (stopped)
+ENV2_V0 = ENV2_OFF + 0x1C + 16 * 12
+e.w32(ENV2_V0, STALE_VOICE)
+e.uc.mem_write(PAD, bytes(0x600))
+e.w32(PAD + 0x18, 0x0000)
+e.uc.mem_write(CMD, bytes([0x02]) + bytes(0x1F))
+e.w32(CMD + 0x08, 0x0000)
+e.w32(CMD + 0x0C, 60)
+e.w32(CMD + 0x10, 100)
+env2_cfg = {0x164: 500, 0x165: 500, 0x167: 500, 0x168: 200, 0x169: 0, 0x16A: 0}
+e.stub(0x08093E9C, lambda: e.uc.reg_write(UC_ARM_REG_R0, env2_cfg.get(e.arg(1), 0) & 0xFFFFFFFF))
+e.call("insert_cmd_b2", MEM, LST, PAD, CMD, count=5_000_000)
+hdr_after = e.r32(ENV2_V0)
+st_after = e.uc.mem_read(ENV2_V0 + 0x10, 1)[0]
+# Tick once via env2_block_tick_b2 (advances 256 frames)
+e.call("env2_block_tick_b2", ENV2_OFF, 0, 256, count=5_000_000)
+st_blk = e.uc.mem_read(ENV2_V0 + 0x10, 1)[0]
+ph_after_blk = struct.unpack("<f", e.uc.mem_read(ENV2_V0 + 0x08, 4))[0]
+# Run insert_process_b2 (must NOT double-tick ENV 2)
+INS_BANK = 0xC0188000
+FW_BUF = 0xC0189000
+e.uc.mem_write(INS_BANK, bytes(0x100))
+e.uc.mem_write(FW_BUF, struct.pack("<iiIIBB", 256, 256, LBUF, RBUF, 0, 1))
+e.stub(0x0804D8E8, value=256)
+e.stub(0x0804D944, lambda: (e.w32(e.arg(1), LBUF), e.w32(e.arg(2), RBUF)))
+e.w32(LST + 4, 1)  # active_mask bit 0 = 1
+e.w32(STACK, FW_BUF)
+e.w32(STACK + 4, 0)
+e.call("insert_process_b2", INS_BANK, MEM, LST, PAD, count=20_000_000)
+ph_after_proc = struct.unpack("<f", e.uc.mem_read(ENV2_V0 + 0x08, 4))[0]
+check("ENV 2 on LXR clears stale _hdr, stays in ATK after block tick, and is not double-ticked in insert_process_b2",
+      hdr_after == 0 and st_after == 1 and st_blk == 1 and ph_after_blk > 0.0 and abs(ph_after_proc - ph_after_blk) < 1e-7,
+      (hex(hdr_after), st_after, st_blk, ph_after_blk, ph_after_proc))
+
+# 11b. Bug 1: ENV (1), LFO (4), VEL (0xd), KEY (0xe), PTCH (0x19), MODW (0x1a) via env2_mod_sum_b2
+# Set up store+0x10 nonzero and stub fw_mod_find (0x08094a56)
+e.w32(CELL + 0x10, 0x12345678)
+mod_slots = {}  # (dst, slot) -> (amt, src)
+def stub_mod_find():
+    dst, slot, out = e.arg(1), e.arg(2), e.arg(3)
+    pair = mod_slots.get((dst, slot))
+    if pair:
+        e.uc.mem_write(out, struct.pack("<iHHhH", pair[0], pair[1], dst, slot, 0))
+        e.uc.reg_write(UC_ARM_REG_R0, 1)
+    else:
+        e.uc.reg_write(UC_ARM_REG_R0, 0)
+e.stub(0x08094A56, stub_mod_find)
+
+from unicorn.arm_const import UC_ARM_REG_S0
+def read_mod_sum(pid):
+    e.call("env2_mod_sum_b2", MEM, CELL, 0, pid, count=5_000_000)
+    return struct.unpack("<f", struct.pack("<I", e.uc.reg_read(UC_ARM_REG_S0)))[0]
+
+# Trigger LXR Drum 1 with note=72 (+12 st -> KEY=0.2), vel=127 (VEL=1.0)
+lfo1_cfg = {0x08: 0, 0x09: 500, 0x0A: 6, 0x0B: 1000, 0x0C: 0, 0x0D: 1}  # Saw, free rate, full depth, trig=1
+e.stub(0x08093E9C, lambda: e.uc.reg_write(UC_ARM_REG_R0, lfo1_cfg.get(e.arg(1), 0) & 0xFFFFFFFF))
+e.uc.mem_write(LST, bytes(0x4000))
+e.call("lxr_init", LST, count=5_000_000)
+call5("lxr_trigger", LST, 0, 1, 72, 127, count=5_000_000)
+e.w32(STACK, 127)
+e.call("lxr_note_mod_b2", LST, 0, CELL, 72, count=5_000_000)
+# Advance one 256-frame audio block so oscVolEg.value climbs clearly
+e.uc.mem_write(LBUF, bytes(256 * 4))
+e.uc.mem_write(RBUF, bytes(256 * 4))
+call6("lxr_render_voice", LST, 0, 1, LBUF, RBUF, 256, count=20_000_000)
+# Set PTCH = 0.5f @ pad+0x140, MODW = 0.75f @ pad+0x128
+e.uc.mem_write(PAD + 0x140, struct.pack("<f", 0.5))
+e.uc.mem_write(PAD + 0x128, struct.pack("<f", 0.75))
+e.w32(STACK, CELL)
+e.w32(STACK + 4, 256)
+e.call("lxr_block_update_b2", MEM, LST, 0, PAD, count=5_000_000)
+
+mod_slots.clear(); mod_slots[(P_LXR_PWM, 0)] = (500, 1)  # ENV +50%
+env_val = read_mod_sum(P_LXR_PWM)
+mod_slots.clear(); mod_slots[(P_LXR_FM_AMT, 0)] = (1000, 4)  # LFO +100%
+lfo_v1 = read_mod_sum(P_LXR_FM_AMT)
+for _ in range(10):
+    e.w32(STACK, CELL)
+    e.w32(STACK + 4, 256)
+    e.call("lxr_block_update_b2", MEM, LST, 0, PAD, count=5_000_000)
+lfo_v2 = read_mod_sum(P_LXR_FM_AMT)
+# Beat sync (1/4 @ 120 BPM) + Trig reset check
+lfo1_cfg.update({0x0C: 1, 0x0A: 6, 0x0D: 1})
+e.w32(STACK, 127)
+e.call("lxr_note_mod_b2", LST, 0, CELL, 60, count=5_000_000)
+e.w32(STACK, CELL)
+e.w32(STACK + 4, 256)
+e.call("lxr_block_update_b2", MEM, LST, 0, PAD, count=5_000_000)
+lfo_sync = read_mod_sum(P_LXR_FM_AMT)
+
+# Restore note=72, vel=127 for VEL/KEY checks
+e.w32(STACK, 127)
+e.call("lxr_note_mod_b2", LST, 0, CELL, 72, count=5_000_000)
+mod_slots.clear(); mod_slots[(P_LXR_PWM, 0)] = (1000, 0x0D)
+vel_val = read_mod_sum(P_LXR_PWM)
+mod_slots.clear(); mod_slots[(P_LXR_PWM, 0)] = (1000, 0x0E)
+key_val = read_mod_sum(P_LXR_PWM)
+mod_slots.clear(); mod_slots[(P_LXR_PWM, 0)] = (1000, 0x19)
+ptch_val = read_mod_sum(P_LXR_PWM)
+mod_slots.clear(); mod_slots[(P_LXR_PWM, 0)] = (1000, 0x1A)
+modw_val = read_mod_sum(P_LXR_PWM)
+check("Bug 1: env2_mod_sum_b2 reads ENV(1), LFO(4 free+sync+trig), VEL, KEY, PTCH, MODW on LXR",
+      0.01 < env_val <= 0.501 and -1.0 <= lfo_v1 <= 1.0 and abs(lfo_v2 - lfo_v1) > 0.01 and abs(lfo_sync) > 0.5
+      and abs(vel_val - 1.0) < 0.01 and abs(key_val - 0.2) < 0.01
+      and abs(ptch_val - 0.5) < 0.01 and abs(modw_val - 0.75) < 0.01,
+      (round(env_val, 3), round(lfo_v1, 3), round(lfo_v2, 3), round(lfo_sync, 3),
+       round(vel_val, 3), round(key_val, 3), round(ptch_val, 3), round(modw_val, 3)))
+
+# 12. Bug 3: LXR tab mod-slot cubes use real VIEW_KNOBS + 0x2a80 + k*0xdc, never ModView offsets
+e.uc.mem_write(PVIEW, bytes(0x10000))
+e.uc.mem_write(PVIEW + 0xD814, struct.pack("<H", 0x0000))  # pad 0
+e.uc.mem_write(PVIEW + 0xF6CC, struct.pack("<i", 3))       # LXR tab (page 3)
+KNOBS_G = PVIEW + 0xA5E8
+# Set knob 0 = WAVE (0x16f), knob 2 = PWM (0x13c), knob 3 = FM AMT (0x178), all visible (hidden=0)
+e.uc.mem_write(KNOBS_G + 0x40 + 0 * 0x3D0 + 0x94, struct.pack("<H", P_LXR_WAVE))
+e.uc.mem_write(KNOBS_G + 0x40 + 2 * 0x3D0 + 0x94, struct.pack("<H", P_LXR_PWM))
+e.uc.mem_write(KNOBS_G + 0x40 + 3 * 0x3D0 + 0x94, struct.pack("<H", P_LXR_FM_AMT))
+# Hide remaining knobs
+for k_h in (1, 4, 5, 6, 7):
+    e.uc.mem_write(KNOBS_G + 0x40 + k_h * 0x3D0 + 0x30, bytes([1]))
+# Poison ModView-wrong offsets in PADVIEW_ROWS with sentinel 0xA5
+e.uc.mem_write(PVIEW + 0x12B2, b"\xA5" * 16)
+e.uc.mem_write(PVIEW + 0x15C8, b"\xA5" * 16)
+
+e.uc.mem_write(ENV2_OFF + 0x15, bytes([1, 0, 0, 0, 4]))  # ui_built=1, ui_open=0, ui_env2=0, ui_pad=0, ui_eligible=4
+e.uc.mem_write(UI_LXR_P2 + 1, bytes([1]))                 # ui_lxr_on = 1
+e.uc.mem_write(DYN_LXR_VOICE, bytes([1]) + bytes(15))
+
+unhidden_cubes = []
+cube_trips = {}
+def stub_set_hidden():
+    unhidden_cubes.append((e.arg(0), e.arg(1)))
+def stub_cubes_set():
+    slots = struct.unpack("<3H", e.uc.mem_read(e.arg(1), 6))
+    cube_trips[e.arg(0)] = slots
+def stub_mod_read():
+    from unicorn.arm_const import UC_ARM_REG_SP
+    pid, sl = e.arg(2), e.arg(3)
+    out = e.r32(e.uc.reg_read(UC_ARM_REG_SP))
+    tbl = {(P_LXR_PWM, 0): 4, (P_LXR_FM_AMT, 0): 1, (P_LXR_FM_AMT, 1): 5}
+    src = tbl.get((pid, sl), 0)
+    e.uc.mem_write(out, struct.pack("<iHHhH", 500 if src else 0, src, pid, sl, 0))
+    e.uc.reg_write(UC_ARM_REG_R0, 1 if src else 0)
+
+e.stub(0x080AE586, stub_set_hidden)
+e.stub(0x080B7D78, stub_cubes_set)
+e.stub(0x0809A518, stub_mod_read)
+e.stub(0x080A3E00, value=0)
+e.stub(0x080A8678, value=0)
+e.stub(0x080A3758, value=0)
+e.stub(0x080A3DEC, value=0)
+e.stub(0x080B892C, value=0)
+e.stub(0x08093E9C, value=0)
+
+e.call("env2_ui_tick_b2", ENV2_OFF, PVIEW, count=5_000_000)
+c0 = KNOBS_G + 0x2A80 + 0 * 0xDC
+c2 = KNOBS_G + 0x2A80 + 2 * 0xDC
+c3 = KNOBS_G + 0x2A80 + 3 * 0xDC
+check("Bug 3: LXR tab unhides real 3-cube widgets on PWM/FM AMT, sets triplets, never touches PADVIEW_ROWS",
+      (c2, 0) in unhidden_cubes and (c3, 0) in unhidden_cubes and c0 not in [w for w, _ in unhidden_cubes]
+      and cube_trips.get(c2) == (4, 0, 0) and cube_trips.get(c3) == (1, 5, 0)
+      and bytes(e.uc.mem_read(PVIEW + 0x12B2, 16)) == b"\xA5" * 16
+      and bytes(e.uc.mem_read(PVIEW + 0x15C8, 16)) == b"\xA5" * 16,
+      (unhidden_cubes, cube_trips))
+
+# 13. LXR 0g.9: LFO 2 & LFO 3 activate on LXR pads even when s->active == 0, and DUCK_TRIGS retriggers
+LFO_OFF = MEM + DYN_ORIGIN + 0x37800
+e.uc.mem_write(LFO_OFF, bytes(0x1000))
+e.uc.mem_write(LFO_OFF, struct.pack("<IfIIII", 0x4C464F73, 120.0, 0, 0x1F0C0DE5, 0, 0))
+e.uc.mem_write(DYN_LXR_VOICE, bytes([1]) + bytes(15))  # pad 0 = Drum 1
+# LFO2 (0x1a9..0x1ac): Sine (4), 1/4 (10), Retrig (1), Offset 0
+# LFO3 (0x1ad..0x1b0): Saw (0), 1/4 (10), Free (0), Offset 0
+lfo23_cfg = {0x1A9: 4, 0x1AA: 10, 0x1AB: 1, 0x1AC: 0, 0x1AD: 0, 0x1AE: 10, 0x1AF: 0, 0x1B0: 0}
+e.stub(0x08093E9C, lambda: e.uc.reg_write(UC_ARM_REG_R0, lfo23_cfg.get(e.arg(1), 0) & 0xFFFFFFFF))
+# Tick pad 0 settings + advance phase with s->active == 0
+e.call("lfo2_tick", LFO_OFF, 0, 256, count=5_000_000)
+e.call("lfo2_tick", LFO_OFF, 0, 256 + 4096, count=5_000_000)
+lfo2_val = struct.unpack("<f", e.uc.mem_read(LFO_OFF + 24 + 0 * 28 + 4, 4))[0]
+lfo3_val = struct.unpack("<f", e.uc.mem_read(LFO_OFF + 24 + 1 * 28 + 4, 4))[0]
+lfo2_ph_before = e.r32(LFO_OFF + 24 + 0 * 28 + 8)
+# Now trigger pad 0 via insert_cmd_b2 and verify DUCK_TRIGS bit 0 is set
+DUCK_TRIGS_ADDR = 0x2405FF70 + 14
+e.uc.mem_write(DUCK_TRIGS_ADDR, struct.pack("<H", 0))
+e.uc.mem_write(PAD, bytes(0x600))
+e.w32(PAD + 0x18, 0x0000)
+e.uc.mem_write(CMD, bytes([0x02]) + bytes(0x1F))
+e.w32(CMD + 0x08, 0x0000)
+e.w32(CMD + 0x0C, 60)
+e.w32(CMD + 0x10, 110)
+e.call("insert_cmd_b2", MEM, LST, PAD, CMD, count=5_000_000)
+dtrigs = struct.unpack("<H", e.uc.mem_read(DUCK_TRIGS_ADDR, 2))[0]
+# Pass trigs into lfo2_tick -> LFO 2 (Retrig) phase must reset to 0
+e.call("lfo2_tick", LFO_OFF, dtrigs, 256 + 4096 + 256, count=5_000_000)
+lfo2_ph_after = e.r32(LFO_OFF + 24 + 0 * 28 + 8)
+check("0g.9: lfo2_tick ticks LFO 2/3 on LXR with s->active==0; insert_cmd_b2 sets DUCK_TRIGS and retrigs",
+      abs(lfo2_val) > 0.05 and abs(lfo3_val) > 0.05 and (dtrigs & 1) == 1
+      and lfo2_ph_before > 0 and lfo2_ph_after == 0,
+      (round(lfo2_val, 3), round(lfo3_val, 3), hex(dtrigs), hex(lfo2_ph_before), hex(lfo2_ph_after)))
+
+# 14. LXR 0h: padmod2_note routes MSG_KNOB (0x32) on LXR Page 1 to 0x080a86a0 and guards 0x66 sync_vis
+PM_OFF = MEM + DYN_ORIGIN + 0x43E00
+e.uc.mem_write(PM_OFF, bytes(0x100))
+e.w32(PM_OFF, 0x504D4F44)  # PADMOD_MAGIC, open=0
+knob_calls = []
+e.stub(0x080A86A0, lambda: knob_calls.append((e.arg(0), e.arg(1), e.arg(2))))
+KMSG = 0xC0184400
+e.uc.mem_write(KMSG, struct.pack("<HHIHHii", 0x32, 0, 0, 0, 0, 2, 400))
+e.uc.mem_write(PVIEW + 0xD814, struct.pack("<H", 0x0000))  # pad 0
+e.uc.mem_write(PVIEW + 0xF6CC, struct.pack("<i", 1))
+e.uc.mem_write(DYN_LXR_VOICE, bytes([1]) + bytes(15))       # pad 0 is LXR
+e.uc.mem_write(PVIEW + 0xA618, bytes([1]))                  # even if sync_vis had hidden it!
+r_lxr_p1 = call4("padmod2_note", MEM, PVIEW, KMSG, 0)
+kh_after_knob = e.uc.mem_read(PVIEW + 0xA618, 1)[0]
+lh_after_knob = e.uc.mem_read(PVIEW + 0xD80, 1)[0]
+e.uc.mem_write(DYN_LXR_VOICE, bytes(16))                    # pad 0 is Stock
+e.uc.mem_write(PVIEW + 0xA618, bytes([1]))
+r_stk_p1 = call4("padmod2_note", MEM, PVIEW, KMSG, 0)
+check("0h: padmod2_note forces knob grid visible on LXR Page 1, routes MSG_KNOB to 0x080a86a0, passes stock through",
+      r_lxr_p1 == 0 and knob_calls == [(PVIEW + 0xA5E8, 2, 400)] and kh_after_knob == 0 and lh_after_knob == 1
+      and r_stk_p1 == 0xFFFFFFFF,
+      (hex(r_lxr_p1), knob_calls, kh_after_knob, lh_after_knob, hex(r_stk_p1)))
+
+# 14b. LXR 0h: env2_ui_msg_b2 intercepts 0x14e on LXR Page 1 (blocks stock sync_vis) and padmod2_note guards 0x66
+e.uc.mem_write(DYN_LXR_VOICE, bytes([1]) + bytes(15))
+e.uc.mem_write(PVIEW + 0xD80, bytes([0]))
+e.uc.mem_write(PVIEW + 0xA618, bytes([1]))
+posted_152 = []
+e.stub(0x080A82AC, value=0x09)  # focused param = LFO Rate (0x09)
+e.stub(0x080AED14, lambda: posted_152.append((e.r32(e.arg(1)) & 0xFFFF, e.r32(e.arg(1) + 0x0C))))
+MSG14E = 0xC0184500
+e.uc.mem_write(MSG14E, struct.pack("<HHIHHii", 0x14E, 0, 0, 0, 0, 0, 0))
+r_14e = e.call("env2_ui_msg_b2", ENV2_OFF, PVIEW, MSG14E, count=5_000_000) or ret()
+lh_14e = e.uc.mem_read(PVIEW + 0xD80, 1)[0]
+kh_14e = e.uc.mem_read(PVIEW + 0xA618, 1)[0]
+# Simulate stock PadView::refresh (0x080b892c) calling sync_vis (hiding knob grid) on 0x66
+def stub_refresh_clobber():
+    e.uc.mem_write(PVIEW + 0xD80, bytes([0]))
+    e.uc.mem_write(PVIEW + 0xA618, bytes([1]))
+e.stub(0x080B892C, stub_refresh_clobber)
+MSG66 = 0xC0184540
+e.uc.mem_write(MSG66, struct.pack("<HHIHHii", 0x66, 0, 0, 0, 0, 0, 0))
+r_66 = call4("padmod2_note", MEM, PVIEW, MSG66, 0)
+lh_66 = e.uc.mem_read(PVIEW + 0xD80, 1)[0]
+kh_66 = e.uc.mem_read(PVIEW + 0xA618, 1)[0]
+check("0h: 0x14e blocked from sync_vis (posts 0x152 can=1) and 0x66 restores knob grid visibility",
+      r_14e == 1 and lh_14e == 1 and kh_14e == 0 and posted_152 == [(0x152, 1)]
+      and r_66 == 0 and lh_66 == 1 and kh_66 == 0,
+      (r_14e, lh_14e, kh_14e, posted_152, hex(r_66), lh_66, kh_66))
+
+# 15. LXR 0g.9: sel_view_tick_b2 refreshes Waveform knobs when switching pads and on external change
+e.uc.mem_write(DYN_LXR_VOICE, bytes([1, 4]) + bytes(14))  # pad 0 = Drum 1, pad 1 = Snare
+call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_WAVE, 1)
+call5("lxr_set_param_b2", MEM, LST, 1, P_LXR_WAVE, 3)
+e.uc.mem_write(ENV2_OFF + 0x3700 + 0xC0, bytes(0x40))  # clear wave cache
+e.uc.mem_write(VIEW, bytes(0x3000))
+e.uc.mem_write(VIEW + 0x29C, struct.pack("<H", 0x0000))  # pad 0
+vals.clear()
+call5("sel_view_tick_b2", 0, MEM, LST, VIEW, 0)
+p0_vals = (vals.get(TL), vals.get(TR))
+# Mark already bound (simulates stock keeping TL bound to P_LXR_VOICE across pad switch)
+e.w32(TL + 0x14, P_LXR_VOICE)
+e.uc.mem_write(VIEW + 0x38 + 0x32, bytes([0]))
+e.uc.mem_write(VIEW + 0x29C, struct.pack("<H", 0x0001))  # switch to pad 1 (Snare, Wave=3)
+vals.clear()
+call5("sel_view_tick_b2", 0, MEM, LST, VIEW, 0)
+p1_vals = (vals.get(TL), vals.get(TR))
+p1_dirty = e.uc.mem_read(VIEW + 0x38 + 0x32, 1)[0]
+# Switch back to pad 0 (Drum 1, Wave=1)
+e.uc.mem_write(VIEW + 0x38 + 0x32, bytes([0]))
+e.uc.mem_write(VIEW + 0x29C, struct.pack("<H", 0x0000))
+vals.clear()
+call5("sel_view_tick_b2", 0, MEM, LST, VIEW, 0)
+p0_back = (vals.get(TL), vals.get(TR))
+p0_dirty = e.uc.mem_read(VIEW + 0x38 + 0x32, 1)[0]
+# External change on pad 0 (model 1 -> 5) without switching pad
+call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_VOICE, 5)
+vals.clear()
+call5("sel_view_tick_b2", 0, MEM, LST, VIEW, 0)
+p0_ext = vals.get(TL)
+check("0g.9: Waveform LXR knobs sync across pad switches and external param changes",
+      p0_vals == (1, 1) and p1_vals == (4, 3) and p1_dirty == 1
+      and p0_back == (1, 1) and p0_dirty == 1 and p0_ext == 5,
+      (p0_vals, p1_vals, p1_dirty, p0_back, p0_dirty, p0_ext))
+
+# 16. LXR 0g.9: lxr_load_msg_b2 auto-picks first unused model 1..6 (wraps to 1), and Drum 1 + Snare render independently
+e.uc.mem_write(DYN_LXR_VOICE, bytes(16))
+assigned = []
+for p_i in range(7):
+    row_i, col_i = p_i // 4, p_i % 4
+    e.uc.mem_write(SCR4 + 0xA20, struct.pack("<H", (row_i << 4) | col_i))
+    e.call("lxr_load_msg_b2", MEM, SCR4, SMSG, count=5_000_000)
+    assigned.append(e.uc.mem_read(DYN_LXR_VOICE + p_i, 1)[0])
+# Dual parallel trigger + render: pad 0 = Drum 1 (v=1), pad 3 = Snare (v=4)
+e.uc.mem_write(LST, bytes(0x4000))
+e.call("lxr_init", LST, count=5_000_000)
+stock_main.update({0x3C: 0, 0x3E: 300, 0x3F: 500, 0x40: 200, 0xC8: 0, 0x11: 0})
+e.stub(0x08093E9C, lambda: e.uc.reg_write(UC_ARM_REG_R0, stock_main.get(e.arg(1), 0)))
+call5("lxr_sync_pad_b2", MEM, LST, 0, CELL, 0)
+call5("lxr_sync_pad_b2", MEM, LST, 3, CELL + 0x30 * 3, 0)
+for pq, note_v in ((0, 36), (3, 60)):
+    e.w32(PAD + 0x18, ((pq // 4) << 8) | (pq % 4))
+    e.uc.mem_write(CMD, bytes([0x02]) + bytes(0x1F))
+    e.w32(CMD + 0x08, ((pq // 4) << 8) | (pq % 4))
+    e.w32(CMD + 0x0C, note_v)
+    e.w32(CMD + 0x10, 120)
+    e.call("insert_cmd_b2", MEM, LST, PAD, CMD, count=5_000_000)
+e.uc.mem_write(LBUF, bytes(256 * 4)); e.uc.mem_write(RBUF, bytes(256 * 4))
+call6("lxr_render_voice", LST, 0, 1, LBUF, RBUF, 256, count=20_000_000)
+s_drum = struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4))
+e.uc.mem_write(LBUF, bytes(256 * 4)); e.uc.mem_write(RBUF, bytes(256 * 4))
+call6("lxr_render_voice", LST, 3, 4, LBUF, RBUF, 256, count=20_000_000)
+s_snare = struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4))
+rms_d = math.sqrt(sum(x * x for x in s_drum) / 256)
+rms_s = math.sqrt(sum(x * x for x in s_snare) / 256)
+rms_diff = math.sqrt(sum((a - b) ** 2 for a, b in zip(s_drum, s_snare)) / 256)
+check("0g.9: Synth auto-picks unused models 1..6 (wrap 1) and Drum 1 + Snare render independently",
+      assigned == [1, 2, 3, 4, 5, 6, 1] and rms_d > 0.05 and rms_s > 0.05 and rms_diff > 0.1,
+      (assigned, round(rms_d, 3), round(rms_s, 3), round(rms_diff, 3)))
+
+# 17. LXR 0h (Option A): 16 independent per-pad voices — two pads both running Snare (v=4) never collide
+e.uc.mem_write(DYN_LXR_VOICE, bytes([4, 4]) + bytes(14))  # pad 0 = Snare, pad 1 = Snare
+e.uc.mem_write(LST, bytes(0x4000))
+e.call("lxr_init", LST, count=5_000_000)
+call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_COARSE, 36)
+call5("lxr_set_param_b2", MEM, LST, 1, P_LXR_COARSE, 96)
+call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_OSC_NOI, 100)  # mostly osc (low pitch)
+call5("lxr_set_param_b2", MEM, LST, 1, P_LXR_OSC_NOI, 900)  # mostly noise (high snare)
+call5("lxr_sync_pad_b2", MEM, LST, 0, CELL, 0)
+call5("lxr_sync_pad_b2", MEM, LST, 1, CELL + 0x30, 0)
+# Trigger ONLY pad 0 -> pad 1 must stay silent!
+e.w32(PAD + 0x18, 0x0000)
+e.uc.mem_write(CMD, bytes([0x02]) + bytes(0x1F))
+e.w32(CMD + 0x08, 0x0000); e.w32(CMD + 0x0C, 60); e.w32(CMD + 0x10, 120)
+e.call("insert_cmd_b2", MEM, LST, PAD, CMD, count=5_000_000)
+e.uc.mem_write(LBUF, bytes(256 * 4)); e.uc.mem_write(RBUF, bytes(256 * 4))
+call6("lxr_render_voice", LST, 0, 4, LBUF, RBUF, 256, count=20_000_000)
+sn0 = struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4))
+e.uc.mem_write(LBUF, bytes(256 * 4)); e.uc.mem_write(RBUF, bytes(256 * 4))
+call6("lxr_render_voice", LST, 1, 4, LBUF, RBUF, 256, count=20_000_000)
+sn1_idle = struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4))
+rms_sn0 = math.sqrt(sum(x * x for x in sn0) / 256)
+rms_sn1_idle = math.sqrt(sum(x * x for x in sn1_idle) / 256)
+# Now trigger pad 1 too -> both render distinct audio
+e.w32(PAD + 0x18, 0x0001)
+e.uc.mem_write(CMD, bytes([0x02]) + bytes(0x1F))
+e.w32(CMD + 0x08, 0x0001); e.w32(CMD + 0x0C, 60); e.w32(CMD + 0x10, 120)
+e.call("insert_cmd_b2", MEM, LST, PAD, CMD, count=5_000_000)
+e.uc.mem_write(LBUF, bytes(256 * 4)); e.uc.mem_write(RBUF, bytes(256 * 4))
+call6("lxr_render_voice", LST, 1, 4, LBUF, RBUF, 256, count=20_000_000)
+sn1_hit = struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4))
+rms_sn1_hit = math.sqrt(sum(x * x for x in sn1_hit) / 256)
+rms_sn_diff = math.sqrt(sum((a - b) ** 2 for a, b in zip(sn0, sn1_hit)) / 256)
+check("0h Option A: two pads running Snare (v=4) are completely independent (zero bleed, distinct audio)",
+      rms_sn0 > 0.05 and rms_sn1_idle < 0.001 and rms_sn1_hit > 0.05 and rms_sn_diff > 0.1,
+      (round(rms_sn0, 3), round(rms_sn1_idle, 4), round(rms_sn1_hit, 3), round(rms_sn_diff, 3)))
 
 print(f"\n{fails} failure(s)" if fails else "\nall passed")
 sys.exit(1 if fails else 0)

@@ -253,14 +253,38 @@ void env2_ui_tick_b2(struct env2_state *s, uint8_t *view)
             s->ui_ins_type = cur_ins;
             fw_pad_refresh(view);
         }
-    } else if (eligible == 4 && s->ui_open) {
+    } else if (eligible == 4) {
+        typedef int  (*lxr_mod_read_fn)(uint8_t *app, const void *cref, uint16_t param, int slot, void *out);
+        typedef void (*lxr_cubes_set_fn)(uint8_t *cubes, const uint16_t *slots);
         static const char *const mnames[6] = {"Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat"};
-        unsigned mv = DYN_LXR_VOICE(mem)[p];
-        fw_set_text(s->btns[1], (mv >= 1u && mv <= 6u) ? mnames[mv - 1u] : "Model");
-        fw_set_lit(s->btns[1], 0);
-        fw_set_lit(s->btns[2], 0);
-        fw_set_lit(s->btns[3], !s->ui_lxr_p2);
-        fw_set_lit(s->btns[4], s->ui_lxr_p2);
+        struct { int32_t amt; uint16_t src, dst; int16_t slot, pad; } rec;
+        uint32_t cref[2] = { 0, ref };
+        uint8_t *knobs = view + VIEW_KNOBS;
+        for (unsigned k = 0; k < 8u; k++) {
+            uint8_t *knob = knobs + KNOB_BASE + k * KNOB_STRIDE;
+            if (knob[0x30u])
+                continue;
+            uint16_t pid = *(const uint16_t *)(knob + 0x94u);
+            if (pid != P_LXR_PWM && pid != P_LXR_FM_AMT && pid != P_LXR_FM_FRQ && pid != P_LXR_DRIVE)
+                continue;
+            uint8_t *cubes = knobs + 0x2a80u + k * 0xdcu;
+            uint16_t slots[3] = { 0, 0, 0 };
+            for (unsigned sl = 0; sl < 3u; sl++) {
+                rec.src = 0;
+                if (((lxr_mod_read_fn)FN(0x0809a518u))((uint8_t *)0x24020088u, cref, pid, (int)sl, &rec))
+                    slots[sl] = rec.src;
+            }
+            ((lxr_cubes_set_fn)FN(0x080b7d78u))(cubes, slots);
+            fw_set_hidden(cubes, 0);
+        }
+        if (s->ui_open) {
+            unsigned mv = DYN_LXR_VOICE(mem)[p];
+            fw_set_text(s->btns[1], (mv >= 1u && mv <= 6u) ? mnames[mv - 1u] : "Model");
+            fw_set_lit(s->btns[1], 0);
+            fw_set_lit(s->btns[2], 0);
+            fw_set_lit(s->btns[3], !s->ui_lxr_p2);
+            fw_set_lit(s->btns[4], s->ui_lxr_p2);
+        }
     }
 }
 
@@ -426,6 +450,22 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
 
 int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
 {
+    /* On LXR Page 1 (LFO tab), block stock PadView::msg's 0x14e -> sync_vis (0x080b8898),
+     * which otherwise hides the knob grid (0xa618=1) and shows the Pos list (0xd80=0) on every knob touch/turn! */
+    if (msg[0] == 0x14eu && *(const int32_t *)(view + VIEW_PAGE) == 1) {
+        uint16_t ref_id = *(const uint16_t *)(view + VIEW_CELL);
+        unsigned row = (ref_id >> 4) & 0xfu, col = ref_id & 0xfu;
+        uint8_t *mem = (uint8_t *)s - ENV2_OFFSET;
+        if ((ref_id >> 8) == 0u && row < 4u && col < 4u && DYN_LXR_VOICE(mem)[row * 4u + col] != 0u) {
+            view[VIEW_LIST_HID] = 1;
+            view[VIEW_KNOB_HID] = 0;
+            uint16_t pid = ((uint16_t (*)(uint8_t *))FN(0x080a82acu))(view + VIEW_KNOBS);
+            uint32_t can = (pid == 0x09u || pid == 0x0au || pid == 0x0bu || pid == 0x1aau || pid == 0x1aeu) ? 1u : 0u;
+            uint32_t m[6] = { 0x152u, 0x080cfba4u, ref_id, can, 0u, 0u };
+            fw_post(view, m);
+            return 1;
+        }
+    }
     if (s->ui_eligible != 1 && s->ui_eligible != 2 && s->ui_eligible != 4)
         return 0;
     /* Guard: while Env 2 is active, never let a knob edit (0x6e from grid or 0x3c/0x3d from list) touch Env 1 */
@@ -497,6 +537,10 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
                 int cur = fw_setting(store, P_LFO_BEAT) != 0;
                 post_pad_param(view, (void *)store, ref_id, P_LFO_BEAT, !cur);
                 fw_pad_refresh(view);
+                if (*(const int32_t *)(view + VIEW_PAGE) == 1) {
+                    view[VIEW_LIST_HID] = 1;
+                    view[VIEW_KNOB_HID] = 0;
+                }
                 apply_layout(s, view, 2);
             } else if (id == ID_LOOP) {   /* Trig */
                 int cur = fw_setting(store, P_LFO_TRIG) != 0;
@@ -504,10 +548,18 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
             } else if (id == ID_ENV2) {   /* LFO 2 */
                 s->ui_lfo3 = 0;
                 fw_pad_refresh(view);
+                if (*(const int32_t *)(view + VIEW_PAGE) == 1) {
+                    view[VIEW_LIST_HID] = 1;
+                    view[VIEW_KNOB_HID] = 0;
+                }
                 apply_layout(s, view, 2);
             } else if (id == ID_ENV1) {   /* LFO 3 */
                 s->ui_lfo3 = 1;
                 fw_pad_refresh(view);
+                if (*(const int32_t *)(view + VIEW_PAGE) == 1) {
+                    view[VIEW_LIST_HID] = 1;
+                    view[VIEW_KNOB_HID] = 0;
+                }
                 apply_layout(s, view, 2);
             }
         } else if (s->ui_eligible == 4) {

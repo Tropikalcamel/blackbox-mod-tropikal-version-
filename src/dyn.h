@@ -58,7 +58,7 @@ enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_LXR, DYN_SLOTS };
 #define DYN_INSERT_BYTES  0x21800u                 /* insert.c's struct ins_bank */
 #define DYN_RTA_BYTES     0x10000u                 /* rta.h */
 #define DYN_STRETCH_BYTES 0x58000u                 /* stretch.c's STR_BYTES (it asserts) */
-#define DYN_LXR_BYTES     0x2000u                  /* lxr_engine.c's struct lxr_state (8 KB) */
+#define DYN_LXR_BYTES     0x4000u                  /* lxr_engine.c's struct lxr_state (16 KB, 16 per-pad voices) */
 
 static inline volatile uint32_t *dyn_slot_ptr(uint8_t *mem, unsigned slot)
 {

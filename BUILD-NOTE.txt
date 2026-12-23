@@ -1,26 +1,42 @@
-# BBox-lxr Build Note — LXR 0g
+Version: LXR 0h (uncommitted on lxr-synth, on top of c14ca90)
+Folder:  E:\bbox mod\flash-lxr-0h\
+Files:   BLACKBOX.bin (784,747 B, SHA256 530C34DFC7E7A8FD371DAEA0B72ED7510251D04D2D9444981E69F44C361B0AF3)
+         BBEXTRA.BIN  (309,600 B, SHA256 A095B43B922763ACCBB398F48D98E5ED9363CDA3A8304AB79086E704C0517B14, B2_ID 0x80217c47)
+Build:   PC build (ARM GCC 15.2.1): .cave 56,051 B (661 B free / 56,712 B), .bank2 309,574 B, DYN_END unchanged (0x4e010)
+         DYN_LXR_BYTES: 8 KB -> 16 KB (dynamic SDRAM heap only, 0 B static RAM / Bank 1 delta)
 
-**Build ID:** `LXR 0g`, `B2_ID 0x3960998c` (PC build, ARM GCC 15.2.1)
-- `BLACKBOX.bin`: `784,715 B` (SHA256 `8C4F51135E4712C3EEBD73E38B450AB223B0347B2FD17B233FA984B90DF059F5`)
-- `BBEXTRA.BIN`: `307,008 B` (SHA256 `324EAA4D08E14F1E287550A80641BD36F5D7224DD6B7C5E1F69A8B78DE89A023`)
+What changed from LXR 0g.9:
+1. LXR Page 1 (LFO tab) knob-grid visibility fix (root cause of dead knobs on hardware):
+   - Stock PadView::sync_vis (0x080b8898) was called on every knob touch/turn (0x14e in PadView::msg),
+     every param commit (0x66/0x67 -> PadView::refresh), and pad focus (0xd4), hiding the knob grid
+     (view[0xa618]=1) and showing the Pos list (view[0xd80]=0) on Page 1.
+   - src/env2_ui.c: env2_ui_msg_b2() now intercepts 0x14e on LXR Page 1 (keeps knob grid visible,
+     posts 0x152 with real can_mod flag, blocks stock sync_vis).
+   - src/padmod2.c: padmod2_note() now identifies LXR Page 1 via DYN_LXR_VOICE[q] != 0 (not view[0xa618]),
+     forces view[0xd80]=1 / view[0xa618]=0 around MSG_KNOB (0x32), 0x66/0x67, and 0xd4.
+2. Option A — 16 independent per-pad LXR voices (zero cross-pad collisions):
+   - Replaced the 6 shared model slots (drum[3], snare, cymbal, hihat) with 16 per-pad
+     union lxr_voice_u slots in struct lxr_state (DYN_LXR_BYTES = 16 KB in dynamic SDRAM heap).
+   - Every pad 0..15 owns its own independent voice state, trigger mailbox, and voice gain.
+   - Any combination of up to 16 LXR pads (e.g. multiple Snares, multiple Drums, Kick + Snare on
+     different MIDI channels) runs completely independently with zero bleed or parameter overwrite.
 
-## What Changed (since LXR 0f)
-1. **Blackbox 24 dB Filter + Fidelity on LXR pads:**
-   - Added `filt_lxr_block()` in Bank 2 (`src/filter_dsp.c`), called right after `lxr_render_voice()` in `insert_process_b2()` (`src/insert_dsp.c`).
-   - Page 0 `Filter:` (`0xc8`) & `Res:` (`0x11`) (+ `ENV2 / LFO2 / LFO3 / MAC1..8`) now drive Blackbox's full 24 dB dual-SVF + Res drive + zero-pop crossfade + Fidelity (`SP1200 / S950 / 16k..2k`) on all 6 LXR voices (including full Snare body + noise + transient).
-   - LXR's internal `FLT:` (`P_LXR_FLT`) now defaults to `Off` (`6`) so it doesn't double-filter or attenuate by -10 dB unless explicitly enabled on LXR Page 2.
-2. **LXR-02 Drive & RingMod in Per-Pad `FX` tab (`Insert:`):**
-   - Extended `Insert:` to `Off | Phaser | Flanger | Gate | Transnt | LXR Drv | RingMod`.
-   - **`LXR Drv`** (`src/lxr_fx.c`, Bank 2): `Model:` (`Tube` ECC83 / `Fold` wavefolder / `Clip` RAT op-amp + 1N914 diode), `Drive:`, `Colour:`, `Tone:`, `Output:`, `Mix:` (shared `0x1be`, with `ENV2/LFO/Macro` mod). Includes 10 Hz DC blocker on Tube/Fold.
-   - **`RingMod`** (`src/lxr_fx.c`, Bank 2): `Wave:` (`Sine / Tri / Saw / Rect / Noise`), `Freq:` (20 Hz–4 kHz exponential, with `ENV2/LFO/Macro` mod), `Mix:` (shared `0x1be`).
-   - **0 extra SDRAM** (states unioned with `line[2][INS_LINE]` in `struct ins_state`), **7 new pad-store entries** (`109 / 112`).
+Verified:
+- All 11 Python test suites passed (0 failures): test_param_ids, test_id_collisions, test_bank2,
+  tests/test_b2_calls, test_patchtargets (545 sites), test_lxr (including Option A dual-Snare
+  isolation and 0x14e/0x66 sync_vis guards), test_env2, test_padmod, test_macro_matrix,
+  test_toolstabs, test_image.
+- Un-stubbed PadView LXR Page 1 Unicorn check passed (0x14e + 0x32 + 0x66 + 0xd4 cycles across
+  all 4 physical knobs).
 
-## What to Check on the Unit
-1. **BB 24 dB Filter on LXR pads:**
-   - Test `Main -> Filter:` (left = LP, right = HP, 0% = clean bypass) and `Res:` (clean below 50%, growl/drive above 50%) on Drum 1, Snare, Cymbal, and HiHat.
-   - Test `Conf -> Fidelity:` (`SP1200`, `S950`, `8k`, etc.) on an LXR pad.
-   - Test `ENV2` / `LFO2` / `MAC1` modulating `Filter:` on an LXR pad.
-2. **Per-Pad FX — `LXR Drv` & `RingMod` (test on both Sample and LXR pads):**
-   - `LXR Drv`: check `Tube`, `Fold`, `Clip` models; sweep `Drive`, `Colour`, `Tone`, `Output`, `Mix`; verify silence stays quiet (no DC pop when switching).
-   - `RingMod`: check `Sine / Tri / Saw / Rect / Noise`, sweep `Freq` and `Mix`.
-   - Save project -> reload -> verify `Insert`, `LXR Drv` / `RingMod` knobs, and LXR pad settings all restore cleanly.
+What to check on the unit:
+1. Copy BOTH BLACKBOX.bin and BBEXTRA.BIN from E:\bbox mod\flash-lxr-0h\ to the SD card root and flash.
+2. Load an LXR pad, go to the LFO tab (Page 1):
+   - Turn all 4 physical knobs (LFO 1 Wave/Rate/Depth/Trig and LFO 2/3 Wave/Rate/Mode/Offset) —
+     verify every knob responds cleanly and never flips back to the Pos list.
+   - Route LFO 1, LFO 2, and LFO 3 to PWM / FM AMT / Cutoff in the Mod Matrix and verify modulation.
+3. Parallel LXR pads:
+   - Load two LXR pads (e.g., Kick on Ch 1 + Snare on Ch 2, AND two Snares with different tuning/noise
+     on two different pads/MIDI channels).
+   - Trigger both independently and simultaneously — verify each pad keeps its own model, sound, and
+     parameters with zero bleed.

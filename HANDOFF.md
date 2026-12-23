@@ -1,83 +1,81 @@
 # BBox-lxr (`lxr-synth`) Handoff
 
 ## State
-- **Worktree:** `E:\bbox mod\BBox-lxr` (branch `lxr-synth`, uncommitted working tree on top of `SONG 0n5` base `e4af92d` + Macro Matrix diff)
-- **Latest built image:** `LXR 0g.5`, `B2_ID 0x9306cb20` (PC build, ARM GCC 15.2.1; staged in `E:\bbox mod\flash-lxr-0g5\`)
-  - `BLACKBOX.bin`: `784,707 B` (SHA256 `76775336C2AFB930B324EFDC2D22C82AE95CD6F6C6BF8E59554F98680D768FDD`)
-  - `BBEXTRA.BIN`: `307,584 B` (SHA256 `2BC9BAE07A3C94F34A336E840FE5BD8E6BCD96BB33E54B82748A944DD2A0D829`)
-- **Unit test result (Roi, through `0g.5`):**
-  - **Working:** BB 24 dB Filter + Fidelity on LXR pads, `LXR Drv` (`Tube / Fold / Clip`, 10 Hz DC blocker) & `RingMod` in Per-Pad `FX` tab, transient clicks (`CLK#` named list + `CLK SPD`), Page 1/Page 2 layouts (orphan `FLT:` removed), PWM (`0.05..0.95` + active on `Rect`), multi-track MIDI channel routing (`[pad + 0xf4]`).
-  - **Open / deferred for next thread:**
-    1. `Conf` tab on LXR pads: hiding `Poly Mode` (`0xa0`) did not take effect on the unit — trace how `Conf` list (`page == 4`) is populated in stock PadView (`chop_pages_b2` / `fw_pages`).
-    2. LXR Mod Matrix (`INFO` on `LXR` tab knobs `PWM / FM AMT / FM FRQ / DRIVE`): trace why `padmod2` / `MSG_MOD_SET` didn't show/apply mod destinations on the `LXR` tab on the unit.
-- **Tests:** All fast suites passed (`test_param_ids.py`, `test_id_collisions.py`, `test_bank2.py`, `tests/test_b2_calls.py`, `test_patchtargets.py`, `test_lxr.py`, `test_env2.py`, `test_padmod.py`, `test_macro_matrix.py`, `test_toolstabs.py`).
+- **Worktree:** `E:\bbox mod\BBox-lxr` (branch `lxr-synth`, local commit on top of `c14ca90` / `LXR 0g.5`)
+- **Latest staged build:** `LXR 0h`, `B2_ID 0x80217c47` (PC build, ARM GCC 15.2.1; staged in `E:\bbox mod\flash-lxr-0h\`)
+  - `BLACKBOX.bin`: `784,747 B` (SHA256 `530C34DFC7E7A8FD371DAEA0B72ED7510251D04D2D9444981E69F44C361B0AF3`)
+  - `BBEXTRA.BIN`: `309,600 B` (SHA256 `A095B43B922763ACCBB398F48D98E5ED9363CDA3A8304AB79086E704C0517B14`)
+- **Other staged folders kept untouched:** `E:\bbox mod\flash-lxr-0g9\` (`B2_ID 0xcad5487d`, pre-Option-A). `flash-lxr-0h1\` was deleted when `0h.1` was reverted.
+- **Note:** Local commit only — nothing pushed.
 
-## Memory (PC build, ARM GCC 15.2.1 — sync with `FWtjhTWc83H4sWBU5CPxik`)
-- **Bank 1 (`.cave`):** `56,011 B / 56,712 B` (**701 B free**).
-- **Bank 2 (`BBEXTRA.BIN`):** `307,520 B` (`.bank2` `307,490 B` / `917,504 B`, ~610 KB free; zero `.bss`/`.data`, zero Bank 2 -> Bank 1 calls).
+## Hardware Test Status
+- **Confirmed working on hardware:**
+  - **Option A — 16 independent per-pad LXR voices (`LXR 0h`):** different MIDI channels output different models independently, zero cross-pad bleed or collision.
+  - **3 vertical mod-slot cubes** on LXR tab modulatable knobs (`PWM`, `FM AMT`, `FM FRQ`, `DRIVE`) (`LXR 0g.8`).
+  - **Mod Matrix modulation to LXR knobs** from `ENV`, `ENV2`, `VEL` (`LXR 0g.8`).
+  - **Second `INFO` closes Mod Matrix popup** even when `APP_CAN_MOD=0` (`LXR 0g.8`).
+  - **Stock sample pad `LFO` tab** works normally.
+- **Still open on hardware:**
+  - **LXR `LFO` tab knobs** (Page 1 in `0h`) do not respond properly on real hardware, blocking verification of LFO 1 / LFO 2 / LFO 3 modulation on LXR pads.
+
+## What Was Done Since `c14ca90` (`LXR 0g.5` -> `LXR 0h`)
+1. **Option A — 16 independent per-pad LXR voices (`LXR 0h`, confirmed working on hardware):**
+   - `src/dyn.h`: bumped `DYN_LXR_BYTES` from `0x2000u` (8 KB) to `0x4000u` (16 KB) in the dynamic SDRAM heap (`DYN_END` untouched at `0x4e010`).
+   - `src/lxr/lxr_ctx.h`: added `union lxr_voice_u { DrumVoice; SnareVoice; CymbalVoice; HiHatVoice; }`, replaced the 6 shared voice structs (`drum[3]`, `snare`, `cymbal`, `hihat`) with `voice[16]`, `voice_type[16]`, and 16-entry `trig_seq`, `trig_note`, `trig_vel`, `trig_seen`, `voice_gain`.
+   - `src/lxr/DrumVoice.c`, `src/lxr/Snare.c`, `src/lxr/CymbalVoice.c`, `src/lxr/HiHat.c`: refactored `lxr_*_init_one`, `trigger`, `async`, `sync` to take a single per-pad voice pointer (`DrumVoice *dv`, `SnareVoice *sv`, `CymbalVoice *cv`, `HiHatVoice *hv`).
+   - `src/lxr_engine.h`, `src/lxr_engine.c`, `src/insert_dsp.c`: added `lxr_ensure_voice(st, q, model)` lazy initializer; updated `lxr_trigger`, `lxr_post_trigger`, `lxr_apply_params`, `lxr_render_voice`, `lxr_mod_src_b2`, `lxr_sync_pad_b2`, `insert_cmd_b2`, `insert_process_b2` to index by pad `q`.
+2. **Mod Matrix sources, cubes, and `INFO` popup close (`LXR 0g.8`, confirmed working on hardware):**
+   - `src/env2_dsp.c` + `src/lxr_engine.c`: `read_mod_src()` now calls `lxr_mod_src_b2()` on LXR pads (and reads stock voice headers on non-LXR pads) for `ENV (1)`, `LFO (4)`, `VEL (0x0d)`, `KEY (0x0e)`, `PTCH (0x19)`, `MODW (0x1a)`, `MVOL (0x1c)`, `MPAN (0x1d)`. `lxr_note_mod_b2()` / `lxr_block_update_b2()` drive per-pad LFO 1 (free + beat-sync + trig reset). `CC >= 0x8000` left out of `read_mod_src()`.
+   - `src/env2_ui.c`: LXR tab 3-cube widgets now use real `VIEW_KNOBS + 0x2a80 + k * 0xdc` (`0x080b7d78`), never `PADVIEW_ROWS`.
+   - `src/master.c`: `insert_info()` checks `padmod_key(0x8cu)` before `can` so second `INFO` closes the popup regardless of `APP_CAN_MOD`; adds `0x13c`, `0x178`, `0x17b`, `0x19a` to `can`; reads focused param from `0x080a82ac(view + 0xa5e8)` on `page == 1 && !view[0xa618]`.
+   - `src/chopmode2.c`: widened `env2_pages_b2` dispatch from `page == 0..3` to `page >= 0 && page <= 4` so Conf tab hides Poly Mode (`0xa0`).
+3. **LFO 2/3 activation + retrigger & multi-pad UI (`LXR 0g.9`):**
+   - `src/lfo2.c`: `lfo2_tick()` ORs `3u << (p * 2)` into its local active mask for every pad with `DYN_LXR_VOICE[p] != 0` so LFO 2/3 tick without a stock sample voice.
+   - `src/insert_dsp.c`: `insert_cmd_b2()` sets `DUCK_TRIGS |= (1u << q)` (`*(volatile uint16_t *)(0x2405ff70u + 14u)`) on LXR note-on so LFO 2/3 `Retrig`/`Once` reset on LXR hits.
+   - `src/clipsel2.c`: `lxr_refresh_knobs()` caches active pad + 4 knob values at `DYN_LXR_LOAD_UI_OFFSET + 0xc0` (24 B inside existing `0x100` slot) and refreshes Waveform knobs + `WAVE_DIRTY` on pad switch or external value change.
+   - `src/lxr_engine.c`: `lxr_load_msg_b2()` ("Synth" on Screen 4) auto-picks the first unused model `1..6` (wrapping to `1`); tightened `_Static_assert(sizeof(struct lxr_load_ui) <= 0xc0u)`.
+4. **LXR `LFO` tab attempts that did NOT fix hardware:**
+   - **`LXR 0g.9`:** `padmod2_note()` forwarded `MSG_KNOB (0x32)` on `page == 1 && view[0xa618] == 0` to `0x080a86a0`, `popup_open()` read `0x080a82ac`, and `env2_ui_msg_b2()` re-asserted `VIEW_LIST_HID=1; VIEW_KNOB_HID=0` after Beat/LFO2/LFO3 toggles. Still failed on hardware.
+   - **`LXR 0h` (current HEAD):** added `env2_ui_msg_b2()` intercept on `0x14e` (blocks stock `PadView::msg` @ `0x080b9450` -> `sync_vis` `0x080b8898`, posts `0x152` with `can` at `+0x0c`), added `padview_is_lxr_lfo()` in `src/padmod2.c` (checks `page == 1 && DYN_LXR_VOICE[q] != 0`), and forced `view[0xd80]=1; view[0xa618]=0` around `MSG_KNOB (0x32)`, `0x66`/`0x67`, and `0xd4` in both `padmod2_msg()` and `padmod2_note()`. Still failed on hardware.
+   - **`LXR 0h.1` (REVERTED):** moved LXR tabs to `Main | FX | LFO | LXR | Conf` (Option 2) to put `LFO` on Page 2, and deleted the Page 1 hacks. On hardware it was worse ("everything is not in place"). Fully reverted byte-identically to `LXR 0h` (`BLACKBOX.bin` SHA256 `530C34DF...`, `BBEXTRA.BIN` SHA256 `A095B43B...`); `E:\bbox mod\flash-lxr-0h1\` deleted.
+5. **Version & tests:**
+   - `src/cpu.c`: `SEQ_NAME` = `"LXR 0h"`.
+   - `test_lxr.py`: added tests 11..17 (Env 2 stale `_hdr`, Mod Matrix sources, real 3-cube offsets, `lfo2_tick` + `DUCK_TRIGS`, `padmod2_note` + `0x14e`/`0x66` `sync_vis` guards, Waveform cache refresh, `lxr_load_msg_b2` auto-pick + dual parallel Drum/Snare, Option A dual-Snare zero-bleed isolation).
+   - `test_padmod.py`: added second `INFO` (`0x8c`) close test and `insert_info` with `APP_CAN_MOD=0` regression test.
+   - All 11 fast suites pass (`0` failures) on the committed `LXR 0h` tree.
+
+## Memory & Save Format (PC build, ARM GCC 15.2.1 — sync with `FWtjhTWc83H4sWBU5CPxik`)
+- **Bank 1 (`.cave`):** `56,051 B / 56,712 B` (**661 B free**).
+- **Bank 2 (`BBEXTRA.BIN`):** `309,600 B` (`.bank2` `309,574 B / 917,504 B`, ~608 KB free; zero `.bss`/`.data`, zero Bank 2 -> Bank 1 calls).
 - **SDRAM permanent:** `DYN_END = 0x4e010` **unchanged**.
-  - `DYN_LXR_VOICE`: 16 B at `DYN_STATE_OFFSET + 0x90` (cleared on boot & preset load).
-  - `DYN_LXR_CFG_OFFSET`: `0x280` B (640 B) at `DYN_ORIGIN + 0x43b80` (in `seqpage`'s unused tail before `PADMOD 0x43e00`; persistent reload cache `struct lxr_cfg_cache` = 616 B).
-  - `DYN_LXR_LOAD_UI_OFFSET`: `0x100` B at `ENV2_OFFSET + 0x3700` (Screen 4 `Synth` button widget `0xa0` B in `env2`'s spare tail).
-- **SDRAM dynamic:** `DYN_LXR` slot = 8 KB (`DYN_LXR_BYTES = 0x2000`; `struct lxr_state` = 5,688 B incl. `filt_obj[16][0x80]`), `DYN_INSERT` = `0x21800` **unchanged** (`lxr_drv_state`/`lxr_rm_state` unioned with `line[2][INS_LINE]`).
-- **Pad store:** **109 / 112** (+7 for `LXR Drv` `0xaf..0xb3` + `RingMod` `0xc5..0xc6`; `Mix` reuses `0x1be`; 0 for LXR synth params).
+  - `DYN_LXR_VOICE`: `16 B` at `DYN_STATE_OFFSET + 0x90` (cleared on boot & preset load).
+  - `DYN_LXR_CFG_OFFSET`: `0x280 B` (640 B) at `DYN_ORIGIN + 0x43b80` (persistent reload cache `struct lxr_cfg_cache` = 616 B).
+  - `DYN_LXR_LOAD_UI_OFFSET`: `0x100 B` at `ENV2_OFFSET + 0x3700` (`0x00..0xbf` Screen 4 `Synth` button `0xa8 B`; `0xc0..0xff` Waveform `lxr_wave_cache` `24 B`).
+- **SDRAM dynamic:** `DYN_LXR` slot = `16 KB` (`DYN_LXR_BYTES = 0x4000`; `struct lxr_state` ≈ `12.9 KB`, ~3.4 KB free); `DYN_INSERT` = `0x21800` unchanged.
+- **Pad store:** `109 / 112` (+7 for `LXR Drv` `0xaf..0xb3` + `RingMod` `0xc5..0xc6`; `Mix` reuses `0x1be`; 0 for LXR synth params).
+- **`patch_targets.txt`:** unchanged (545 sites in 2 images, 0 new hooks).
+- **Save format:** LXR synth params saved as `<lxr><lpad p=".." v=".." k0=".." .. k18=".."/></lxr>` inside `<session>` in `preset.xml` (ignored by stock). Insert FX (`LXR Drv` / `RingMod`) saved as normal pad params.
 
-## What Is Done (through `LXR 0f`)
-1. **Rebased onto `SONG 0n5`** (keeps `LFO`, `FX`, `Env 2`, `PadMod`, `Macro Matrix`, `Song Mode`).
-2. **LXR-02 Bank 2 Engine (`src/lxr_engine.h`, `src/lxr_engine.c`, `src/lxr/lxr_ctx.h`):**
-   - 6 voices (`Drum 1..3`, `Snare`, `Cymbal`, `HiHat`), 32-sample sub-blocks at 48 kHz.
-   - 21 registered param IDs (verified free < 500, 0 collisions):
-     - `0x17a` Model, `0x16f` Wave (`0..5`, incl. `PWM`), `0x178` FM Amt, `0x17b` FM Frq, `0x184` FM Wav (`0..5`), `0x186` P.Amt, `0x188` P.Dec, `0x194` Click, `0x19a` Drive (smooth curve), `0x13c` PWM, `0xeb` Clk#, `0xec` Snap (`transGen.pitch`), `0xed` Flt (`0..6`: `LP, HP, BP, Notch, Peak, LP2, Off`), `0xee` Mod, `0xde` Decim, `0xd1` Coarse (`0..127`, def 48), `0xd4` Rpt (`0..7` clap repeat), `0xe0` FM2 Wav (`0..5`), `0x19c` Noi Frq (`0..127`), `0x1b5` Osc/Noi (`0..1000`), `0x1e5` FM2 Frq (aliases slot 13).
-   - Main Page 0 wired: `0x04` Level (dB -> linear), `0x5c` Pitch (+ `COARSE`), `0x3c..0x40` Attack/Decay/Sustain(Slope)/Release (HiHat D1/D2), `0xc8` Filter & `0x11` Reso (LXR SVF — **BB Filter still needs trace, see Next**).
-   - Env 2 / LFO 2 & 3 / Macros 1..8: `insert_cmd_b2` triggers `env2_voice_start_b2` on note-on & `env2_voice_release_b2` on note-off; `insert_process_b2` ticks `env2_voice_tick_b2` and syncs `lxr_sync_pad_b2` every 256-frame audio block (5.3 ms).
-3. **Per-Voice PadView `LXR` Tab (`src/env2_ui.c`):**
-   - Bottom tabs on LXR pads: `Main | LFO | FX | LXR | Conf` (stock pads unchanged).
-   - `...` strip on LXR tab: `Model | Reset | Page 1 | Page 2` (Model button shows active voice name).
-   - Voice-specific knob layouts matching LXR-02 Manual pp. 10–13 (zero dead knobs):
-     - **Drum 1–3 (8+7):** P1 `WAVE, COARSE, PWM, MOD, FM AMT, FM FRQ, FM WAV, P.AMT` | P2 `P.DEC, CLICK, CLK#, SNAP, DRIVE, DECIM, FLT`
-     - **Snare (8+5):** P1 `WAVE, COARSE, PWM, NOI FRQ, OSC/NOI, RPT, P.AMT, P.DEC` | P2 `CLICK, CLK#, SNAP, DRIVE, FLT`
-     - **Cymbal (8+7):** P1 `WAVE, COARSE, PWM, FM AMT, FM FRQ, FM WAV, MOD, FM2 FRQ` | P2 `FM2 WAV, RPT, CLICK, CLK#, SNAP, DRIVE, FLT`
-     - **HiHat (8+6):** P1 `WAVE, COARSE, PWM, FM AMT, FM FRQ, FM WAV, MOD, FM2 FRQ` | P2 `FM2 WAV, CLICK, CLK#, SNAP, DRIVE, FLT`
-4. **Empty-Pad Synth Load Path + Pads Grid + Waveform (`src/lxr_engine.c`, `src/clipsel.c`, `src/clipsel2.c`, `patches/slice.py`):**
-   - Screen 4 (`Load and Record`) bottom bar: `Rec | Load | Synth` (`0x080f1558` / `0x080f1588`) — tapping `Synth` sets Drum 1 and opens Waveform directly without a `.wav`.
-   - All 5 `0x0809ad74` pad-info callers hooked -> Pads grid, Waveform, PadView, Mixer show `LXR Drum 1`..`LXR HiHat`.
-   - Waveform screen shows live LXR wave (incl. PWM duty cycle) + 4 purple 6x8 knobs (`Model:`, `Wave:`, `FM:`, `Click:`).
-5. **All 5 Note-On Opcodes + Note-Off (`src/insert_thunk.S`, `src/insert_dsp.c`):**
-   - `0x02` (Keys/Pads/Play), `0x05` (MIDI In), `0x11` (Seq/Arp), `0x18` (Pad trig), `0x8b` (one-shot tap), plus `0x03`/`0x06` Note-Off for Env 2 release.
-6. **XML Save & Reload (`src/savexml.c`, `patches/savexml.py`, `src/lxr_engine.c`):**
-   - Saves `<lxr><lpad p=".." v=".." k0=".." .. k18=".."/></lxr>` inside `<session>` (backward compatible with `0b..0e`, ignored by stock).
-
-## What Is Next (Start Here in New Thread — `LXR 0g`)
-1. **Trace & Fix BB Filter on LXR pads (Reverse Engineering First!):**
-   - Roi reported: *"The BB filter is not working"*.
-   - **Check both suspects before editing:**
-     1. Verify the exact param ID that PadView Page 0's `Filter` and `Resonance` knobs read/write in stock firmware (we assumed `0xc8` and `0x11` in `src/lxr_engine.c`; check disassembly around stock PadView Page 0 / `0x080762d8` / `src/filter_dsp.c`).
-     2. Check whether Roi wants **Blackbox's own Filter / Fidelity (24 dB Ladder / S950 / stock RBJ biquad)** to also run on LXR audio (currently LXR renders inside `insert_process_b2`, which runs *after* stock's per-voice filter) AND/OR the PadView `Main -> Filter` knob driving LXR's built-in SVF (`FLT: LP/HP/BP/Notch/Peak/LP2/Off`).
-2. **Import LXR-02 Drive & Ring Modulator into Per-Pad `FX` tab (`Insert:` — Option A already approved by Roi):**
-   - Official Erica Synths LXR-02 DSP sources are already on disk:
-     - `E:\bbox mod\lxr-source\Core\Src\Soundengine\DSPAudio\FX\Distortion.c` (+ `Core\Inc\...\Distortion.h`): `DISTORTION_TUBE`, `DISTORTION_FOLD`, `DISTORTION_RAT` (Drive, Colour/p1, Tone/p2, Output/p3, Dry/Wet).
-     - `E:\bbox mod\lxr-source\Core\Src\Soundengine\DSPAudio\FX\Ringmod.c` (+ `Core\Inc\...\Ringmod.h`): `OscInfo` modulator (Wave: Sine/Tri/Saw/Rect/Noise, Freq, Dry/Wet).
-   - Extend `Insert:` in `src/insert.h`, `src/insert.c`, `src/insert_dsp.c`, `src/env2_ui.c`:
-     - `Off | Phaser | Flanger | Gate | Transnt | LXR Drv | RingMod`.
-     - **`LXR Drv`:** `Model:` (`Tube / Fold / Clip`), `Drive`, `Colour`, `Tone`, `Output`, `Mix`.
-     - **`RingMod`:** `Wave:` (`Sine / Tri / Saw / Rect / Noise`), `Freq`, `Mix`.
-   - **Memory:** Put `MasterDistortion` (~150 B) and `Ringmod` (~64 B) in a `union` with `line[2][INS_LINE]` inside `struct ins_state` -> **0 extra SDRAM** (`DYN_INSERT_BYTES` and `DYN_END` unchanged). All DSP in Bank 2; keep Bank 1 (`insert.c`) minimal (~753 B free in `.cave`).
-   - **Save format:** Normal pad params in `preset.xml` (verify free param IDs < 500 via `test_param_ids.py`, check pad store entry cap `112` in `env2.c`, stock ignores unknown params).
-   - **Emulator preview first** (Rule 2: `preview.py`, `Blue LCD`) if any UI layout changes, and ear test with Roi before calling done (Rule 9).
-3. **Finalization (after `LXR 0g` unit test passes):**
-   - Run full regression suite including `test_savexml.py`.
-   - Update `E:\bbox mod\BANK-MEMORY-MAP.md` and memory map artifact `FWtjhTWc83H4sWBU5CPxik`.
-   - Ask Roi before committing on `lxr-synth` (never push).
+## What Is Next (Start Here in New Thread)
+1. **Reverse-engineer the LXR `LFO` tab on hardware FIRST (do not patch blindly):**
+   - Disassemble and trace the full stock `PadView` screen/tab/knob path:
+     - `0x080b8724` (tab bar switch), `0x080b8898` (`sync_vis`), `0x080b892c` (`refresh`), `0x080b8c0c` (`ctor`), `0x080b91cc` (`note`), `0x080b9400` (`msg`), `0x080a86a0` (`KnobGrid::on_knob`)
+     - `lfo_tabs` (`src/lfo.c`) and `App` screen IDs `0x18..0x1c` (`0x0809eaec`)
+   - Determine BOTH:
+     a. Why physical knobs still failed on LXR Page 1 in `0h` despite the `padmod2_msg`/`padmod2_note`/`env2_ui_msg_b2` guards (check whether the knobs are even receiving `0x32` via `padmod2_note`, whether `lfo_tabs` / `App` overwrites state, or whether `env2_ui_tick_b2` / `build_ui` / `VIEW_KNOBS` binding differs from stock Page 2).
+     b. Why `0h.1` (`Main | FX | LFO | LXR | Conf`) put screens/tabs out of place on real hardware (check how stock `App` / `PadView` maps tab clicks, screen IDs, and `lfo_tabs`).
+   - Show options + a Blue LCD emulator preview to Roi before editing code or building.
+2. **Verify LFO 1 / LFO 2 / LFO 3 modulation audibly on LXR pads** once the `LFO` tab knobs work on hardware.
+3. **Finalization:** run full regression suite including `test_savexml.py`, sync `E:\bbox mod\BANK-MEMORY-MAP.md` and memory map artifact `FWtjhTWc83H4sWBU5CPxik`.
 
 ## Build & Test Reference
-- **Build Bank 1 + Bank 2:**
+- **Build Bank 1 + Bank 2** *(run with `BypassSandbox: true` on Windows)*:
   ```powershell
   $env:PATH = "E:\bbox mod\toolchain\xpack-arm-none-eabi-gcc-15.2.1-1.1\bin;C:\Users\rocky\AppData\Local\Python\bin;" + $env:PATH
-  & "C:\Program Files\Git\bin\bash.exe" -c "cd '/e/bbox mod/BBox-lxr' && ./build.sh"
+  & "C:\Program Files\Git\bin\bash.exe" -lc "./build.sh"
   ```
-  *(Run with `BypassSandbox: true` on Windows.)*
-- **Patch `BLACKBOX.bin` (exact arg order! `seqmod` before `fx2`):**
-  - Release image: `python3.exe patch.py solo slice duck chord cond filter cpu od comp seqfix seqmod fx2 munchi master fault cave`
+- **Patch `BLACKBOX.bin`** *(exact arg order — `seqmod` before `fx2`)*:
   - Test image (`test_lxr.py` loads this path): `python3.exe patch.py solo slice duck chord cond filter cpu od comp seqfix fx2 munchi master fault cave`
-- **Fast regression suite (10 suites, ~20s):**
-  `test_param_ids.py`, `test_id_collisions.py`, `test_bank2.py`, `tests/test_b2_calls.py`, `test_patchtargets.py`, `test_lxr.py`, `test_env2.py`, `test_padmod.py`, `test_macro_matrix.py`, `test_toolstabs.py`
+  - Release image: `python3.exe patch.py solo slice duck chord cond filter cpu od comp seqfix seqmod fx2 munchi master fault cave`
+- **All 11 fast regression suites (~20s):**
+  `test_param_ids.py`, `test_id_collisions.py`, `test_bank2.py`, `tests\test_b2_calls.py`, `test_patchtargets.py`, `test_lxr.py`, `test_env2.py`, `test_padmod.py`, `test_macro_matrix.py`, `test_toolstabs.py`, `test_image.py`

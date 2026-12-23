@@ -538,9 +538,14 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
     }
     if (note > 127u) note = 127u;
     if (vel > 127u)  vel  = 127u;
-    lxr_trigger(lst, (int)voice - 1, (uint8_t)note, (uint8_t)vel);
-    if (e2->magic == ENV2_MAGIC)
+    lxr_trigger(lst, q, voice, (uint8_t)note, (uint8_t)vel);
+    *(volatile uint16_t *)(0x2405ff70u + 14u) |= (uint16_t)(1u << q);   /* DUCK_TRIGS: retrigger LFO 2/3 */
+    const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
+    lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);
+    if (e2->magic == ENV2_MAGIC) {
+        e2->v[q][0]._hdr = 0u;
         env2_voice_start_b2(e2, q, 0);
+    }
     cmd[0] = 0u; /* consumed by LXR: prevent stock from spawning a sample voice */
 }
 
@@ -564,12 +569,10 @@ void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, u
     if (lxr_on && li && ni > 0 && mb) {
         unsigned v = DYN_LXR_VOICE(mb)[q];
         if (v >= 1u && v <= LXR_NUM_VOICES) {
-            struct env2_state *e2 = (struct env2_state *)(mb + ENV2_OFFSET);
-            if (e2->magic == ENV2_MAGIC)
-                env2_voice_tick_b2(e2, q, 0, (uint32_t)ni);
             const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
+            lxr_block_update_b2(mb, lst, q, pad, store, (uint32_t)ni);
             lxr_sync_pad_b2(mb, lst, q, store, 0);
-            lxr_render_voice(lst, (int)v - 1, li, ri, ni);
+            lxr_render_voice(lst, q, v, li, ri, ni);
             filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb);
         }
     }

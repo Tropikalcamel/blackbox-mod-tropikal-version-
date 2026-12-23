@@ -64,13 +64,31 @@ static float stage_samples(unsigned raw, int sync, float bpm)
     return n > 1.0f ? n : 1.0f;
 }
 
+float lxr_mod_src_b2(uint8_t *mem, unsigned q, uint16_t src);
+
 static float read_mod_src(struct env2_state *s, unsigned q, uint16_t src)
 {
     if (src == 2u)                               /* ENV2 */
         return s->v[q][0].level;
+    uint8_t *mem = (uint8_t *)s - ENV2_OFFSET;
     if (src == 5u || src == 6u) {                /* LFO2 / LFO3 */
-        const uint8_t *mem = (const uint8_t *)s - ENV2_OFFSET;
         return *(const float *)(mem + LFO_OFFSET + 24u + (q * 2u + (src - 5u)) * 28u + 4u);
+    }
+    if (src == 1u || src == 4u || src == 0x0du || src == 0x0eu
+        || src == 0x19u || src == 0x1au || src == 0x1cu || src == 0x1du) {
+        if (DYN_LXR_VOICE(mem)[q] != 0u)
+            return lxr_mod_src_b2(mem, q, src);
+        if (s->pool != 0u && s->v[q][0].stage != ENV2_IDLE && s->v[q][0]._hdr >= 0x20000000u) {
+            const uint8_t *vh = (const uint8_t *)(uintptr_t)s->v[q][0]._hdr;
+            uint8_t vst = *(const uint8_t *)(vh + 0x2cu);
+            if (vst >= 1u && vst <= 3u) {
+                if (src == 1u)    return *(const float *)(vh + 0x50u);
+                if (src == 4u)    return *(const float *)(vh + 0x524u);
+                if (src == 0x0du) return *(const float *)(vh + 0x88u);
+                if (src == 0x0eu) return *(const float *)(vh + 0x90u);
+            }
+        }
+        return 0.0f;
     }
     const uint8_t *eng = (const uint8_t *)(uintptr_t)s->engine;
     if (!eng)

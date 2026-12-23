@@ -69,10 +69,13 @@ int  lxr_get_param_b2(uint8_t *mem, struct lxr_state *st, unsigned q, unsigned p
 void lxr_set_param_b2(uint8_t *mem, struct lxr_state *st, unsigned q, unsigned pid, int val);
 void lxr_reset_pad_b2(struct lxr_state *st, unsigned q);
 void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void *store, int muted);
-void lxr_trigger(struct lxr_state *st, int voice, uint8_t note, uint8_t vel);
-void lxr_post_trigger(struct lxr_state *st, int voice, uint8_t note, uint8_t vel);
-void lxr_apply_params(struct lxr_state *st, int voice, const struct lxr_params *p);
-void lxr_render_voice(struct lxr_state *st, int voice, float *l, float *r, int nframes);
+void  lxr_note_mod_b2(struct lxr_state *st, unsigned q, const void *store, uint8_t note, uint8_t vel);
+void  lxr_block_update_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const uint8_t *pad, const void *store, uint32_t frames);
+float lxr_mod_src_b2(uint8_t *mem, unsigned q, uint16_t src);
+void lxr_trigger(struct lxr_state *st, unsigned q, unsigned model, uint8_t note, uint8_t vel);
+void lxr_post_trigger(struct lxr_state *st, unsigned q, uint8_t note, uint8_t vel);
+void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const struct lxr_params *p);
+void lxr_render_voice(struct lxr_state *st, unsigned q, unsigned model, float *l, float *r, int nframes);
 uint8_t *lxr_filt_obj_b2(struct lxr_state *st, unsigned q);
 void lxr_save_xml_b2(void *prn, uint8_t *mem, struct lxr_state *st);
 void lxr_load_xml_b2(void *doc, uint8_t *mem);

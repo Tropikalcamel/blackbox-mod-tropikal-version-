@@ -428,6 +428,8 @@ unsigned insert_info(uint8_t *app)
 {
     uint8_t *gui = *(uint8_t *volatile *)GUI_PTR;
     if (gui) {
+        if (padmod_key(0x8cu))
+            return 0;
         uint8_t *view = gui + GUI_PADVIEW;
         int32_t page = *(int32_t *)(view + PADVIEW_PAGE);
         if ((page == 1 || page == 4) && fw_selected(view + PADVIEW_ROWS) == P_INS) {
@@ -441,9 +443,12 @@ unsigned insert_info(uint8_t *app)
             *cell = keep;
             return 0;
         }
-        uint16_t sel = ((uint16_t (*)(uint8_t *))FN(0x080b886cu))(view);
+        uint16_t sel = (page == 1 && !view[0xa618u])
+            ? ((uint16_t (*)(uint8_t *))FN(0x080a82acu))(view + 0xa5e8u)
+            : ((uint16_t (*)(uint8_t *))FN(0x080b886cu))(view);
         int can = app[APP_CAN_MOD] || sel == 0x164u || sel == 0x165u || sel == 0x168u
-                  || sel == 0x1aau || sel == 0x1aeu || sel == 0x1bau || sel == 0x1beu;
+                  || sel == 0x1aau || sel == 0x1aeu || sel == 0x1bau || sel == 0x1beu
+                  || sel == 0x13cu || sel == 0x178u || sel == 0x17bu || sel == 0x19au;
         if (can && padmod_key(0x0cu))
             return 0;
     }

@@ -22,10 +22,10 @@
 #include "Soundengine/FxBus.h"
 
 #include "lxr_ctx.h"
-#define hatVoice (lxr_s->hihat)
+#define hatVoice (*hv)
 
 //---------------------------------------------------
-static void HiHat_setPan_s(struct lxr_state *lxr_s, const uint8_t pan)
+static void HiHat_setPan_s(HiHatVoice *hv, const uint8_t pan)
 {
 	//hatVoice.panL = squareRootLut[127-pan];
 	//hatVoice.panR = squareRootLut[pan];
@@ -33,13 +33,13 @@ static void HiHat_setPan_s(struct lxr_state *lxr_s, const uint8_t pan)
 }
 //---------------------------------------------------
 
-void lxr_hihat_init(struct lxr_state *lxr_s)
+void lxr_hihat_init_one(HiHatVoice *hv)
 {
 	initOnePole(&hatVoice.FaderVolumeFilter);
 	setOnePoleCoef(&hatVoice.FaderVolumeFilter,0.1);
 
 	SnapEg_init(&hatVoice.snapEg);
-	HiHat_setPan_s(lxr_s, 0);
+	HiHat_setPan_s(hv, 0);
 	hatVoice.vol = 0.8f;
 
 	//hatVoice.panModifier = 1.f;
@@ -82,13 +82,13 @@ void lxr_hihat_init(struct lxr_state *lxr_s)
 }
 
 //---------------------------------------------------
-static void HiHat_updatePan_s(struct lxr_state *lxr_s)
+static void HiHat_updatePan_s(HiHatVoice *hv)
 {
 	hatVoice.triggeredPanL = sqrtf((127-hatVoice.pan)/127.f);
 	hatVoice.triggeredPanR = sqrtf(hatVoice.pan/127.f);
 }
 //---------------------------------------------------
-void lxr_hihat_trigger(struct lxr_state *lxr_s, uint8_t vel, uint8_t isOpen, const uint8_t note)
+void lxr_hihat_trigger(HiHatVoice *hv, uint8_t vel, uint8_t isOpen, const uint8_t note)
 {
 	lfo_retrigger(5);
 
@@ -123,10 +123,10 @@ void lxr_hihat_trigger(struct lxr_state *lxr_s, uint8_t vel, uint8_t isOpen, con
 
 	SnapEg_trigger(&hatVoice.snapEg);
 
-	HiHat_updatePan_s(lxr_s);
+	HiHat_updatePan_s(hv);
 }
 //---------------------------------------------------
-IN_ITCM_RAM void lxr_hihat_async(struct lxr_state *lxr_s)
+IN_ITCM_RAM void lxr_hihat_async(HiHatVoice *hv)
 {
 	//calc the osc  vol eg
 	hatVoice.egValueOscVol = slopeEg2_calc(&hatVoice.oscVolEg);
@@ -163,7 +163,7 @@ IN_ITCM_RAM void lxr_hihat_async(struct lxr_state *lxr_s)
 
 }
 //---------------------------------------------------
-void lxr_hihat_sync(struct lxr_state *lxr_s, int16_t* buf, const uint8_t size)
+void lxr_hihat_sync(HiHatVoice *hv, int16_t* buf, const uint8_t size)
 {
 	//2 buffers for the mod oscs
 	int16_t mod1[size],mod2[size];

@@ -103,7 +103,16 @@ def test_unit_logic():
     e.call("padmod2_note", MEM, VIEW, msg_buf)
     assert e.uc.mem_read(MEM + PADMOD_OFF + 8, 1)[0] == 0, "popup did not close on 0xd4"
 
-    # 4. Reopen and close via BACK
+    # 4. Reopen and close via second INFO
+    e.call("padmod2_key", MEM, 0x8C)
+    assert e.uc.reg_read(ac.UC_ARM_REG_R0) == 0, "0x8c must return 0 when closed"
+    e.call("padmod2_key", MEM, 0x0C)
+    e.call("padmod2_tick", MEM, VIEW)
+    assert e.uc.mem_read(MEM + PADMOD_OFF + 8, 1)[0] == 1
+    e.call("padmod2_key", MEM, 0x8C)
+    assert e.uc.reg_read(ac.UC_ARM_REG_R0) == 1, "0x8c must return 1 when open"
+    e.call("padmod2_tick", MEM, VIEW)
+    assert e.uc.mem_read(MEM + PADMOD_OFF + 8, 1)[0] == 0, "popup did not close on 0x8c while open"
     e.call("padmod2_key", MEM, 0x0C)
     e.call("padmod2_tick", MEM, VIEW)
     assert e.uc.mem_read(MEM + PADMOD_OFF + 8, 1)[0] == 1
@@ -218,6 +227,17 @@ def test_real_gui_roundtrip():
     e.call(PTICK, PADVIEW, 0x2407F000, count=10_000_000)
     assert uc.mem_read(PM + 0x1C + 1, 1)[0] == 13
     assert struct.unpack("<h", uc.mem_read(PM + 0x20 + 2, 2))[0] == -250
+
+    # Bug 2 regression: INFO closes popup even when APP_CAN_MOD=0 and selected knob is not modulatable
+    uc.mem_write(APP + 0x8CC6, b"\x00")
+    e.call("insert_info", APP, count=10_000_000)
+    assert uc.reg_read(ac.UC_ARM_REG_R0) == 0, "insert_info must consume INFO while popup is open"
+    e.call(PTICK, PADVIEW, 0x2407F000, count=10_000_000)
+    assert uc.mem_read(PM + 8, 1)[0] == 0, "popup did not close on INFO when APP_CAN_MOD=0"
+    uc.mem_write(APP + 0x8CC6, b"\x01")
+    e.call("insert_info", APP, count=10_000_000)
+    e.call(PTICK, PADVIEW, 0x2407F000, count=10_000_000)
+    assert uc.mem_read(PM + 8, 1)[0] == 1
 
     # Return directly to Keys (while PadMod is still open!) -> no KEYSVIEW cycle, KDRAW returns
     e.call(KTICK, KEYSVIEW, 0x2407F000, count=10_000_000)

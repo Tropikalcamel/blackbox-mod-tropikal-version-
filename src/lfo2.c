@@ -4,6 +4,7 @@
  * the LFOs stand still (the pads still sound; the routed parameters keep their last value).
  */
 #include <stdint.h>
+#include "dyn.h"
 #include "lfo.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
@@ -13,7 +14,6 @@ typedef int (*setting_fn)(const void *store, unsigned param);
 #define fw_setting       ((setting_fn)FN(0x08093e9c))
 #define P_LFO     0x1a9
 #define APP_PADS  (0x24020088u + 0x1840u)                /* app pad stores: + row * 0xf0 + col * 0x30 */
-#define LFO_OFFSET (0x56800u + 0x37800u)
 
 float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
 
@@ -71,7 +71,13 @@ void lfo2_tick(struct lfo_state *s, uint16_t trigs, uint32_t now)
     s->last = now;
     if (step > 4800u)
         step = 0;
-    if (!s->active)
+    uint32_t act = s->active;
+    const volatile uint8_t *lv = DYN_LXR_VOICE((uint8_t *)s - LFO_OFFSET);
+    for (unsigned p = 0; p < 16; p++) {
+        if (lv[p] != 0u)
+            act |= 3u << (p * 2u);
+    }
+    if (!act)
         return;
     /* settings: one pad's worth per tick (all 16 within 85 ms), so the lookups stay cheap */
     unsigned q = s->scan++ & 15;
@@ -87,7 +93,7 @@ void lfo2_tick(struct lfo_state *s, uint16_t trigs, uint32_t now)
     }
     float per_frame = s->bpm * (4294967296.0f / (60.0f * 48000.0f));   /* phase per frame for a one-beat cycle */
     for (unsigned p = 0; p < 16; p++) {
-        if (!(s->active >> (p * 2) & 3))
+        if (!(act >> (p * 2) & 3))
             continue;
         for (int k = 0; k < 2; k++) {
             struct lfo *l = &s->l[p][k];

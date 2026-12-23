@@ -10,6 +10,7 @@
  */
 #include <stdint.h>
 #include "dyn.h"
+#include "env2.h"
 #include "lxr_engine.h"
 #include "lxr/lxr_ctx.h"
 
@@ -42,7 +43,7 @@ typedef int   (*lxr_xml_qint_fn)(void *attr, int *out);
 #define LXR_TYPE_PCT     8
 #define LXR_TYPE_BIPOLAR 9
 
-_Static_assert(sizeof(struct lxr_state) <= DYN_LXR_BYTES, "struct lxr_state exceeds DYN_LXR_BYTES (8 KB)");
+_Static_assert(sizeof(struct lxr_state) <= DYN_LXR_BYTES, "struct lxr_state exceeds DYN_LXR_BYTES (16 KB)");
 _Static_assert(sizeof(struct lxr_cfg_cache) <= 0x280u, "struct lxr_cfg_cache exceeds 0x280 bytes");
 
 float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
@@ -213,6 +214,30 @@ static uint8_t flt_mask(uint8_t flt)
     return flt < 7u ? map[flt] : 8u;
 }
 
+static unsigned lxr_kind(unsigned model)
+{
+    if (model >= 1u && model <= 3u) return 1u;
+    if (model >= 4u && model <= 6u) return model;
+    return 0u;
+}
+
+static void lxr_ensure_voice(struct lxr_state *st, unsigned q, unsigned model)
+{
+    unsigned kind = lxr_kind(model);
+    if (!st || q >= 16u || kind == 0u)
+        return;
+    if (st->voice_type[q] == kind)
+        return;
+    uint32_t *w = (uint32_t *)&st->voice[q];
+    for (unsigned i = 0; i < sizeof(st->voice[q]) / 4u; i++)
+        w[i] = 0u;
+    if (kind == 1u)      lxr_drum_init_one(&st->voice[q].drum);
+    else if (kind == 4u) lxr_snare_init_one(&st->voice[q].snare);
+    else if (kind == 5u) lxr_cymbal_init_one(&st->voice[q].cymbal);
+    else                 lxr_hihat_init_one(&st->voice[q].hihat);
+    st->voice_type[q] = (uint8_t)kind;
+}
+
 void lxr_init(struct lxr_state *st)
 {
     if (!st) return;
@@ -222,17 +247,55 @@ void lxr_init(struct lxr_state *st)
     for (unsigned i = 0; i < sizeof(struct lxr_state) / 4u; i++)
         w[i] = 0;
 
-    for (unsigned q = 0; q < 16u; q++)
+    for (unsigned q = 0; q < 16u; q++) {
         for (unsigned i = 0; i < P_LXR_COUNT; i++)
             st->pad_p[q][i] = lxr_def[i];
-    for (unsigned v = 0; v < LXR_NUM_VOICES; v++)
-        st->voice_gain[v] = 1.0f;
-
-    lxr_drum_init(st);
-    lxr_snare_init(st);
-    lxr_cymbal_init(st);
-    lxr_hihat_init(st);
+        st->voice_gain[q] = 1.0f;
+    }
+    st->lfo1_rng = 0x1f0c0de5u;
     st->magic = LXR_MAGIC;
+}
+
+static float lxr_lfo1_rnd(uint32_t *rng)
+{
+    *rng = *rng * 1664525u + 1013904223u;
+    return (float)(int32_t)*rng * (1.0f / 2147483648.0f);
+}
+
+static float lxr_lfo1_shape(unsigned wave, uint32_t phase, float rnd_val)
+{
+    float x = (float)phase * (1.0f / 4294967296.0f);
+    switch (wave) {
+    case 0u: return 2.0f * x - 1.0f;                                 /* Saw */
+    case 1u: return 1.0f - 2.0f * x;                                 /* RevSaw */
+    case 2u: return x < 0.5f ? 4.0f * x - 1.0f : 3.0f - 4.0f * x;   /* Tri */
+    case 3u: return x < 0.5f ? 2.0f * x : 2.0f - 2.0f * x;          /* PosTri */
+    case 4u:
+    case 5u: {                                                       /* Sine / PosSine */
+        float y = (float)(int32_t)phase * (1.0f / 2147483648.0f);
+        y = 4.0f * y * (1.0f - (y < 0.0f ? -y : y));
+        return wave == 4u ? y : 0.5f + 0.5f * y;
+    }
+    case 6u: return x < 0.5f ? 1.0f : -1.0f;                         /* Square */
+    case 7u: return x < 0.5f ? 1.0f : 0.0f;                          /* PosSquare */
+    case 8u: return rnd_val;                                         /* Random */
+    default: return 0.0f;
+    }
+}
+
+void lxr_note_mod_b2(struct lxr_state *st, unsigned q, const void *store, uint8_t note, uint8_t vel)
+{
+    if (!st || q >= 16u)
+        return;
+    if (st->magic != LXR_MAGIC)
+        lxr_init(st);
+    st->last_vel[q] = (float)vel * (1.0f / 127.0f);
+    st->last_key[q] = (float)((int)note - 60) * (1.0f / 60.0f);
+    if (store && fw_setting(store, 0x0du) != 0) {
+        st->lfo1[q].phase = 0u;
+        st->lfo1[q].rnd_val = lxr_lfo1_rnd(&st->lfo1_rng);
+        st->lfo1[q].seeded = 1u;
+    }
 }
 
 static float lxr_exp2(float x)
@@ -263,6 +326,87 @@ static float clamp_unit_f(float v)
     return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
 }
 
+void lxr_block_update_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const uint8_t *pad, const void *store, uint32_t frames)
+{
+    if (!mem || !st || q >= 16u)
+        return;
+    if (st->magic != LXR_MAGIC)
+        lxr_init(st);
+    if (pad) {
+        st->pad_ptch[q] = *(const float *)(pad + 0x140u);
+        st->pad_modw[q] = *(const float *)(pad + 0x128u);
+        st->pad_mvol[q] = *(const float *)(pad + 0x130u);
+        st->pad_mpan[q] = *(const float *)(pad + 0x138u);
+    }
+    if (!store || frames == 0u)
+        return;
+    const struct env2_state *e2 = (const struct env2_state *)(mem + ENV2_OFFSET);
+    float bpm = (e2->magic == ENV2_MAGIC && e2->bpm > 20.0f) ? e2->bpm : 120.0f;
+    unsigned wave = (unsigned)fw_setting(store, 0x08u);
+    if (wave > 8u)
+        wave = 0u;
+    int beat_sync = fw_setting(store, 0x0cu) != 0;
+    float depth = clamp_unit(fw_setting(store, 0x0bu));
+    float hz;
+    if (beat_sync) {
+        static const float lfo1_beats[15] = {
+            32.0f, 16.0f, 8.0f, 4.0f, 2.0f, 4.0f / 3.0f, 1.0f, 2.0f / 3.0f,
+            0.5f, 1.0f / 3.0f, 0.25f, 1.0f / 6.0f, 0.125f, 1.0f / 12.0f, 0.0625f
+        };
+        int bi = fw_setting(store, 0x0au);
+        if (bi < 0) bi = 0;
+        if (bi > 14) bi = 14;
+        hz = bpm / (60.0f * lfo1_beats[bi]);
+    } else {
+        int raw = fw_setting(store, 0x09u);
+        if (raw < 0) raw = 0;
+        if (raw > 1000) raw = 1000;
+        hz = 0.1f * lxr_exp2(7.0f * (float)raw * 0.001f);
+    }
+    struct lxr_lfo1 *l = &st->lfo1[q];
+    if (!l->seeded) {
+        l->rnd_val = lxr_lfo1_rnd(&st->lfo1_rng);
+        l->seeded = 1u;
+    }
+    uint32_t inc = (uint32_t)(hz * (4294967296.0f / 48000.0f) * (float)frames);
+    uint32_t before = l->phase;
+    l->phase += inc;
+    if (l->phase < before)
+        l->rnd_val = lxr_lfo1_rnd(&st->lfo1_rng);
+    l->value = lxr_lfo1_shape(wave, l->phase, l->rnd_val) * depth;
+}
+
+float lxr_mod_src_b2(uint8_t *mem, unsigned q, uint16_t src)
+{
+    if (!mem || q >= 16u)
+        return 0.0f;
+    uint32_t ptr = *dyn_slot_ptr(mem, DYN_LXR);
+    if (ptr < 0xc0000000u || ptr >= 0xc4000000u)
+        return 0.0f;
+    const struct lxr_state *st = (const struct lxr_state *)ptr;
+    if (st->magic != LXR_MAGIC)
+        return 0.0f;
+    if (src == 1u) {
+        unsigned kind = st->voice_type[q];
+        if (kind == 0u)
+            return 0.0f;
+        const SlopeEg2 *eg = (kind == 1u) ? &st->voice[q].drum.oscVolEg :
+                             (kind == 4u) ? &st->voice[q].snare.oscVolEg :
+                             (kind == 5u) ? &st->voice[q].cymbal.oscVolEg : &st->voice[q].hihat.oscVolEg;
+        if (eg->state == EG_STOPPED)
+            return 0.0f;
+        return clamp_unit_f((float)eg->value);
+    }
+    if (src == 4u)    return st->lfo1[q].value;
+    if (src == 0x0du) return st->last_vel[q];
+    if (src == 0x0eu) return st->last_key[q];
+    if (src == 0x19u) return st->pad_ptch[q];
+    if (src == 0x1au) return st->pad_modw[q];
+    if (src == 0x1cu) return st->pad_mvol[q];
+    if (src == 0x1du) return st->pad_mpan[q];
+    return 0.0f;
+}
+
 void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void *store, int muted)
 {
     if (!mem || !st || q >= 16u)
@@ -276,7 +420,8 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
         return;
     }
     st->active_mask = (uint16_t)(st->active_mask | (1u << q));
-    int v = (int)voice - 1;
+    unsigned kind = lxr_kind(voice);
+    lxr_ensure_voice(st, q, voice);
     const int16_t *pp = st->pad_p[q];
     struct lxr_params lp;
     lp.wave    = (uint8_t)(pp[0] < 0 ? 0 : pp[0] > 5 ? 5 : pp[0]);
@@ -308,13 +453,13 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
         lp.fm_frq = clamp_unit_f(lp.fm_frq + env2_mod_sum_b2(mem, store, q, P_LXR_FM_FRQ));
         lp.drive  = clamp_unit_f(lp.drive  + env2_mod_sum_b2(mem, store, q, P_LXR_DRIVE));
     }
-    lxr_apply_params(st, v, &lp);
+    lxr_apply_params(st, q, voice, &lp);
 
     if (!store)
         return;
     /* Stock Pad Level (0x04, millibels -96000..+12000; 0 = 0 dB) + Env 2 / LFO / Macro mod */
     float lvl_db = (float)fw_setting(store, 0x04u) * 0.001f + env2_mod_sum_b2(mem, store, q, 0x04u) * 48.0f;
-    st->voice_gain[v] = lxr_db_to_lin(lvl_db);
+    st->voice_gain[q] = lxr_db_to_lin(lvl_db);
     /* Real Blackbox Page 0 (Main) param IDs:
      *   0x3c = Attack, 0x3e = Decay, 0x3f = Sustain, 0x40 = Release
      *   0x5c = Pitch (-24000..+24000 milli-semitones)
@@ -376,86 +521,81 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
     if (reso_f > 1.0f) reso_f = 1.0f;
     float reso = reso_f * 0.95f;
 
-    SlopeEg2 *eg = (v < 3) ? &st->drum[v].oscVolEg :
-                   (v == 3) ? &st->snare.oscVolEg :
-                   (v == 4) ? &st->cymbal.oscVolEg : &st->hihat.oscVolEg;
+    SlopeEg2 *eg = (kind == 1u) ? &st->voice[q].drum.oscVolEg :
+                   (kind == 4u) ? &st->voice[q].snare.oscVolEg :
+                   (kind == 5u) ? &st->voice[q].cymbal.oscVolEg : &st->voice[q].hihat.oscVolEg;
     slopeEg2_setAttack(eg, atk, 0);
     slopeEg2_setDecay(eg, dec, 0);
     slopeEg2_setSlope(eg, slp);
 
-    if (v < 3) {
-        st->drum[v].osc.midiFreq = mf;
-        osc_recalcFreq(&st->drum[v].osc);
+    if (kind == 1u) {
+        DrumVoice *dv = &st->voice[q].drum;
+        dv->osc.midiFreq = mf;
+        osc_recalcFreq(&dv->osc);
 #if ENABLE_DRUM_SVF
-        st->drum[v].filterType = ftype;
-        SVF_directSetFilterValue(&st->drum[v].filter, cut);
-        SVF_setReso(&st->drum[v].filter, reso);
+        dv->filterType = ftype;
+        SVF_directSetFilterValue(&dv->filter, cut);
+        SVF_setReso(&dv->filter, reso);
 #endif
-    } else if (v == 3) {
-        st->snare.osc.midiFreq = mf;
-        osc_recalcFreq(&st->snare.osc);
+    } else if (kind == 4u) {
+        SnareVoice *sv = &st->voice[q].snare;
+        sv->osc.midiFreq = mf;
+        osc_recalcFreq(&sv->osc);
 #if !USE_PEAK
-        st->snare.filterType = ftype;
-        SVF_directSetFilterValue(&st->snare.filter, cut);
-        SVF_setReso(&st->snare.filter, reso);
+        sv->filterType = ftype;
+        SVF_directSetFilterValue(&sv->filter, cut);
+        SVF_setReso(&sv->filter, reso);
 #endif
-    } else if (v == 4) {
-        st->cymbal.osc.midiFreq = mf;
-        osc_recalcFreq(&st->cymbal.osc);
-        st->cymbal.filterType = ftype;
-        SVF_directSetFilterValue(&st->cymbal.filter, cut);
-        SVF_setReso(&st->cymbal.filter, reso);
+    } else if (kind == 5u) {
+        CymbalVoice *cv = &st->voice[q].cymbal;
+        cv->osc.midiFreq = mf;
+        osc_recalcFreq(&cv->osc);
+        cv->filterType = ftype;
+        SVF_directSetFilterValue(&cv->filter, cut);
+        SVF_setReso(&cv->filter, reso);
     } else {
-        st->hihat.osc.midiFreq = mf;
-        osc_recalcFreq(&st->hihat.osc);
-        st->hihat.decayClosed = st->hihat.oscVolEg.decay;
-        st->hihat.decayOpen = raw_rel > 0 ? slopeEg2_calcDecay((uint8_t)((raw_rel * 124) / 1000))
-                                          : st->hihat.oscVolEg.decay;
-        st->hihat.filterType = ftype;
-        SVF_directSetFilterValue(&st->hihat.filter, cut);
-        SVF_setReso(&st->hihat.filter, reso);
+        HiHatVoice *hv = &st->voice[q].hihat;
+        hv->osc.midiFreq = mf;
+        osc_recalcFreq(&hv->osc);
+        hv->decayClosed = hv->oscVolEg.decay;
+        hv->decayOpen = raw_rel > 0 ? slopeEg2_calcDecay((uint8_t)((raw_rel * 124) / 1000))
+                                    : hv->oscVolEg.decay;
+        hv->filterType = ftype;
+        SVF_directSetFilterValue(&hv->filter, cut);
+        SVF_setReso(&hv->filter, reso);
     }
 }
 
-void lxr_trigger(struct lxr_state *st, int voice, uint8_t note, uint8_t vel)
+void lxr_trigger(struct lxr_state *st, unsigned q, unsigned model, uint8_t note, uint8_t vel)
 {
-    if (!st) return;
+    if (!st || q >= 16u || vel == 0) return;
     if (st->magic != LXR_MAGIC) lxr_init(st);
-    if (vel == 0) return;
+    unsigned kind = lxr_kind(model);
+    if (kind == 0u) return;
+    lxr_ensure_voice(st, q, model);
 
-    switch (voice) {
-    case 0:
-    case 1:
-    case 2:
-        lxr_drum_trigger(st, (uint8_t)voice, vel, note);
-        break;
-    case 3:
-        lxr_snare_trigger(st, vel, note);
-        break;
-    case 4:
-        lxr_cymbal_trigger(st, vel, note);
-        break;
-    case 5:
-        lxr_hihat_trigger(st, vel, 0, note);
-        break;
-    default:
-        break;
-    }
+    if (kind == 1u)      lxr_drum_trigger(&st->voice[q].drum, vel, note);
+    else if (kind == 4u) lxr_snare_trigger(&st->voice[q].snare, vel, note);
+    else if (kind == 5u) lxr_cymbal_trigger(&st->voice[q].cymbal, vel, note);
+    else                 lxr_hihat_trigger(&st->voice[q].hihat, vel, 0, note);
 }
 
-void lxr_post_trigger(struct lxr_state *st, int voice, uint8_t note, uint8_t vel)
+void lxr_post_trigger(struct lxr_state *st, unsigned q, uint8_t note, uint8_t vel)
 {
-    if (!st || voice < 0 || voice >= LXR_NUM_VOICES || vel == 0) return;
-    st->trig_note[voice] = note;
-    st->trig_vel[voice] = vel;
+    if (!st || q >= 16u || vel == 0) return;
+    st->trig_note[q] = note;
+    st->trig_vel[q] = vel;
     __asm__ volatile("dmb" ::: "memory");
-    st->trig_seq[voice]++;
+    st->trig_seq[q]++;
 }
 
-void lxr_apply_params(struct lxr_state *st, int voice, const struct lxr_params *p)
+void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const struct lxr_params *p)
 {
-    if (!st || !p || voice < 0 || voice >= LXR_NUM_VOICES) return;
+    if (!st || !p || q >= 16u) return;
     if (st->magic != LXR_MAGIC) lxr_init(st);
+    unsigned kind = lxr_kind(model);
+    if (kind == 0u) return;
+    lxr_ensure_voice(st, q, model);
 
     uint8_t wav = p->wave <= 5u ? p->wave : 0u;
     /* Safe PWM duty [0.05..0.95] (never silent at 0%) + Rect (3) also responds to PWM */
@@ -473,8 +613,8 @@ void lxr_apply_params(struct lxr_state *st, int voice, const struct lxr_params *
     /* Transient pitch/speed factor [0.25 .. 1.75] (1.0x at 50%; 0.0 froze phase on sample 0!) */
     float clk_spd = 0.25f + p->snap * 1.5f;
 
-    if (voice < 3) {
-        DrumVoice *v = &st->drum[voice];
+    if (kind == 1u) {
+        DrumVoice *v = &st->voice[q].drum;
         v->osc.waveform = wav;
         v->modOsc.waveform = fm_wav;
         v->modOsc.freq = fm_hz;
@@ -493,8 +633,8 @@ void lxr_apply_params(struct lxr_state *st, int voice, const struct lxr_params *
         v->mixOscs = (p->mod > 0.5f) ? 1u : 0u;
 #endif
         v->decimationRate = p->decim * 32.0f;
-    } else if (voice == 3) {
-        SnareVoice *v = &st->snare;
+    } else if (kind == 4u) {
+        SnareVoice *v = &st->voice[q].snare;
         v->osc.waveform = wav;
         v->noiseOsc.midiFreq = (uint16_t)(((unsigned)(p->noi_frq & 127u) << 8) | 64u);
         osc_recalcFreq(&v->noiseOsc);
@@ -508,8 +648,8 @@ void lxr_apply_params(struct lxr_state *st, int voice, const struct lxr_params *
         v->filterType = fmask;
         v->mix = p->osc_noi;
         v->oscVolEg.repeat = p->rpt & 7u;
-    } else if (voice == 4) {
-        CymbalVoice *v = &st->cymbal;
+    } else if (kind == 5u) {
+        CymbalVoice *v = &st->voice[q].cymbal;
         v->osc.waveform = wav;
         v->modOsc.waveform = fm_wav;
         v->modOsc.freq = fm_hz;
@@ -525,7 +665,7 @@ void lxr_apply_params(struct lxr_state *st, int voice, const struct lxr_params *
         v->filterType = fmask;
         v->oscVolEg.repeat = p->rpt & 7u;
     } else {
-        HiHatVoice *v = &st->hihat;
+        HiHatVoice *v = &st->voice[q].hihat;
         v->osc.waveform = wav;
         v->modOsc.waveform = fm_wav;
         v->modOsc.freq = fm_hz;
@@ -542,19 +682,22 @@ void lxr_apply_params(struct lxr_state *st, int voice, const struct lxr_params *
     }
 }
 
-void lxr_render_voice(struct lxr_state *st, int voice, float *l, float *r, int nframes)
+void lxr_render_voice(struct lxr_state *st, unsigned q, unsigned model, float *l, float *r, int nframes)
 {
-    if (!st || !l || nframes <= 0 || voice < 0 || voice >= LXR_NUM_VOICES) return;
+    if (!st || !l || nframes <= 0 || q >= 16u) return;
     if (st->magic != LXR_MAGIC) lxr_init(st);
+    unsigned kind = lxr_kind(model);
+    if (kind == 0u) return;
+    lxr_ensure_voice(st, q, model);
 
-    if (st->trig_seq[voice] != st->trig_seen[voice]) {
-        uint8_t note = st->trig_note[voice];
-        uint8_t vel = st->trig_vel[voice];
-        st->trig_seen[voice] = st->trig_seq[voice];
-        lxr_trigger(st, voice, note, vel);
+    if (st->trig_seq[q] != st->trig_seen[q]) {
+        uint8_t note = st->trig_note[q];
+        uint8_t vel = st->trig_vel[q];
+        st->trig_seen[q] = st->trig_seq[q];
+        lxr_trigger(st, q, model, note, vel);
     }
 
-    const float scale = (1.0f / 32768.0f) * st->voice_gain[voice];
+    const float scale = (1.0f / 32768.0f) * st->voice_gain[q];
     int pos = 0;
     while (pos < nframes) {
         int chunk = nframes - pos;
@@ -563,27 +706,18 @@ void lxr_render_voice(struct lxr_state *st, int voice, float *l, float *r, int n
         for (int i = 0; i < chunk; i++)
             st->tmp[i] = 0;
 
-        switch (voice) {
-        case 0:
-        case 1:
-        case 2:
-            lxr_drum_async(st, (uint8_t)voice);
-            lxr_drum_sync(st, (uint8_t)voice, st->tmp, (uint8_t)chunk);
-            break;
-        case 3:
-            lxr_snare_async(st);
-            lxr_snare_sync(st, st->tmp, (uint8_t)chunk);
-            break;
-        case 4:
-            lxr_cymbal_async(st);
-            lxr_cymbal_sync(st, st->tmp, (uint8_t)chunk);
-            break;
-        case 5:
-            lxr_hihat_async(st);
-            lxr_hihat_sync(st, st->tmp, (uint8_t)chunk);
-            break;
-        default:
-            break;
+        if (kind == 1u) {
+            lxr_drum_async(&st->voice[q].drum);
+            lxr_drum_sync(&st->voice[q].drum, st->tmp, (uint8_t)chunk);
+        } else if (kind == 4u) {
+            lxr_snare_async(&st->voice[q].snare);
+            lxr_snare_sync(&st->voice[q].snare, st->tmp, (uint8_t)chunk);
+        } else if (kind == 5u) {
+            lxr_cymbal_async(&st->voice[q].cymbal);
+            lxr_cymbal_sync(&st->voice[q].cymbal, st->tmp, (uint8_t)chunk);
+        } else {
+            lxr_hihat_async(&st->voice[q].hihat);
+            lxr_hihat_sync(&st->voice[q].hihat, st->tmp, (uint8_t)chunk);
         }
 
         for (int i = 0; i < chunk; i++) {
@@ -697,7 +831,7 @@ struct lxr_load_ui {
     uint32_t view_ptr;
     uint8_t btn[0xa0];
 };
-_Static_assert(sizeof(struct lxr_load_ui) <= 0x100u, "struct lxr_load_ui exceeds 0x100 bytes");
+_Static_assert(sizeof(struct lxr_load_ui) <= 0xc0u, "struct lxr_load_ui exceeds 0xc0 bytes");
 
 void lxr_load_tick_b2(uint8_t *mem, uint8_t *view)
 {
@@ -729,7 +863,22 @@ int lxr_load_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     unsigned row = (cell >> 4) & 0xfu, col = cell & 0xfu;
     if (row < 4u && col < 4u) {
         unsigned q = row * 4u + col;
-        lxr_set_param_b2(mem, 0, q, P_LXR_VOICE, 1); /* Drum 1 + DYN_WANT(LXR|INSERT) */
+        if (DYN_LXR_VOICE(mem)[q] == 0u) {
+            uint32_t used = 0u;
+            for (unsigned i = 0; i < 16u; i++) {
+                unsigned mv = DYN_LXR_VOICE(mem)[i];
+                if (mv >= 1u && mv <= LXR_NUM_VOICES)
+                    used |= 1u << mv;
+            }
+            int pick = 1;
+            for (int v = 1; v <= LXR_NUM_VOICES; v++) {
+                if (!(used & (1u << (unsigned)v))) {
+                    pick = v;
+                    break;
+                }
+            }
+            lxr_set_param_b2(mem, 0, q, P_LXR_VOICE, pick); /* first unused 1..6 + DYN_WANT(LXR|INSERT) */
+        }
         fw_lxr_set_screen((void *)0x24020088u, 6, 0, 0); /* open Waveform view directly */
     }
     return 1;

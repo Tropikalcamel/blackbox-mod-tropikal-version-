@@ -21,23 +21,23 @@
 #include "IO/adcPots.h"
 #include "Soundengine/FxBus.h"
 #include "lxr_ctx.h"
-#define snareVoice (lxr_s->snare)
+#define snareVoice (*sv)
 
 //---------------------------------------------------
-static void Snare_setPan_s(struct lxr_state *lxr_s, const uint8_t pan)
+static void Snare_setPan_s(SnareVoice *sv, const uint8_t pan)
 {
 	//snareVoice.panL = squareRootLut[127-pan];
 	//snareVoice.panR = squareRootLut[pan];
 	snareVoice.pan = pan;
 }
 //---------------------------------------------------
-void lxr_snare_init(struct lxr_state *lxr_s)
+void lxr_snare_init_one(SnareVoice *sv)
 {
 	initOnePole(&snareVoice.FaderVolumeFilter);
 	setOnePoleCoef(&snareVoice.FaderVolumeFilter,0.1);
 
 	SnapEg_init(&snareVoice.snapEg);
-	Snare_setPan_s(lxr_s, 0);
+	Snare_setPan_s(sv, 0);
 	snareVoice.vol = 0.8f;
 
 	//snareVoice.panModifier = 1.f;
@@ -73,13 +73,13 @@ void lxr_snare_init(struct lxr_state *lxr_s)
 	lfo_init(&snareVoice.lfo);
 }
 //---------------------------------------------------
-static void Snare_updatePan_s(struct lxr_state *lxr_s)
+static void Snare_updatePan_s(SnareVoice *sv)
 {
 	snareVoice.triggeredPanL = sqrtf((127-snareVoice.pan)/127.f);
 	snareVoice.triggeredPanR = sqrtf(snareVoice.pan/127.f);
 }
 //---------------------------------------------------
-void lxr_snare_trigger(struct lxr_state *lxr_s, const uint8_t vel, const uint8_t note)
+void lxr_snare_trigger(SnareVoice *sv, const uint8_t vel, const uint8_t note)
 {
 	lfo_retrigger(3);
 	//update velocity modulation
@@ -108,10 +108,10 @@ void lxr_snare_trigger(struct lxr_state *lxr_s, const uint8_t vel, const uint8_t
 
 	SnapEg_trigger(&snareVoice.snapEg);
 
-	Snare_updatePan_s(lxr_s);
+	Snare_updatePan_s(sv);
 }
 //---------------------------------------------------
-IN_ITCM_RAM void lxr_snare_async(struct lxr_state *lxr_s)
+IN_ITCM_RAM void lxr_snare_async(SnareVoice *sv)
 {
 	//add modulation eg to osc freq (1 = no change. a+eg = original freq + modulation
 	const float egPitchVal = DecayEg_calc(&snareVoice.oscPitchEg);
@@ -145,7 +145,7 @@ IN_ITCM_RAM void lxr_snare_async(struct lxr_state *lxr_s)
 
 }
 //---------------------------------------------------
-void lxr_snare_sync(struct lxr_state *lxr_s, int16_t* buf, const uint8_t size)
+void lxr_snare_sync(SnareVoice *sv, int16_t* buf, const uint8_t size)
 {
 	int16_t transBuf[size];
 	int16_t oscBuf[size];
