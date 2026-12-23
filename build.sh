@@ -13,7 +13,7 @@ mkdir -p out out/obj
 
 # The files that live in bank 2. Leaf DSP only: nothing the engine reaches before bank 2 has been checked, and
 # nothing holding state that bank 1 needs at boot.
-BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2 chop clipsel2 strip2 keystrip2 seqpage2 arp od_dsp dynmem scales2 mix2 chopmode2 tune2 songstrip2 macro2 macropage2 repeat2 pianofold2 env2_dsp env2_ui padmod2 glide2 allami_data lfo2 gen gen_engine genpage2 pianostrip2 drum drumpage2 pianoslice2 genlive mut mutui2 gen_pitch gen_keys"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
+BANK2_SRCS="prism confetti insert_dsp rev4 smash relapse motion tapescam splash_img transient fx2_room compm clip vhs filter_dsp s950 rta_dsp stretch_dsp tempo_dsp chop_dsp seqcore ratchet ratchetui2 chop clipsel2 strip2 keystrip2 seqpage2 arp od_dsp dynmem scales2 mix2 chopmode2 tune2 songstrip2 macro2 macropage2 repeat2 pianofold2 env2_dsp env2_ui padmod2 glide2 allami_data lfo2 gen gen_engine genpage2 pianostrip2 drum drumpage2 pianoslice2 genlive mut mutui2 gen_pitch gen_keys genpitchplay"   # smash relapse motion: 3.3.o, for room in bank 1; splash_img: 3.3.t, the boot graphic (data only)
 # BANK 2 IS FOR LEAF DSP ONLY. A function the firmware reaches through a patched call site must stay in bank 1,
 # or a bad bank 2 faults before anything can check it - which is how 3.2.m's first cut would have boot-looped.
 # munchi.o holds munchi_process, munchi_register, munchi_list and fx_screen_msg, all hooks, so it stays in bank 1;
@@ -25,7 +25,7 @@ BANK2_OBJS="out/munchi_dsp.o"
 # One id for both banks in a build, so bank 1 can tell a matching bank 2 from a stale one. It is a hash of the
 # bank 2 sources and the flags, NOT a timestamp: identical code has to give an identical id, or reflashing an
 # older image would need bank 2 reprogrammed even though the payload up there is already right.
-B2_ID=$(for b in $BANK2_SRCS; do cat "src/$b.c"; done | cat - src/munchi_dsp.cpp src/b2head.c src/strip.c src/strip.h src/keystrip.h src/seqpage.h src/seqmod.h src/dyn.h src/scales.h src/tune.h src/keys_scales.inc src/mix.h src/songstrip.h src/font8x12.inc src/macro.h src/repeat.h src/glide.h src/lfo.h src/gen.h src/gen_engine.h src/gen_pitch.h src/gen_keys.h src/genpage.h src/pianostrip.h src/drum.h src/mut.h src/mutui.h | shasum -a 256 | cut -c1-8 | awk '{printf "0x%s", $1}')
+B2_ID=$( (for b in $BANK2_SRCS; do cat "src/$b.c"; done | cat - src/munchi_dsp.cpp src/b2head.c src/strip.c src/strip.h src/keystrip.h src/seqpage.h src/seqmod.h src/dyn.h src/scales.h src/tune.h src/keys_scales.inc src/mix.h src/songstrip.h src/font8x12.inc src/macro.h src/repeat.h src/glide.h src/lfo.h src/gen.h src/gen_engine.h src/gen_pitch.h src/gen_keys.h src/genpage.h src/pianostrip.h src/drum.h src/mut.h src/mutui.h; echo "PT=${PITCH_TEST:-0}") | shasum -a 256 | cut -c1-8 | awk '{printf "0x%s", $1}')
 
 CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestanding -nostdlib -fno-builtin -Wall -Wextra -Werror -DB2_ID=$B2_ID -DB2LOAD_WRITE=${B2LOAD_WRITE:-1}"
 
@@ -33,6 +33,8 @@ CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestandi
 # B2LOAD_WRITE=0 builds the read-only loader that came first (3.2.y), which only reads the file and reports.
 # RELEASE=1 builds the public image: the version is the release's name (src/release.h) and the raw USB peek / poke
 # is left out. Everything else is the same code.
+# PITCH_TEST=1: GEN pitch on for every GEN (preset) + the stack-room readout on the GEN SETUP tab (PITCH stage 2 ear test)
+[ "${PITCH_TEST:-0}" = 1 ] && CFLAGS="$CFLAGS -DGEN_PITCH_PRESET=1 -DGEN_PITCH_PROBE=1"
 [ "${RELEASE:-0}" = 1 ] && CFLAGS="$CFLAGS -DPUBLIC_BUILD=1"
 # FAULT_SHOW=1: a crash or a watchdog reset draws its record on the screen and holds, instead of resetting (fault.c)
 [ "${FAULT_SHOW:-0}" = 1 ] && CFLAGS="$CFLAGS -DFAULT_SHOW=1"

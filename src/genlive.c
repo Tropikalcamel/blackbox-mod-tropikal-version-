@@ -60,7 +60,7 @@ static int64_t floor_div(int64_t a, int64_t b)           /* b > 0 */
 }
 
 /* the entry of the pattern the sequence plays, 0 unless it has GEN data; *pat = the playing pattern */
-static struct gen_knobs *knobs_of(uint8_t *mem, const uint8_t *seq, const uint8_t **pat)
+static struct gen_knobs *knobs_of(uint8_t *mem, const uint8_t *seq, const uint8_t **pat, int *cell)
 {
     if (!mem || !seq)
         return 0;
@@ -69,10 +69,13 @@ static struct gen_knobs *knobs_of(uint8_t *mem, const uint8_t *seq, const uint8_
     uint32_t code = *(const uint32_t *)(seq + SEQ_CODE), row = (code >> 8) & 0xfu, col = code & 0xfu;
     if (!p || ((code >> 16) & 0x1fu) == 2u || off >= 4u * SLOT_SIZE || off % SLOT_SIZE || row > 3u || col > 4u)
         return 0;
-    struct gen_knobs *g = gen_entry(mem, (int)(off / SLOT_SIZE * GEN_CELLS + row * 5u + col));
+    int ix = (int)(off / SLOT_SIZE * GEN_CELLS + row * 5u + col);
+    struct gen_knobs *g = gen_entry(mem, ix);
     if (!g || !(g->used & 1u))
         return 0;
     *pat = p;
+    if (cell)
+        *cell = ix;
     return g;
 }
 
@@ -82,7 +85,7 @@ int gen_replace(seqmod_state_t *s, uint8_t *mem, const uint8_t *seq)
     const uint8_t *pat;
     if (drum_is(s, seq))                          /* GD 1a: GEN is silent on a Drum sequence */
         return 0;
-    struct gen_knobs *g = knobs_of(mem, seq, &pat);
+    struct gen_knobs *g = knobs_of(mem, seq, &pat, 0);
     return g && (g->used & GEN_LIVE);
 }
 
@@ -145,7 +148,8 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
     const uint8_t *pat;
     if (drum_is(s, seq))                          /* GD 1a: GEN is silent on a Drum sequence */
         return;
-    struct gen_knobs *g = knobs_of(mem, seq, &pat);
+    int cell = 0;
+    struct gen_knobs *g = knobs_of(mem, seq, &pat, &cell);
     if (!g || !(g->used & GEN_LIVE))
         return;
     int64_t unit = 0, base = *(const int64_t *)(pat + PAT_BASE);
@@ -183,6 +187,9 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
     int64_t pass = grid_t(len, unit, n, d);
     uint32_t bar = base > 0 && pass > 0 ? (uint32_t)floor_div(base + pass / 2, pass) : 0u;
     gen_eval(&p, bar, o);
+    /* PITCH 2: the pitch engine (settings on): notes from the scale, and its Wire edits to the hits in o */
+    struct gen_pitch_out *po = (struct gen_pitch_out *)&a->gen_pitch;
+    int pitched = gen_pitch_run(mem, cell, g, &p, bar, o, po, 0);
 
     float duty = *(const float *)(pat + PAT_DUTY);
     if (!(duty > 0.01f && duty < 1.0f))
@@ -195,13 +202,13 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
         for (int lane = 0; lane < 3; lane++) {
             const struct gen_lane_o *L = lane == 0 ? &o->dum : &o->tak;
             unsigned pitch = lane == 0 ? g->dum_note : lane == 1 ? g->tak_note : g->clp_note;
-            int vel, gate = 1, prob = 100, rat = 0;
+            int vel, gate = 1, prob = 100, rat = 0, gpct = 100;
             uint32_t seed = lane == 1 ? g->tak.seed : g->dum.seed;
             if (lane == 2) {
                 if (!o->clap[st])
                     continue;
                 vel = 100;
-                prob = o->clap_prob[st];
+                prob = pitched ? po->clap_prob[st] : o->clap_prob[st];
             } else if (L->hits[st]) {
                 vel = 70 + L->weight[st] * 57 / 255;
                 gate = L->gate[st] ? L->gate[st] : 1;
@@ -215,10 +222,16 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
             }
             if (!rolls(seed, bar, st, lane, prob))
                 continue;
+            if (pitched) {
+                int m = gen_pitch_midi(g, po, lane, st);      /* lane 0 Dum, 1 Tak, 2 Clap */
+                if (m >= 0)
+                    pitch = (unsigned)m;
+                gpct = gen_pitch_gate(po, lane, st);
+            }
             if (rat > RATCHET_MAX)
                 rat = RATCHET_MAX;
             int32_t whole = (int32_t)(grid_t(k + gate, unit, n, d) - at);       /* gate steps of the ratio grid */
-            int32_t gated = (int32_t)((float)whole * duty + 0.5f);
+            int32_t gated = (int32_t)((float)whole * duty * (float)gpct / 100.0f + 0.5f);
             uint32_t voice = fw_voice(pat + PAT_SCALE, pitch);
             lane_note(s, seq, clock, a3, a5, voice, (uint8_t)(vel < 1 ? 1 : vel > 127 ? 127 : vel), base + at, gated, whole,
                       (unsigned)rat);

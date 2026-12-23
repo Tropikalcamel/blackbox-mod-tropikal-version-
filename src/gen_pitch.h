@@ -70,4 +70,11 @@ int gen_home_tonic(int scale, int root);   /* root*100, minus 50 for quarter-ton
 int gen_intiqal_count(const struct gen_pitch_params *P);
 void gen_pitch_eval(const struct gen_pitch_params *pp, const struct gen_params *gp, uint32_t bar,
                     struct gen_out *o, struct gen_pitch_out *po, struct gen_evo_state *es);
+/* genpitchplay.c (PITCH stage 2): the players' side. mem = the master block; cell = 0..79 */
+struct gen_knobs;
+int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struct gen_params *gp, uint32_t bar,
+                  struct gen_out *o, struct gen_pitch_out *po, int task);   /* task: 0 audio, 1 GUI (stack probe) */
+void gen_pitch_probe_text(const uint8_t *mem, char *out);   /* test build: "A.... G...." room in bytes */        /* 0 = pitch off for this cell, o untouched */
+int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, int lane, int st);   /* note, or -1 */
+int gen_pitch_gate(const struct gen_pitch_out *po, int lane, int st);  /* percent */
 #endif

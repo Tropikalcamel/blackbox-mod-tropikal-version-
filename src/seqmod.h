@@ -7,6 +7,7 @@
 #define SEQMOD_H
 #include <stdint.h>
 #include "gen_engine.h"
+#include "gen_pitch.h"
 
 #define LAUNCH_BAR    0          /* stock: the next multiple of Quant Size */
 #define LAUNCH_STEP   1          /* the lane's next step on its own grid */
@@ -127,6 +128,8 @@ struct arp_state {
     uint8_t gen_live;            /* GEN 1e (genlive.c): audio, any GEN is live this block (the note player lets sequences through) */
     uint8_t _g[3];
     struct gen_out gen_scratch;  /* GEN 1e: gen_eval's output while a live GEN plays (audio task only, 1026 B) */
+    struct gen_pitch_out gen_pitch __attribute__((aligned(4)));   /* PITCH 2: the pitch engine's output for the same call (audio task only) */
+    uint16_t pitch_stk[2];       /* PITCH 2 test build (GEN_PITCH_PROBE): the least stack room seen at the pitch call, audio / GUI task */
 };
 typedef volatile struct arp_state arp_state_t;
 _Static_assert(sizeof(struct arp_state) <= ARP_BYTES, "the arp's state fits its 0x2000 in the permanent block");

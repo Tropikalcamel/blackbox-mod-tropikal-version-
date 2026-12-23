@@ -15,6 +15,7 @@
 #include "strip.h"
 #include "gen.h"
 #include "gen_engine.h"
+#include "gen_pitch.h"
 #include "genpage.h"
 #include "mutui.h"
 #include "scales.h"
@@ -582,6 +583,13 @@ tabs:;
         box(i * 80, 0, 79, TAB_H, i == pg->tab ? C_BLUE : C_BAR, cv);
         small(tabs[i], i * 80 + 40 - len(tabs[i]) * 3, 6, i == pg->tab || i == 3 ? C_TEXT : C_DIM, cv);
     }
+#ifdef GEN_PITCH_PROBE
+    if (pg->tab == 0) {                                 /* test build: the stack room the pitch call had (bytes; the engine needs ~1,700) */
+        char s[24];                                     /* y counts up from the bottom: INFO_Y is the free line beside "8/8 len 16" */
+        gen_pitch_probe_text((const uint8_t *)pg - GEN_PAGE_OFFSET, s);
+        small(s, 150, INFO_Y, C_TEXT, cv);
+    }
+#endif
     if (pg->popup == POP_ND)
         draw_nd(pg, cv);
     else if (pg->popup)
@@ -729,6 +737,7 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
 {
     struct gen_params p;
     struct gen_out o;
+    struct gen_pitch_out po;     /* PITCH 2: GUI task stack (1,178 B + the engine's ~1.6 KB): see the thread */
     struct ref ref = {0, pg->sid, 0};
     unsigned id = pg->sid, layer = (unsigned)bake_pat(pg);
     if ((id & 0xff) >> 4 > 3 || (id & 0xf) > 4 || layer > 3)
@@ -749,6 +758,7 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
         }
     fill_params(pg, g, &p);
     gen_eval(&p, 0, &o);
+    int pitched = gen_pitch_run((uint8_t *)pg - GEN_PAGE_OFFSET, gen_cell_index(pg->seq), g, &p, 0, &o, &po, 1);
     for (int s = 0; s < len_ && s < GEN_STEPS; s++)
         for (int k = 0; k < 3; k++) {
             const struct gen_lane_o *L = k == 0 ? &o.dum : &o.tak;
@@ -758,7 +768,7 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
                 if (!o.clap[s])
                     continue;
                 vel = 100;
-                prob = o.clap_prob[s];
+                prob = pitched ? po.clap_prob[s] : o.clap_prob[s];
             } else if (L->hits[s]) {
                 vel = 70 + L->weight[s] * 57 / 255;     /* the step weight is the accent */
                 gate = L->gate[s] ? L->gate[s] : 1;
@@ -769,6 +779,14 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
                 prob = L->prob[s];
             } else {
                 continue;
+            }
+            if (pitched) {
+                int m = gen_pitch_midi(g, &po, k, s);   /* the note the player would take; MUT works from it */
+                if (m >= 0)
+                    pitch = (unsigned)m;
+                gate = gate * gen_pitch_gate(&po, k, s) / 100;
+                if (gate < 1)
+                    gate = 1;
             }
             struct event ev = {1, (uint8_t)(prob < 100 ? prob : 0), EV_CHAN, (uint32_t)(s * unit), (uint32_t)(gate * unit), 0,
                                (uint16_t)pitch, (uint16_t)vel, (uint16_t)rat, 0};

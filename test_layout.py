@@ -53,9 +53,10 @@ STOCK_MEMBERS = [("seqpage", "seqpage", "btn", "4 stock buttons"),
 # SDRAM sub-blocks that are not a struct cast: macro -> size expression (in macros)
 PLAIN_REGIONS = {"PS_OFFSET": "40",                  # filter_dsp.c: 20 pads x 2 bytes
                  "XF_OFFSET": "2 * XF_FRAMES * 4",   # filter.h: 2 x XF_FRAMES floats
-                 "DYN_TABLE_OFFSET": "4 * 4"}        # dyn.h: the heap blocks' table, one word per slot (DYN_SLOTS)
+                 "DYN_TABLE_OFFSET": "4 * 4",
+                 "GEN_PSET_OFFSET": "GEN_PSET_BYTES"}   # gen.h: the pitch settings, 80 x 10 B (gen.c)        # dyn.h: the heap blocks' table, one word per slot (DYN_SLOTS)
 # a file that only uses an offset another file owns (the struct is checked there): (file, macro)
-KNOWN_USES = {("env2_dsp", "LFO_OFFSET")}
+KNOWN_USES = {("env2_dsp", "LFO_OFFSET"), ("genpitchplay", "ARP_OFFSET")}   # genpitchplay: the probe words (arp.c / seqmod.h own struct arp_state)
 # debug-only blocks that exclude each other (prof.c #errors on both)
 EXCLUSIVE = {frozenset({"SD_OFFSET", "PROF_OFFSET"})}
 VARIANTS = {"filter": ["-DSLICE_DIAG=1"], "prof": ["-DCPU_PROF=1"]}
@@ -386,7 +387,7 @@ DEBUG_ONLY = {"SD_OFFSET", "PROF_OFFSET"}
 SLOTS = [(0x0, 0x100, "dyn_state", ["DYN_STATE_OFFSET"]),
          (0x100, 0x1000, "lfo + drum + gen2", ["LFO_OFFSET", "DRUM_OFFSET", "GEN2_OFFSET"]),
          (0x1100, 0x4000, "S950 + hold + meter", ["S9_OFFSET", "HS_OFFSET", "PS_OFFSET", "METER_OFFSET", "SD_OFFSET", "PROF_OFFSET"]),
-         (0x5100, 0x800, "repeat", ["REPEAT_OFFSET"]),
+         (0x5100, 0x800, "repeat", ["REPEAT_OFFSET", "GEN_EVO_OFFSET"]),
          (0x5900, 0x100, "clipper", ["CLIP_OFFSET"]),
          (0x5a00, 0x1000, "filter crossfade", ["XF_OFFSET"]),
          (0x6a00, 0x10, "heap table", ["DYN_TABLE_OFFSET"]),
@@ -394,7 +395,7 @@ SLOTS = [(0x0, 0x100, "dyn_state", ["DYN_STATE_OFFSET"]),
          (0x7a10, 0x2c00, "pianostrip", ["STRIP_OFFSET", "GEN_PAGE_OFFSET", "MUT_UI_OFFSET"]),
          (0xa610, 0x400, "songstrip", ["SONGSTRIP_OFFSET"]),
          (0xaa10, 0x2000, "seqpage + padmod + macro matrix", ["SEQPAGE_OFFSET", "PADMOD_OFFSET", "MACRO_MAT_OFFSET"]),
-         (0xca10, 0x2000, "keystrip + gen", ["KEYS_OFFSET", "GEN_OFFSET"]),
+         (0xca10, 0x2000, "keystrip + gen", ["KEYS_OFFSET", "GEN_OFFSET", "GEN_PSET_OFFSET"]),
          (0xea10, 0x2000, "arp", ["ARP_OFFSET"]),
          (0x10a10, 0x400, "tune", ["TUNE_OFFSET"]),
          (0x10e10, 0xa00, "U Scale editor", ["KS_EDIT_OFFSET"]),

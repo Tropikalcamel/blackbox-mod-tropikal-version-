@@ -1,0 +1,14 @@
+BUILD-NOTE: PIT 2b = PIT 2a with the stack readout moved to the RHY tab info line (it was drawn under the Interlock button) = MUT 0b + GEN pitch (stage 2 ear/stack test). NOT committed, NOT pushed. Not tested on the unit yet.
+Date: 2026-12-23. Tree: E:\bbox mod\BBox-seq-pg, branch seqmod-pitch2 (a550938 + uncommitted stage 2). PC build, GCC 15.2.1, PITCH_TEST=1.
+Files: BLACKBOX.bin + BBEXTRA.BIN (bank 2 changed: copy both, one install restart). Version reads "PIT 2b".
+What changed: GEN's live player and Bake take their notes from the pitch engine. THIS TEST BUILD turns pitch on for every GEN with a fixed
+preset (Stab 60 %, Evolve 30 %, Range 50 %, no Wire/Ornament/Intiqal, Maqam follow). The normal build has pitch off unless a cell's settings say on.
+Notes: whole notes only. Dum around C2, Tak and Clap around C4, plus the GEN root. Quarter tones come from the Keys tuning (Tuning = Allami),
+so set Keys to the SAME scale and root as the GEN. No trills, slides, graces or cents yet. Settings are not saved to the project (stage 3).
+Sizes: bank 2 223,204 B, bank 1 55,999 B (713 free; no new hook).
+Check 1: GEN LIVE on a sequence (a maqam scale, e.g. Bayati D; Keys set the same, Tuning Allami): Tak and Dum play changing pitches, not 36/38/39.
+Check 2: ear: do the octaves sound right (Dum low, Tak mid)? Say which are too high/low. Evolve: the melody drifts bar by bar.
+Check 3: BAKE on the SETUP tab: the baked notes carry the same pitches (open the roll). A MUT second pitch on one is relative to it.
+Check 4: GEN page RHY tab, white text right of "8/8  len 16", "stk A<n> G<n>": the least stack room (bytes) the pitch call had in the audio task (A)
+  and the screen task (G). Let it play a few minutes, press BAKE once, then read both. The engine needs ~1,700 B: tell me both numbers.
+Check 5: pitch off cells: GEN with no pitch preset do not exist in this build; compare with the normal build (MUT 0b) for the old fixed notes.

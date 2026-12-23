@@ -51,6 +51,8 @@ static struct gen_knobs *entry(uint8_t *mem, int i)
         if (b->magic != GEN_MAGIC) {
             for (int k = 0; k < GEN_CELLS; k++)
                 b->cell[k].used = 0;
+            for (uint32_t k = 0; k < GEN_PSET_BYTES; k++)    /* PITCH 2: the pitch settings start off with the table */
+                ((uint8_t *)mem + GEN_PSET_OFFSET)[k] = 0;
             b->magic = GEN_MAGIC;
         }
         return &b->cell[i];
@@ -62,6 +64,13 @@ static struct gen_knobs *entry(uint8_t *mem, int i)
         b->magic = GEN2_MAGIC;
     }
     return &b->cell[i - GEN_CELLS];
+}
+
+struct gen_pset *gen_pset(uint8_t *mem, int i)
+{
+    if (!entry(mem, 0) || i < 0 || i >= GEN_ALL)       /* entry(0) starts the tables (and the settings) if needed */
+        return 0;
+    return (struct gen_pset *)((uint8_t *)mem + GEN_PSET_OFFSET) + i;
 }
 
 struct gen_knobs *gen_entry(uint8_t *mem, int i)

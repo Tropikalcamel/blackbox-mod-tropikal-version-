@@ -48,6 +48,23 @@ struct gen_knobs {
 };
 _Static_assert(sizeof(struct gen_knobs) == 36, "gen_knobs packing");
 
+
+/* PITCH stage 2: the pitch engine's per-sequence settings (80 x 10 B), the keys block's tail right behind pattern A. All
+   zero = pitch off (GEN plays its three fixed notes as before). Zeroed whenever pattern A's table is (re)started (gen.c
+   entry(), boot). Not saved yet: the Pitch tab and its <gen> attributes are stage 3. Values are percent. */
+#define GEN_PSET_OFFSET  ((GEN_OFFSET + GEN_BYTES + 7u) & ~7u)
+#define GEN_PSET_ON      1u     /* flags bit 0: use the pitch engine */
+#define GEN_PSET_CHORD   2u     /* bit 1: chord_on */
+#define GEN_PSET_SCALE   4u     /* bit 2: follow = Scale (else Maqam) */
+#define GEN_PSET_GDIR(f) ((int)(((f) >> 3) & 3u) - 1)   /* bits 3-4: gravdir + 1 */
+struct gen_pset {
+    uint8_t flags, stab, evolve, range, wire, orn, intiqal, lock;   /* 0..100 */
+    int8_t  grav;                                                   /* -100..100 */
+    uint8_t mode;                  /* bits 0-1 motif, 2-3 phrase, 4-5 rangemode, 6-7 evomode */
+};
+_Static_assert(sizeof(struct gen_pset) == 10, "gen_pset packing");
+#define GEN_PSET_BYTES   (GEN_ALL * 10u)
+
 struct gen_block {
     uint32_t magic;
     struct gen_knobs cell[GEN_CELLS];
@@ -66,6 +83,7 @@ struct gen_knobs *gen_find(uint8_t *mem, const void *seq);        /* used entry,
 struct gen_knobs *gen_entry(uint8_t *mem, int i);                 /* entry i (0..79) as it is, or 0 (genlive.c) */
 struct gen_knobs *gen_get(uint8_t *mem, const void *seq);         /* entry, made used with defaults if new */
 void gen_defaults(struct gen_knobs *g);
+struct gen_pset *gen_pset(uint8_t *mem, int i);                      /* PITCH 2: settings of entry i (0..79), or 0 */
 void gen_drop(uint8_t *mem, const void *seq);                     /* stock reset the cell to defaults: no GEN */
 void gen_save(uint8_t *mem, void *prn, const void *seq);          /* <gen .../> if the cell has GEN data */
 void gen_load(uint8_t *mem, const void *seq, const void *element);

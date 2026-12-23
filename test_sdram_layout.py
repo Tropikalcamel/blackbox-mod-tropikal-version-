@@ -77,6 +77,7 @@ check(sym("DYN_END") == 0x56800 + 0x4e010, "DYN_END unchanged at 0x4e010 (growin
 # tail owners: (name, offset, size, parent)
 TAIL = [
     ("gen (pattern A)", sym("GEN_OFFSET"), sym("GEN_BYTES"), "keystrip"),
+    ("gen pitch settings", sym("GEN_PSET_OFFSET"), sym("GEN_PSET_BYTES"), "keystrip"),
     ("gen page", sym("GEN_PAGE_OFFSET"), sym("GEN_PAGE_BYTES"), "strip"),
     ("gen (patterns B-D)", sym("GEN2_OFFSET"), sym("GEN2_BYTES"), "lfo"),
     ("drum lanes", sym("DRUM_OFFSET"), sym("DRUM_BYTES"), "lfo"),
