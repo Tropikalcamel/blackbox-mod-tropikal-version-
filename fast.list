@@ -25,3 +25,5 @@ test_engine_ids.py
 test_mod_slots.py
 # LXR 0m: Drive Clip goes silent after the sound
 test_lxr_clip.py
+# LXR 0n: an LFO on Drive, Mix or Ring Mod Freq glides
+test_lxr_glide.py

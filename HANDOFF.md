@@ -1,6 +1,16 @@
 # BBox-lxr (`lxr-synth`) Handoff
 
-## LXR 0m (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-23: sounds great) - READ FIRST
+## LXR 0n (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-28: all working) - READ FIRST
+- **Issue:** an LFO on Drive moved in steps. `insert_tick_b2` reaches each pad once in 16 blocks, so Drive held for 43 ms and then jumped (about 10% at 1 Hz, full depth).
+- **Fix (`src/insert_dsp.c`, bank 2):** `b2_lxr_mod` reads the modulated knobs every block, `lxr_glide` runs from the last value to the new one in 8-sample pieces. Covers Drive, Ring Mod's Freq, and Mix on both. Roi chose this by ear from WAV previews (option 2: the others were a new value every block without the glide, and leaving it). Drive matches the chosen WAV within 0.0000005; Mix and Freq were not in the previews.
+- **At rest:** one call per block as before, bit-identical.
+- **Save format, RAM, hooks:** unchanged. The last values live in `ins_state` fields these types did not use.
+- **PC build (GCC 15.2.1):** `.cave` 56,095 (617 free; +8 is the new id's constant), `.bank2` 309,962, `BBEXTRA.BIN` 309,984, B2_ID 0xc9584606, `BLACKBOX.bin` 784,791 (sha256 d5e38fcc3ff856f9...). Test pair: `E:\bbox mod\flash-lxr-0n`.
+- **Cost (emulator instructions, not chip cycles):** a pad with Clip goes from about 17,050 to 18,560 per block at rest and 21,100 with an LFO. Audio stack +8 bytes.
+- **Test:** `test_lxr_glide.py`.
+- **Limit:** Clip's feedback limit from 0m holds because Drive's target changes once per 128-sample block. With Drive jumping every 24 samples or faster it whistles again.
+
+## LXR 0m (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-23: sounds great)
 - **Bug:** Drive on Clip with Colour up kept a steady tone after the hit, at the default knobs too. Colour feeds the output back in front of a gain of up to 2,305; the loop gain was 6.6 at the defaults, and the insert sits behind the voice's envelope.
 - **Fix (`src/lxr_fx.c`, bank 2):** the feedback is `Colour x min(0.125, 5.407 / gain)`, so the loop gain never passes 0.9 x Colour. Roi chose this by ear from WAV previews (option 2 of 3; the others were Colour following the input level, and a gate at the output).
 - **Side effects:** the hit itself sounds different on Clip, and Colour does less (about 8% change at the default Drive). Tube and Fold are bit-identical to 0l.

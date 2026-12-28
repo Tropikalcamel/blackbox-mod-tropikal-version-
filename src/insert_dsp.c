@@ -278,6 +278,28 @@ static void gate(struct ins_state *s, const struct ins_set *p, float **ch, int n
     s->open = (uint8_t)open;
 }
 
+/* LXR Drive / Ring Mod: Drive (or Freq) and Mix run from the last block's value to this one's in 8-sample pieces, so an LFO
+ * on them does not step (LXR 0n, Roi's choice by ear). Values at rest take the whole block in one go, as before.
+ * s->depth and s->mix hold the last values; these two types use them for nothing else. */
+static void lxr_glide(struct ins_state *s, const struct ins_set *p, float *l, float *r, int n)
+{
+    float rate = s->primed ? s->depth : p->rate, mix = s->primed ? s->mix : p->mix;
+    float dr = p->rate - rate, dm = p->mix - mix;
+    int step = dr == 0.0f && dm == 0.0f ? n : 8;
+    for (int i = 0; i < n; i += step) {
+        int m = n - i < step ? n - i : step;
+        float at = (float)(i + m) / (float)n;
+        float v = i + m == n ? p->rate : rate + dr * at, x = i + m == n ? p->mix : mix + dm * at;
+        if (p->type == INS_LXR_DRV)
+            lxr_drv_block(&s->ldrv, p->model, v, p->depth, p->manual, p->fb, x, l + i, r ? r + i : 0, m);
+        else
+            lxr_rm_block(&s->lrm, p->model, v, x, l + i, r ? r + i : 0, m);
+    }
+    s->depth = p->rate;
+    s->mix = p->mix;
+    s->primed = 1;
+}
+
 void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r, int n)
 {
     if (n <= 0 || p->type == INS_OFF || p->type >= INS_TYPES)
@@ -293,14 +315,8 @@ void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r
         s->primed = 1;
         return;
     }
-    if (p->type == INS_LXR_DRV) {
-        lxr_drv_block(&s->ldrv, p->model, p->rate, p->depth, p->manual, p->fb, p->mix, l, r, n);
-        s->primed = 1;
-        return;
-    }
-    if (p->type == INS_RINGMOD) {
-        lxr_rm_block(&s->lrm, p->model, p->rate, p->mix, l, r, n);
-        s->primed = 1;
+    if (p->type == INS_LXR_DRV || p->type == INS_RINGMOD) {
+        lxr_glide(s, p, l, r, n);
         return;
     }
     if (!s->primed) {
@@ -414,6 +430,15 @@ static void b2_add_input(const struct ins_set *p, float *l, float *r, int n)
         if (r)
             r[i] += b2[i];
     }
+}
+
+/* The modulated knobs of LXR Drive / Ring Mod. The tick reaches a pad once in 16 blocks (43 ms), so an LFO on them
+ * stepped; insert_process_b2 reads them again every block. */
+static void b2_lxr_mod(struct ins_set *p, const void *store, uint8_t *mb, unsigned q)
+{
+    unsigned id = p->type == INS_LXR_DRV ? P_INS_LD_DRIVE : P_INS_RM_FREQ;
+    p->rate = b2_clamp01(b2_knob(store, id) + env2_mod_sum_b2(mb, store, q, id));
+    p->mix = b2_clamp01(b2_knob(store, P_INS_MIX) + env2_mod_sum_b2(mb, store, q, P_INS_MIX));
 }
 
 void insert_tick_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst)
@@ -585,6 +610,8 @@ void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, u
         s->type = p->type;
         s->model = p->model;
     }
+    if (mb && (p->type == INS_LXR_DRV || p->type == INS_RINGMOD))
+        b2_lxr_mod(&b->set[q], (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u), mb, q);
     if (li && ni > 0)
         ins_render(s, p, li, ri, ni);
 }
