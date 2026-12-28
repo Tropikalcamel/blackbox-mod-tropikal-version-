@@ -1,0 +1,18 @@
+BUILD-NOTE: PIT 3d = PIT 3c + CHANCE next to LOCK. On the unit 2026-12-28, Roi: "all is working", save works, Intiqal works well.
+Date: 2026-12-28. Tree: E:\bbox mod\BBox-seq-pg, branch seqmod-pitch2 (1fcbbfa + uncommitted). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "PIT 3d".
+
+What changed since PIT 3b
+- PIT tab, CHANCE next to LOCK: one chance for all of the GEN's hits (Dum, Tak, Clap), pitch on or off. 100 = everything plays, 0 = silent.
+  Which hits drop out changes every bar. BAKE writes it into each note's own PLAY value, so a baked pattern keeps varying.
+  Saved with the GEN (attribute pf). Older projects load at 100.
+- From PIT 3c: Intiqal only moves to maqamat whose notes the home tuning has, so no sour notes, live and baked.
+
+Check on the unit
+1. GEN LIVE, busy pattern: CHANCE down from 100 to 50, 20, 0 and back. It thins out and comes back the same.
+2. BAKE at CHANCE 50, LIVE off: the baked pattern varies from pass to pass.
+3. Save, load another project, load this one again: CHANCE is back.
+4. Intiqal (Tuning = Allami, GEN on a maqam, PITCH On, PIT2 Phrase Call&echo, Follow Maqam): turn it up to 100. No sour notes? Still enough
+   movement, or too tame?
+
+Known: ORNAMENT plays only octave jumps and the doubled Dum so far. Grace notes, trills and slides are next.

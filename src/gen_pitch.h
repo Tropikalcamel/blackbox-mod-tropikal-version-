@@ -26,6 +26,7 @@ struct gen_pitch_params {
     uint8_t  rangemode, evomode, chord_on, follow;      /* follow 0 = Maqam (Intiqal allowed), 1 = Scale */
     int8_t   gravdir;                                   /* -1 desc, 0 off, +1 asc */
     uint32_t seed;
+    const uint8_t *fit;                                 /* the Intiqal moves allowed: count (uint16), one bit a move (gen_intiqal_fit.c); 0 = all, as the emulator */
 };
 
 /* tfl bits (Tak): descending form, trill, octave up, slide in from -150 c */
@@ -68,6 +69,7 @@ struct gen_evo_state {
 int gen_pitch_cents(int sc, int deg, int desc, int abs_t);
 int gen_home_tonic(int scale, int root);   /* root*100, minus 50 for quarter-tone-tonic maqamat */
 int gen_intiqal_count(const struct gen_pitch_params *P);
+const uint8_t *gen_intiqal_fit(int scale, int root);   /* genpitchplay.c: this home's moves that stay in its tuning; scale = Keys list, root 0 = C */
 void gen_pitch_eval(const struct gen_pitch_params *pp, const struct gen_params *gp, uint32_t bar,
                     struct gen_out *o, struct gen_pitch_out *po, struct gen_evo_state *es);
 /* genpitchplay.c (PITCH stage 2): the players' side. mem = the master block; cell = 0..79 */
@@ -77,5 +79,13 @@ int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struc
                                                               else pk = 1 | octave offsets, to pass on to gen_pitch_midi */
 void gen_pitch_probe_text(const uint8_t *mem, char *out);   /* test build: "A.... G...." room in bytes */
 int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, int lane, int st, int pk);   /* note, or -1 */
+/* PIT 3e, for both players (live and Bake) */
+#define GEN_LANE_UP 3                                                  /* gen_pitch_midi's lane: Tak one degree up, a trill's other note */
+int gen_pitch_ghost(const struct gen_knobs *g, const struct gen_pitch_out *po, int st, int nx, int pk);   /* a ghost hit before Tak's step nx: a grace note (one degree
+                                                                          below it) where Ornament made one, else its own note */
+int gen_prev(uint64_t hits, int st, int len);                          /* the lane's last hit before st, round the pattern's start; st itself if there is none */
+int gen_next(uint64_t hits, int st, int len);                          /* steps from st to the lane's next hit, round the pattern's end; 1 .. len */
+int32_t gen_length(unsigned len20, int32_t now, int32_t next, int32_t pass, int hits);   /* LENGTH: a note's ticks. now = as LENGTH 0, next = to the next hit,
+                                                                          pass = the whole pattern, hits = all lanes' hits in it */
 int gen_pitch_gate(const struct gen_pitch_out *po, int lane, int st);  /* percent */
 #endif

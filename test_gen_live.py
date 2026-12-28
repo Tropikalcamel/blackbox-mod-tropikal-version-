@@ -422,7 +422,7 @@ put(0, 1, 2, K)
 
 # ---- PITCH 3: PADS output (gen.h GEN_PSET_PADS): each lane plays its own pad, chan 0x100 | pad ----
 PSET_A = BLOCK + ((0x56800 + 0x44110 + 0x1800 + 0x2D4 + 7) & ~7)
-PS7 = PSET_A + 7 * 15                                              # cell (1, 2), pattern A = entry 7
+PS7 = PSET_A + 7 * 16                                              # cell (1, 2), pattern A = entry 7
 pattern()
 ratio(1, 1)
 K2 = knobs(clap=1000)
@@ -447,7 +447,33 @@ dum = {v for (v, _vel, _t), c in zip(played, played_chan) if v in (36, 39)}
 check("pads + pitch on, all lanes on pad 1: every note-on is chan 0x100", len(played_chan) > 0 and set(played_chan) == {0x100}, set(played_chan))
 check("... Dum and Clap stay plain hits (36 and 39 only); Tak is pitched around its note (38)",
       dum <= {36, 39} and len(set(tak)) > 1 and all(20 <= v <= 60 for v in tak), (sorted(dum), sorted(set(tak))))
-e.uc.mem_write(PS7, bytes(15))
+e.uc.mem_write(PS7, bytes(16))
+put(0, 1, 2, K)
+
+# ---- PIT 3d: CHANCE, one chance for the whole GEN (gen_pset.thin = 100 - chance), pitch off here ----
+put(0, 1, 2, K2)
+pattern()
+BARS = [(b * 3840, (b + 1) * 3840) for b in range(8)]
+
+
+def chance(c, bar):
+    e.uc.mem_write(PS7, bytes(15) + bytes([100 - c]))
+    pattern(base=bar * 3840)
+    return set(run([BARS[bar]])[0])
+
+
+full = [chance(100, b) for b in range(8)]
+check("CHANCE 100: every bar plays, as without it", all(full) and full[0] == set(notes), (len(full[0]), len(notes)))
+got = {c: [chance(c, b) for b in range(8)] for c in (75, 50, 25, 0)}
+n_all = sum(map(len, full))
+share = {c: round(100 * sum(map(len, v)) / n_all) for c, v in got.items()}
+check("... 75 / 50 / 25: about that share of the hits is left", all(abs(share[c] - c) <= 15 for c in (75, 50, 25)), share)
+check("... 0: silence", share[0] == 0, share)
+check("... turning it down only takes hits away, none come or move",
+      all(got[25][b] <= got[50][b] <= got[75][b] <= full[b] for b in range(8)))
+check("... other hits are left out in other bars", len({frozenset(t - b * 3840 for t, _v, _x in got[50][b]) for b in range(8)}) > 3)
+check("... Dum, Tak and Clap all lose some", {v for b in range(8) for _t, v, _x in full[b] - got[50][b]} == {36, 38, 39})
+e.uc.mem_write(PS7, bytes(16))
 put(0, 1, 2, K)
 
 # ---- save / load of the live bits is in test_gen_save.py ----

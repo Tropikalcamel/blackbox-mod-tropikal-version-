@@ -643,9 +643,9 @@ static int pit_get(struct gen_pset *ps, int row, int col, int *lo, int *hi)
 {
     int8_t *sp;
     uint8_t *up;
-    if (row == 2 && col == 0) {
+    if (row == 2 && col <= 2) {
         *lo = 0; *hi = 100;
-        return ps->lock;
+        return col == 2 ? (int)GEN_PSET_LEN(ps) * 5 : col ? 100 - ps->thin : ps->lock;
     }
     if (!pit_fader_of(ps, row, col, lo, hi, &sp, &up))
         return 0;
@@ -657,6 +657,15 @@ static void pit_set(struct gen_pset *ps, int row, int col, int v)
     int lo = 0, hi = 100;
     int8_t *sp;
     uint8_t *up;
+    if (row == 2 && col == 2) {                         /* LENGTH, in steps of 5 */
+        v = v < 0 ? 0 : v > 100 ? 100 : v;
+        GEN_PSET_LEN_SET(ps, v / 5);
+        return;
+    }
+    if (row == 2 && col == 1) {                         /* CHANCE, kept as what it takes away */
+        ps->thin = (uint8_t)(v < 0 ? 100 : v > 100 ? 0 : 100 - v);
+        return;
+    }
     if (row == 2 && col == 0) {
         up = &ps->lock;
     } else if (!pit_fader_of(ps, row, col, &lo, &hi, &sp, &up)) {
@@ -711,9 +720,9 @@ static void draw_pit(struct gen_page *pg, void *cv)
                 pit_btn(x, y, "PITCH", (ps->flags & GEN_PSET_ON) ? "On" : "Off", (ps->flags & GEN_PSET_ON) != 0, cv);
             } else if (r == 2 && c == 3) {
                 pit_btn(x, y, "Reseed pitch", "[ new seed ]", 0, cv);
-            } else if ((r == 2 && c == 0) || r < 2) {
+            } else if ((r == 2 && c <= 2) || r < 2) {
                 v = pit_get(ps, r, c, &lo, &hi);
-                const char *nm = r == 2 ? "LOCK" : pit_names[r][c];
+                const char *nm = r == 2 ? (c == 2 ? "LENGTH" : c ? "CHANCE" : "LOCK") : pit_names[r][c];
                 small(nm, x + 4, y + 22, C_TEXT, cv);
                 num(t, v);
                 small_r(t, x + 76, y + 22, C_TEXT, cv);
@@ -819,7 +828,7 @@ static void pit_turn(struct gen_page *pg, int col, int steps)
     } else if (row == 2 && col == 3) {
         if (steps)
             ps->pseed = (uint8_t)(ps->pseed + 1 + (strip_now() & 0x7f));
-    } else if (row < 2 || (row == 2 && col == 0)) {
+    } else if (row < 2 || (row == 2 && col <= 2)) {
         int lo, hi, v = pit_get(ps, row, col, &lo, &hi);
         pit_set(ps, row, col, v + steps * 5);
     }
@@ -831,7 +840,7 @@ static void pit_fader(struct gen_page *pg, int row, int col, int x)
     struct gen_pset *ps = pset_of(pg);
     int lo, hi, f = x - (col * 80 + 4);
     f = f < 0 ? 0 : f > 68 ? 68 : f;
-    if (!ps || pg->tab != 1 || !((row < 2 && !(row == 1 && col == 3)) || (row == 2 && col == 0)))
+    if (!ps || pg->tab != 1 || !((row < 2 && !(row == 1 && col == 3)) || (row == 2 && col <= 2)))
         return;
     pit_get(ps, row, col, &lo, &hi);
     pit_set(ps, row, col, lo + ((f * (hi - lo) + 34) / 68 + 2) / 5 * 5);
@@ -1102,7 +1111,17 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
     int pitched = gen_pitch_run((uint8_t *)pg - GEN_PAGE_OFFSET, gen_cell_index(pg->seq), g, &p, 0, &o, &po, 1);
     const struct gen_pset *bps = gen_pset((uint8_t *)pg - GEN_PAGE_OFFSET, gen_cell_index(pg->seq));
     int padm = bps && (bps->flags & GEN_PSET_PADS);   /* PADS output: the genlive.c rules, the events carry chan 0x100 | pad */
-    for (int s = 0; s < len_ && s < GEN_STEPS; s++)
+    int steps = len_ < GEN_STEPS ? len_ : GEN_STEPS, total = 0;
+    uint64_t hits[3] = {0, 0, 0};                       /* PIT 3e: the lanes' main hits, for LENGTH, the trills and the ghost hits' notes */
+    for (int s = 0; s < steps; s++) {
+        const uint8_t on[3] = {o.dum.hits[s], o.tak.hits[s], o.clap[s]};
+        for (int k = 0; k < 3; k++)
+            if (on[k]) {
+                hits[k] |= (uint64_t)1 << s;
+                total++;
+            }
+    }
+    for (int s = 0; s < steps; s++)
         for (int k = 0; k < 3; k++) {
             const struct gen_lane_o *L = k == 0 ? &o.dum : &o.tak;
             int vel, gate = 1, prob = 100, rat = 0;
@@ -1123,8 +1142,28 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
             } else {
                 continue;
             }
+            prob = gen_chance(bps, prob);                /* CHANCE goes into the note's own PLAY value: it rolls every pass, as live */
+            if (prob <= 0)
+                continue;
+            int main = k == 2 || L->hits[s], nx = gen_next(hits[k], s, steps), up = -1, trill = 0, hold = hits[k] != 0;
             if (pitched && (!padm || k == 1)) {
-                int m = gen_pitch_midi(g, &po, k, s, pitched);   /* the note the player would take; MUT works from it */
+                int m = main ? gen_pitch_midi(g, &po, k, s, pitched)   /* the note the player would take; MUT works from it */
+                             : gen_pitch_ghost(g, &po, s, (s + nx) % steps, pitched);
+                if (!main && m != gen_pitch_midi(g, &po, 1, gen_prev(hits[1], s, steps), pitched))
+                    hold = 0;                           /* as genlive.c: a ghost hit holds on only on the key of the note before */
+                if (k == 1 && main && (po.tfl[s] & GEN_TF_TRILL) && rat < 2) {
+                    up = gen_pitch_midi(g, &po, GEN_LANE_UP, s, pitched) + (padm ? (int)g->tak_note - 60 : 0);
+                    up = up < 0 ? 0 : up > 127 ? 127 : up;
+                    trill = nx;                         /* stock starts a stored note on a step only: a trill is a note a step, home and up */
+                    if (trill > steps - s)
+                        trill = steps - s;
+                    if (trill > 8)
+                        trill = 8;
+                    if (trill < 3) {
+                        trill = 0;                      /* no room: a quick repeat of the note */
+                        rat = 3;
+                    }
+                }
                 if (m >= 0) {
                     if (padm)
                         m = (int)g->tak_note + m - 60;
@@ -1135,15 +1174,23 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
                     gate = 1;
             }
             uint16_t chan = padm ? (uint16_t)(EV_CHAN + GEN_PSET_PAD(bps, k)) : EV_CHAN;
-            struct event ev = {1, (uint8_t)(prob < 100 ? prob : 0), chan, (uint32_t)(s * unit), (uint32_t)(gate * unit), 0,
-                               (uint16_t)pitch, (uint16_t)vel, (uint16_t)rat, 0};
-            if (has_note(l, pitch, ev.start, chan))
-                continue;                               /* stock's add would toggle it off: skip instead */
-            ev.id = (*(uint32_t *)(APP + APP_ID_COUNTER))++;
-            last = ev.id;
-            fw_list_insert(l, &ev);
-            fw_eng_add(ENGINE, seq, &ev, *(uint32_t *)(APP + APP_ENG_ARG), layer);
-            n++;
+            int32_t ticks = gate * unit;
+            if (hold && rat < 2)
+                ticks = gen_length(bps ? GEN_PSET_LEN(bps) : 0u, ticks, nx * unit, steps * unit, total);
+            for (int j = 0; j == 0 || j < trill; j++) { /* one note, or a trill's */
+                int v = j ? vel * (j & 1 ? 60 : 75) / 100 : vel, at = s + j;
+                unsigned note = j & 1 ? (unsigned)up : pitch;
+                int32_t t = !trill ? ticks : j + 1 < trill ? unit : ticks > j * unit + unit ? ticks - j * unit : unit;
+                struct event ev = {1, (uint8_t)(prob < 100 ? prob : 0), chan, (uint32_t)(at * unit), (uint32_t)t, 0,
+                                   (uint16_t)note, (uint16_t)(v < 1 ? 1 : v), (uint16_t)rat, 0};
+                if (has_note(l, note, ev.start, chan))
+                    continue;                           /* stock's add would toggle it off: skip instead */
+                ev.id = (*(uint32_t *)(APP + APP_ID_COUNTER))++;
+                last = ev.id;
+                fw_list_insert(l, &ev);
+                fw_eng_add(ENGINE, seq, &ev, *(uint32_t *)(APP + APP_ENG_ARG), layer);
+                n++;
+            }
         }
     struct msg m = {MSG_REFRESH, 0, MSG_TAG, (uint16_t)id, 0, 0, (int32_t)last, 0};
     fw_app_post(APP + APP_QUEUE, &m);
@@ -1344,7 +1391,7 @@ static void gp_down(uint8_t *w, const int32_t *pt)
                 int col = x / 80 > 3 ? 3 : x / 80;
                 pg->row = (uint8_t)r;
                 pg->acc[0] = pg->acc[1] = pg->acc[2] = pg->acc[3] = 0;
-                if (pg->tab == 1 && ((r < 2 && !(r == 1 && col == 3)) || (r == 2 && col == 0))) {
+                if (pg->tab == 1 && ((r < 2 && !(r == 1 && col == 3)) || (r == 2 && col <= 2))) {
                     pg->drag = (uint8_t)(2 + r * 4 + col);
                     fader_at(pg, g, r, col, x);
                 } else {

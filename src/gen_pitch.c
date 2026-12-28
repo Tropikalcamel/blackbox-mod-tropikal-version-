@@ -90,6 +90,14 @@ static int intiqal_pick(const struct gen_pitch_params *P, int idx, int *sc, int 
     return 0;
 }
 
+/* the idx-th move whose bit is set */
+static int fit_nth(const uint8_t *fit, int idx)
+{
+    for (int i = 0; ; i++)
+        if ((fit[2 + (i >> 3)] >> (i & 7) & 1) && idx-- == 0)
+            return i;
+}
+
 /* ---- note helpers ---- */
 static int p_slot(uint32_t seed, int i, uint32_t bar, int per)
 {
@@ -380,12 +388,13 @@ static void eval_pitch(const struct gen_pitch_params *P, int dyn, const struct g
     for (int s = 0; s < len; s++) { po->tm_sc[s] = po->cm_sc[s] = -1; po->tm_t[s] = po->cm_t[s] = 0; }
     po->nmod = 0;
     if (P->intiqal > 0 && P->phrase > 0 && P->follow == 0 && SCI->maqam && nph >= 2) {
-        int nt = gen_intiqal_count(P);
+        int nt = P->fit ? P->fit[0] | P->fit[1] << 8 : gen_intiqal_count(P);   /* fit: only moves whose notes the home tuning has (Roi 2026-12-23) */
         if (nt) for (int k = 1; k < nph; k++) {
             uint32_t h = sh(seed ^ 0x1A7Cu, k + 64 * evoEp);
             if ((int)(h % 1000) >= P->intiqal) continue;
             int sc, T;
-            if (!intiqal_pick(P, (h >> 10) % (uint32_t)nt, &sc, &T)) continue;
+            int idx = (int)((h >> 10) % (uint32_t)nt);
+            if (!intiqal_pick(P, P->fit ? fit_nth(P->fit, idx) : idx, &sc, &T)) continue;
             if (T > 600) T -= 1200;
             for (int j = 0; j < pn[k]; j++) { int st = ts[pa[k] + j]; po->tm_sc[st] = sc; po->tm_t[st] = T; }
             po->nmod++;

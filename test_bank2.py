@@ -67,7 +67,7 @@ md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
 data = []
 for line in subprocess.run(["arm-none-eabi-nm", "-S", "out/cave.elf"], capture_output=True, text=True, check=True).stdout.splitlines():
     p = line.split()
-    if len(p) == 4 and p[3] in ("splash_clut", "splash_colours", "splash_rle", "splash_rle_len"):   # .bank2 marks them T
+    if len(p) == 4 and p[3] in ("splash_clut", "splash_colours", "splash_rle", "splash_rle_len", "gen_fit", "gen_fit_at"):   # .bank2 marks them T
         data.append((int(p[0], 16) - B2, int(p[0], 16) - B2 + int(p[1], 16)))
 
 

@@ -88,7 +88,7 @@ e.w32(STACK + 4, 1000)
 e.w32(STACK + 8, 0x080CC3F4)
 nums = []
 e.stub(0x0808C12C, lambda: nums.append((e.arg(1), e.arg(2), e.cstr(e.arg(3)), e.r32(e.uc.reg_read(UC_ARM_REG_SP)), e.r32(e.uc.reg_read(UC_ARM_REG_SP) + 4), e.cstr(e.r32(e.uc.reg_read(UC_ARM_REG_SP) + 8)))))
-e.call("comp_register", 0x24001000, 0xB4, 4, 0x080CC3E8)
+e.call("comp_register", 0x24001000, 0xB4, 4, 0x080CC3E8, count=8_000_000)   # it reads all of bank 2 once: more with every KB there
 seen = first_list
 check("Comp Thresh registered too: param 0x1d0, dB type, -24..+12 dB, xml 'compthresh'", nums[0] == (0x1D0, 7, "Comp Thresh:", -24000, 12000, "compthresh"), nums)
 names = [e.cstr(e.r32(seen["names"] + 4 * i)) for i in range(seen["count"])]

@@ -12,7 +12,7 @@
  *    Base octave: Dum C2 (36), Tak and Clap C4 (60), plus the root's pitch class. Ear test: these are guesses.
  *  - Evolve state: 8 slots of gen_evo_state in the tail of the note repeat's block (repeat.h), claimed per cell.
  *
- * Not in step A (skipped, not wrong): grace notes, trills, slides, per-note cents.
+ * Not played: slides (the pad's own Glide does them), per-note cents, Ornament's small velocity changes.
  */
 #include <stdint.h>
 #include "seqmod.h"
@@ -64,6 +64,17 @@ static int fdiv_(int a, int b)
     return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q;
 }
 
+extern const uint16_t gen_fit_at[GEN_NMAQAM * 12];      /* gen_intiqal_fit.c */
+extern const uint8_t gen_fit[];
+
+const uint8_t *gen_intiqal_fit(int scale, int root)
+{
+    for (int j = 0; j < GEN_NMAQAM; j++)
+        if (GEN_MAQAM_SLOTS[j] == scale)
+            return gen_fit + gen_fit_at[j * 12 + root];
+    return gen_fit;                                     /* not a maqam: a count of 0 (the engine does not ask) */
+}
+
 int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struct gen_params *gp, uint32_t bar,
                   struct gen_out *o, struct gen_pitch_out *po, int task)
 {
@@ -89,6 +100,7 @@ int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struc
 #endif
     P.scale = g->scale < GEN_NKEYS ? g->scale : 0;
     P.root = (uint8_t)((g->root + 9u) % 12u);               /* GEN's root 0 = A, the engine's 0 = C */
+    P.fit = gen_intiqal_fit(P.scale, P.root);
     P.seed = g->tak.seed ^ (g->dum.seed * 0x9e3779b9u) ^ ((uint32_t)ps->pseed * 0x7f4a7c15u);
 #ifdef GEN_PITCH_PROBE
     {   /* the room below this frame: sp - the task's stack base (FreeRTOS pxCurrentTCB 0x2401f2a8, TCB + 0x30 = pxStack) */
@@ -108,27 +120,85 @@ int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struc
     return pk;
 }
 
-/* lane 0 Dum, 1 Tak, 2 Clap; st = step. -1 = this step has no pitch (play the fixed note) */
+/* a degree of scale sc, its tonic moved by shift cents -> the key Allami tunes to it (from C) */
+static int key_of_deg(const struct gen_knobs *g, int sc, int deg, int desc, int shift)
+{
+    int own = g->scale < GEN_NKEYS ? g->scale : 0, root = (int)((g->root + 9u) % 12u), home = gen_home_tonic(own, root);
+    int cents = gen_pitch_cents(sc, deg, desc, home + shift);
+    return tune_key((unsigned)own, (unsigned)root, home, cents, fdiv_(cents + 50, 100));
+}
+
+static int note_at(int lane, int pk, int key, int oct)
+{
+    int m = (lane ? 60 : 36) + oct + 12 * (((pk >> (4 + 4 * lane)) & 15) - 3) + key;
+    return m < 0 ? 0 : m > 127 ? 127 : m;
+}
+
+/* lane 0 Dum, 1 Tak, 2 Clap, GEN_LANE_UP Tak a degree higher; st = step. -1 = this step has no pitch (play the fixed note) */
 int gen_pitch_midi(const struct gen_knobs *g, const struct gen_pitch_out *po, int lane, int st, int pk)
 {
-    int deg, sc = g->scale < GEN_NKEYS ? g->scale : 0, shift = 0, desc = 0, oct = 0, base;
-    int home = gen_home_tonic(sc, (int)((g->root + 9u) % 12u));
+    int deg, sc = g->scale < GEN_NKEYS ? g->scale : 0, shift = 0, desc = 0, oct = 0, up = lane == GEN_LANE_UP;
+    if (up)
+        lane = 1;
     if (lane == 0) {
-        deg = po->dum[st]; base = 36;
+        deg = po->dum[st];
     } else if (lane == 1) {
-        deg = po->tak[st]; base = 60;
+        deg = po->tak[st];
         desc = po->tfl[st] & GEN_TF_DESC; oct = (po->tfl[st] & GEN_TF_OCT) ? 12 : 0;
         if (po->tm_sc[st] >= 0) { sc = po->tm_sc[st]; shift = po->tm_t[st]; }
     } else {
-        deg = po->clap[st]; base = 60;
+        deg = po->clap[st];
         desc = po->cfl[st] & GEN_CF_DESC;
         if (po->cm_sc[st] >= 0) { sc = po->cm_sc[st]; shift = po->cm_t[st]; }
     }
     if (deg == GEN_DEG_NONE)
         return -1;
-    int cents = gen_pitch_cents(sc, deg, desc, home + shift);
-    int m = base + oct + 12 * (((pk >> (4 + 4 * lane)) & 15) - 3) + tune_key((unsigned)(g->scale < GEN_NKEYS ? g->scale : 0), (g->root + 9u) % 12u, home, cents, fdiv_(cents + 50, 100));
-    return m < 0 ? 0 : m > 127 ? 127 : m;
+    return note_at(lane, pk, key_of_deg(g, sc, deg + up, desc, shift), oct);
+}
+
+int gen_pitch_ghost(const struct gen_knobs *g, const struct gen_pitch_out *po, int st, int nx, int pk)
+{
+    int sc = g->scale < GEN_NKEYS ? g->scale : 0, shift = 0;
+    if (po->tak[nx] == GEN_DEG_NONE)
+        return -1;
+    if (po->tm_sc[nx] >= 0) { sc = po->tm_sc[nx]; shift = po->tm_t[nx]; }
+    return note_at(1, pk, key_of_deg(g, sc, po->tak[nx] - (po->gdeg[st] != GEN_GRACE_NONE), po->tfl[nx] & GEN_TF_DESC, shift), 0);
+}
+
+int gen_prev(uint64_t hits, int st, int len)
+{
+    for (int i = 1; i < len; i++) {
+        int q = st - i < 0 ? st - i + len : st - i;
+        if (hits >> q & 1u)
+            return q;
+    }
+    return st;
+}
+
+int gen_next(uint64_t hits, int st, int len)
+{
+    for (int i = 1; i < len; i++) {
+        int q = st + i >= len ? st + i - len : st + i;
+        if (hits >> q & 1u)
+            return i;
+    }
+    return len;
+}
+
+/* 0 = as it was; up to 10 (50 on the screen) it grows to the lane's next hit; from there it lies over the next notes, at 20 (100) for a
+   whole pass: a drone on a pad that sustains. Stock ends at most 32 notes a sequence (the table at seq + 0x70): more would never end, so
+   the overlap is kept to what 20 notes at once give. */
+int32_t gen_length(unsigned len20, int32_t now, int32_t next, int32_t pass, int hits)
+{
+    if (!len20)
+        return now;
+    int32_t full = next > now ? next : now;
+    if (len20 <= 10u)
+        return now + (int32_t)((float)(full - now) * (float)len20 * 0.1f + 0.5f);
+    if (hits > 20)
+        pass = (int32_t)((float)pass * 20.0f / (float)hits);
+    int32_t x = (int32_t)(len20 > 20u ? 10u : len20 - 10u);
+    return pass <= full ? full : full + (int32_t)((float)(pass - full) * (float)(x * x) * 0.01f + 0.5f);
 }
 
 #ifdef GEN_PITCH_PROBE

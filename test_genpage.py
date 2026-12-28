@@ -257,8 +257,74 @@ touch(80, 40, 30268)
 frame(30270)
 check("Merge on the same hits adds nothing (stock's add would have toggled them off)",
       len(evs(0)) == len(ev) and not calls["add"], (len(evs(0)), len(ev), len(calls["add"])))
+# PIT 3d: CHANCE goes into each baked note's PLAY value, so the baked pattern keeps rolling
+PS0 = SDRAM + ((0x56800 + 0x44110 + 0x1800 + 0x2D4 + 7) & ~7)
+_play = {(x["pitch"], x["start"]): x["cond"] or 100 for x in notes}
+e.w32(cells[0] + 0x18 + 4, 0)                        # an empty pattern for this
+_hand = bytes(e.uc.mem_read(HAND(0), 256))
+e.uc.mem_write(PS0 + 15, bytes([50]))                # CHANCE 50
+touch(80, 40, 302681)
+frame(302682)
+_b = [x for x in evs(0) if x["type"] == 1]
+check("CHANCE 50, BAKE: the same notes, each with half its PLAY chance",
+      len(_b) == first and all(x["cond"] == max(1, _play[(x["pitch"], x["start"])] // 2) for x in _b), [(x["pitch"], x["start"], x["cond"]) for x in _b[:4]])
+e.w32(cells[0] + 0x18 + 4, 0)
+e.uc.mem_write(PS0 + 15, bytes([100]))               # CHANCE 0
+touch(80, 40, 302683)
+frame(302684)
+check("... CHANCE 0: BAKE writes nothing", [x for x in evs(0) if x["type"] == 1] == [])
+e.uc.mem_write(PS0 + 15, b"\0")
+
+
+def bake_with(ps, t):
+    e.w32(cells[0] + 0x18 + 4, 0)
+    e.uc.mem_write(PS0, bytes(ps))
+    touch(80, 40, t)
+    frame(t + 1)
+    return sorted((x for x in evs(0) if x["type"] == 1), key=lambda x: (x["start"], x["pitch"]))
+
+
+# PIT 3e: LENGTH and the trills in Bake
+_l = bake_with([0x00] * 11 + [20 << 4 & 0xF0] + [0] * 4, 302685)
+check("LENGTH, BAKE: Tak has only ghost hits here, they stay short", all(x["length"] == 960 for x in _l if x["pitch"] == 38), [x["length"] for x in _l if x["pitch"] == 38][:4])
+_cell = bytes(e.uc.mem_read(CELL0, 36))
+
+
+def tak_mains(cell):
+    """the steps of Tak's own hits (its soft ghost hits are not among them), from the engine itself"""
+    P_, O_ = 0x24077A00, 0x24077A80
+    keep = bytes(e.uc.mem_read(P_, 0x500))
+    e.uc.mem_write(P_, cell[:28] + bytes([cell[28] & 15, cell[29], 8, cell[28] >> 4, 16, 0, 0, 0]))
+    e.call(e.sym["gen_eval"], P_, 0, O_, count=20_000_000)
+    hits = bytes(e.uc.mem_read(O_ + 0x180 + 64, 16))
+    e.uc.mem_write(P_, keep)
+    return [st for st in range(16) if hits[st]]
+
+
+_len, _trill, _t0 = [], [], 302700
+for seed in range(1, 9):
+    c = _cell[:12] + struct.pack("<HHhHI", 420, 200, 0, 350, seed * 7919) + _cell[24:]      # Tak with hits of its own
+    e.uc.mem_write(CELL0, c)
+    m = tak_mains(c)
+    a = bake_with([0] * 11 + [10 << 4] + [0] * 4, _t0)          # LENGTH 50, pitch off
+    for x in a:
+        if x["pitch"] == 38 and x["start"] // 960 in m and x["ratchet"] < 2:
+            st = x["start"] // 960
+            _len.append((x["length"] // 960, next(i for i in range(1, 17) if (st + i) % 16 in m)))
+    n_ = bake_with([1, 60, 0, 50, 0, 0, 0, 50] + [0] * 8, _t0 + 2)           # pitch on
+    t_ = bake_with([1, 60, 0, 50, 0, 100, 0, 50] + [0] * 8, _t0 + 4)         # ... ORNAMENT 100
+    twice = len({(x["pitch"], x["start"], x["chan"]) for x in t_}) != len(t_)
+    _trill.append((len(t_) - len(n_), sum(x["ratchet"] == 3 for x in t_) - sum(x["ratchet"] == 3 for x in n_), twice or any(x["start"] % 960 or x["start"] >= 16 * 960 for x in t_)))
+    _t0 += 6
+check("LENGTH 50, BAKE: each Tak note as long as it is to Tak's next one", len(_len) > 15 and max(b for _a, b in _len) >= 3 and all(a == b for a, b in _len), _len)
+check("ORNAMENT 100, BAKE: trills as a note a step; all on a step, none twice",
+      sum(t[0] > 0 for t in _trill) >= 5 and not any(t[2] for t in _trill), _trill)
+e.uc.mem_write(PS0, bytes(16))
+e.uc.mem_write(CELL0, _cell)
+e.uc.mem_write(HAND(0), _hand)
+e.w32(cells[0] + 0x18 + 4, len(ev))                  # the pattern as it was
 # PITCH 3: PADS output: Bake writes each lane's notes on its own pad (chan 0x100 | pad), pitches unchanged
-PS0 = SDRAM + ((0x56800 + 0x44110 + 0x1800 + 0x2D4 + 7) & ~7)          # cell 0's gen_pset (15 bytes)
+PS0 = SDRAM + ((0x56800 + 0x44110 + 0x1800 + 0x2D4 + 7) & ~7)          # cell 0's gen_pset (16 bytes)
 before_ids = {x["id"] for x in evs(0)}
 e.uc.mem_write(PS0, bytes([0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 3 << 4, 5]))   # PADS: Dum pad 2, Tak pad 4, Clap pad 6
 calls["add"].clear()
@@ -271,7 +337,7 @@ check("... Dum on chan 0x101, Tak 0x103, Clap 0x105, the pitches still 36 / 38 /
       all({36: 0x101, 38: 0x103, 39: 0x105}[x["pitch"]] == x["chan"] for x in new), [(x["pitch"], x["chan"]) for x in new[:4]])
 check("... the roll's own filter still passes them (high byte 1)",
       all((struct.unpack("<I", struct.pack("<BBH", 1, x["cond"], x["chan"]))[0] & _mask) == _want for x in new))
-e.uc.mem_write(PS0, bytes(15))
+e.uc.mem_write(PS0, bytes(16))
 _n = e.r32(cells[0] + 0x18 + 4)                      # take our test notes out again: the checks below count pattern A's
 _hs = [h for h in struct.unpack(f"<{_n}H", bytes(e.uc.mem_read(HAND(0), _n * 2)))
        if e.r32(POOL(0) + h * 0x18 + 12) in before_ids]
@@ -352,8 +418,8 @@ frame(30700)
 g["tap"](0x27, 30800)
 frame(30802)
 # ---- PITCH 3: the PIT / PIT2 tabs and the 3-pads hint, through the page's own touch and knob code ----
-PS_ = lambda: bytes(e.uc.mem_read(PS0, 15))
-e.uc.mem_write(PS0, bytes(15))
+PS_ = lambda: bytes(e.uc.mem_read(PS0, 16))
+e.uc.mem_write(PS0, bytes(16))
 touch(120, 10, 30804)
 check("PIT tab, first look: the knobs start at Stab 60, Evolve 30, Range 50, Lock 50 (all zero = one flat note), pitch still off",
       e.r8(TAB) == 1 and PS_()[1:4] == bytes([60, 30, 50]) and PS_()[7] == 50 and PS_()[0] == 0x40, PS_().hex())
@@ -361,6 +427,24 @@ touch(280, 75, 30806)
 check("...PITCH tapped: on", PS_()[0] & 1 == 1)
 touch(4, 110, 30808)
 check("...a finger at the left end of Stability: 0", PS_()[1] == 0, PS_()[1])
+check("...LOCK 50, CHANCE 100 (nothing taken away)", PS_()[7] == 50 and PS_()[15] == 0, PS_().hex())
+touch(84 + 34, 40, 308081)
+check("...a finger half way up CHANCE: 50", PS_()[15] == 50 and PS_()[7] == 50, (PS_()[15], PS_()[7]))
+knob(1, 3, 308082)
+check("...its knob: + 5 a detent, 65", PS_()[15] == 35, PS_()[15])
+knob(1, 40, 308083)
+check("...and stops at 100", PS_()[15] == 0, PS_()[15])
+LEN_ = lambda: PS_()[11] >> 4 | (PS_()[0] >> 7) << 4
+_f, _o = PS_()[0], PS_()[11]
+touch(164 + 34, 40, 308084)
+check("...a finger half way up LENGTH: 50, nothing else in those bytes moves", LEN_() == 10 and PS_()[0] == _f and PS_()[11] & 15 == _o & 15, PS_().hex())
+knob(2, 7, 308085)
+check("...its knob: 85", LEN_() == 17 and PS_()[0] & 0x7F == _f, LEN_())
+knob(2, 9, 308086)
+check("...stops at 100", LEN_() == 20)
+knob(2, -30, 308087)
+check("...and at 0", LEN_() == 0 and PS_()[0] == _f and PS_()[11] == _o, PS_().hex())
+touch(4, 110, 308088)
 touch(120, 10, 30810)
 check("...the tab again does not put the start values back", PS_()[1] == 0, PS_()[1])
 touch(200, 10, 30812)
@@ -381,7 +465,7 @@ for i, val in enumerate((0, 1, 2, 0)):
     PARAMS[0xB7] = val
     frame(30830 + i)
     check(f"sequence mode {val} (PADS / KEYS / MIDI): the page knows it, for the needs-PADS hint", e.r8(SEQ_MODE) == val, e.r8(SEQ_MODE))
-e.uc.mem_write(PS0, bytes(15))
+e.uc.mem_write(PS0, bytes(16))
 touch(40, 10, 30840)
 frame(30850)
 check("GEN open on sequence 0x00", e.r8(SHOWN) == 1)

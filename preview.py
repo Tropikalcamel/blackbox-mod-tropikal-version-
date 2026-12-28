@@ -480,6 +480,10 @@ if __name__ == "__main__":
             knob(0, 6, 30440)                                 # Wire 30
             knob(1, 5, 30450)
             touch(280, 75, 30455)                             # PITCH On
+            touch(6, 40, 30456)                               # row 2: LOCK 0
+            knob(0, 14, 30457)                                # LOCK 70
+            touch(84 + 44, 40, 30458)                         # CHANCE by finger, 65
+            touch(164 + 34, 40, 30459)                        # LENGTH 50
             shot(f"preview/gen-pit-edited-{tag}.png", theme)
             touch(200, 10, 30500)                             # the PIT2 tab
             shot(f"preview/gen-pit2-default-{tag}.png", theme)

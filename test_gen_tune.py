@@ -104,12 +104,12 @@ for sc in range(106):
                 if abs(got - want - home) > 5:
                     off.append((sc, root, desc, deg, want, key, round(got - want - home)))
         micro += bent
-# Allami's own table gives some notes another size on some roots, a comma (24 cents) lower: Keys plays them so too. Two pairs differ more:
-FAR = {(45, 8), (54, 8)}                              # Awsh and Besendidah on G#
+# Allami's own table gives some notes another size on some roots, a comma (24 cents) lower: Keys plays them so too.
+# (Awsh and Besendidah on G# have notes two keys away from the rounded one: PIT 3b looked one key far and missed them.)
 comma = {o[:2] for o in off if abs(o[6]) <= 24}
 far = {o[:2] for o in off if abs(o[6]) > 24}
 check("GEN's notes on a marked pad: every interval within 5 cents of GEN's own pitch, 106 scales x 12 roots, up and down; "
-      "44 pairs a comma off in Allami's table, 2 more", far == FAR and len(comma - far) <= 45, (len(comma), far))
+      "or a comma off, in 44 pairs, as in Allami's own table", not far and len(comma) <= 44, (len(comma), far))
 check("... quarter tones are really among them, and rounding alone would have missed some keys", micro > 100 and moved > 200, (micro, moved))
 
 # ---- who gets GEN's tuning: only a marked pad, only for a moment, only with Allami ----
@@ -148,7 +148,7 @@ keys(0, 0)
 # ---- which notes mark which pad (gen_tune_note), from the live player, the ratchets and stock's player ----
 sz = 4 + 212 + 24 + 144 + 12 + 20 + 24 + 128 + 256     # struct tune up to gp_ms (the first check below fails if this moves)
 GP_SCALE = TUNE + sz + 64
-PS7 = BLOCK + ((0x56800 + 0x44110 + 0x1800 + 0x2D4 + 7) & ~7) + 7 * 15
+PS7 = BLOCK + ((0x56800 + 0x44110 + 0x1800 + 0x2D4 + 7) & ~7) + 7 * 16
 
 
 def marks():

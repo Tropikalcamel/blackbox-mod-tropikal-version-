@@ -52,6 +52,7 @@ typedef uint32_t (*voice_fn)(const void *pattern_scale, uint32_t pitch);
 #define PAT_SCALE     0x24
 #define PAT_BASE      0x38       /* int64: this pass's loop start */
 #define EV_CHAN       0x100      /* every stock note has chan 256 (bake) */
+#define SEQ_OFFS_N    0x270      /* how many notes wait for their end (ratchet.c) */
 #define SEQ_NOT_MIDI  0x59       /* 0 = MIDI mode (setting 0xb7) */
 #define SEQ_KEYS      0xca9      /* 1 = KEYS mode (setting 0xb8): every note goes to the Play Pad .. */
 #define SEQ_PLAY_PAD  0xcac      /* .. 0 .. 15 (setting 0xb9) */
@@ -179,6 +180,105 @@ static int rolls(uint32_t seed, uint32_t bar, int step, int lane, int prob)
     return (int)(h % 100u) < prob;
 }
 
+/* ---- PIT 3e: Tak's trills ----
+   Two ways, and every trill lies somewhere between them (Roi, 2026-12-28: "coming and going, not static"): straight = quick even plucks right
+   on the note (GEN emulator v52), free = the gimbri emulator's strum (v15, strumStrokes): slow single strokes that speed up and ease off
+   again, small slips in time, a weaker up stroke, a swell. free wanders over 8 bars, with a bit of chance for each trill. */
+typedef float (*exp2_fn)(float x);
+typedef int64_t *(*off2t_fn)(int64_t *out, uint8_t *clock, int32_t offset);
+#define fw_exp2  ((exp2_fn)FN(0x0805f728))
+#define fw_off2t ((off2t_fn)FN(0x08069c44))      /* sample offset -> sequencer time: the tempo */
+#define TRILL_MAX 10
+
+struct trill { int n; int32_t at[TRILL_MAX], gate[TRILL_MAX]; uint8_t vel[TRILL_MAX]; };   /* stroke 0 is the note itself; the odd ones go a degree up */
+
+static float smooth(float x)
+{
+    x = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
+    return x * x * (3.0f - 2.0f * x);
+}
+
+/* -1 .. 1 from the next hash */
+static float rnd1(uint32_t *h)
+{
+    *h = gen_xor32(*h + 0x9e3779b9u);
+    return (float)(*h >> 8 & 0xffffu) * (1.0f / 32768.0f) - 1.0f;
+}
+
+/* hold = ticks to Tak's next note, step = ticks of a step, persec = ticks of a second */
+static void trill_plan(struct trill *q, uint32_t seed, uint32_t bar, int st, int vel, int32_t hold, int32_t step, int32_t persec)
+{
+    uint32_t h = gen_xor32(seed ^ 0x7121u ^ (bar * 0x9e3779b9u) ^ ((uint32_t)(st + 1) * 0x85ebca6bu));
+    unsigned b = bar & 7u;
+    float free_ = (float)(b < 4u ? b : 8u - b) * 0.25f * 0.6f + 0.2f + 0.3f * rnd1(&h);
+    free_ = free_ < 0.0f ? 0.0f : free_ > 1.0f ? 1.0f : free_;
+    int longer = hold >= 3 * step && rnd1(&h) < free_ * 1.4f - 0.5f;
+    float sec = (float)persec, top = sec / (10.0f - 3.5f * free_);          /* the fastest stroke, in ticks */
+    float room = (float)hold * 0.94f, loose = 0.0f, p1 = 0.44f + 0.05f * rnd1(&h), p2 = p1 + 0.3f + 0.03f * rnd1(&h), t = 0.0f;
+    int max = TRILL_MAX;
+    if (longer) {
+        loose = 0.793f * free_ * smooth((room / sec - 0.1f) / 0.7f);
+        for (int i = 0; i < 12 && top * fw_exp2(2.2f * loose) > room * 0.3f; i++)
+            loose *= 0.8f;                              /* room for a trill, not just two notes */
+    } else {
+        float fast = (float)step * 0.183f;                                    /* v52: 3 more plucks within 0.55 step */
+        top = fast + (top - fast) * free_;
+        max = 4;
+    }
+    q->n = 0;
+    while (q->n < max) {
+        int k = q->n;
+        float u = t / room;
+        float c = u < p1 ? 1.0f - smooth(u / p1) : u < p2 ? 0.85f * smooth((u - p1 - 0.06f) / (p2 - p1 - 0.06f))
+                                                : 0.85f - 0.8f * smooth((u - p2) / (1.0f - p2) * 1.2f);     /* 1 slowest, 0 full speed */
+        float T = longer ? top * fw_exp2(2.2f * loose * c) : top;
+        if (k && t >= room - 0.5f * T)
+            break;
+        float x = u > 1.0f ? 1.0f : u;
+        __asm__("vsqrt.f32 %0, %0" : "+t"(x));                  /* bank 2 has no libm */
+        float calm = 1.0f - 4.0f * x * (1.0f - x);
+        float v = longer ? 1.0f - 0.48f * free_ * (calm + (c - calm) * loose) : k ? 0.55f + 0.25f * free_ : 1.0f;
+        if (k & 1)
+            v *= 1.0f - 0.22f * free_;
+        v *= 1.0f + 0.12f * free_ * rnd1(&h);
+        float slip = k ? T * (0.07f + 0.06f * loose) * free_ * rnd1(&h) : 0.0f;
+        int w = (int)((float)vel * v);
+        q->at[k] = (int32_t)(t + slip);
+        q->gate[k] = (int32_t)(T * 1.02f);
+        q->vel[k] = (uint8_t)(w < 1 ? 1 : w > 127 ? 127 : w);
+        t += T;
+        q->n = k + 1;
+    }
+}
+
+/* one later hit into the table all sequences share; full = it is lost */
+static void later(seqmod_state_t *s, uint8_t *seq, uint32_t voice, uint16_t chan, uint8_t vel, int64_t t, int32_t gate)
+{
+    for (int i = 0; i < RATCHET_HITS; i++)
+        if (!s->hit[i].seq) {
+            s->hit[i].voice = voice;
+            s->hit[i].t = t;
+            s->hit[i].gate = gate < 1 ? 1 : gate;
+            s->hit[i].chan = chan;
+            s->hit[i].vel = vel;
+            s->hit[i].seq = seq;
+            s->hits_used++;
+            return;
+        }
+}
+
+/* which steps a lane really plays this bar, after every chance. Tak's soft ghost hits do not count: a note is held through them */
+static uint64_t lane_hits(const struct gen_out *o, const uint8_t *clap_prob, const struct gen_pset *ps, uint32_t seed, uint32_t bar, int lane, int len)
+{
+    const struct gen_lane_o *L = lane == 0 ? &o->dum : &o->tak;
+    uint64_t m = 0;
+    for (int st = 0; st < len; st++)
+        if (lane == 2 ? o->clap[st] : L->hits[st])
+            if (rolls(seed, bar, st, lane, gen_chance(ps, lane == 2 ? clap_prob[st] : L->prob[st])))
+                m |= (uint64_t)1 << st;
+    return m;
+}
+
 /* From seqmod_ratchet_tick (bank 1): win[0] .. win[1] = this segment's window in straight ticks. */
 void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, const int64_t *win)
 {
@@ -236,6 +336,13 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
     float duty = *(const float *)(pat + PAT_DUTY);
     if (!(duty > 0.01f && duty < 1.0f))
         duty = 1.0f;
+    uint64_t hits[3];
+    int total = 0;
+    for (int i = 0; i < 3; i++) {
+        hits[i] = lane_hits(o, pitched ? po->clap_prob : o->clap_prob, ps, i == 1 ? g->tak.seed : g->dum.seed, bar, i, len);
+        for (uint64_t m = hits[i]; m; m &= m - 1u)
+            total++;
+    }
     for (int guard = 0; k < len && guard < GEN_MAX_STEPS; k++, guard++) {
         int64_t at = grid_t(k, unit, n, d);
         if (at >= hi)
@@ -262,10 +369,18 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
             } else {
                 continue;
             }
-            if (!rolls(seed, bar, st, lane, prob))
+            if (!rolls(seed, bar, st, lane, gen_chance(ps, prob)))   /* CHANCE: the same roll, so turning it down only takes hits away */
                 continue;
-            if (pitched && (!padm || lane == 1)) {
-                int m = gen_pitch_midi(g, po, lane, st, pitched);      /* lane 0 Dum, 1 Tak, 2 Clap */
+            int main = lane == 2 || L->hits[st], nx = gen_next(hits[lane], st, len), melody = pitched && (!padm || lane == 1), up = -1;
+            int hold = rat < 2;                         /* LENGTH; repeats stay short, and so does a ghost hit unless it is on the key of the
+                                                           note before: stock cuts that one here, so the ghost hit holds on for it */
+            if (melody) {
+                int m = main ? gen_pitch_midi(g, po, lane, st, pitched)      /* lane 0 Dum, 1 Tak, 2 Clap */
+                             : gen_pitch_ghost(g, po, st, (st + nx) % len, pitched);   /* a soft ghost hit leads into Tak's next note */
+                if (!main && m != gen_pitch_midi(g, po, 1, gen_prev(hits[1], st, len), pitched))
+                    hold = 0;
+                if (lane == 1 && main && (po->tfl[st] & GEN_TF_TRILL) && rat < 2)
+                    up = gen_pitch_midi(g, po, GEN_LANE_UP, st, pitched);
                 if (m >= 0) {
                     if (padm)
                         m = (int)g->tak_note + m - 60;           /* around the Tak note */
@@ -277,9 +392,39 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
                 rat = RATCHET_MAX;
             int32_t whole = (int32_t)(grid_t(k + gate, unit, n, d) - at);       /* gate steps of the ratio grid */
             int32_t gated = (int32_t)((float)whole * duty * (float)gpct / 100.0f + 0.5f);
+            if (!hits[lane])
+                hold = 0;                               /* only ghost hits: nothing to hold on for */
+            int32_t next = (int32_t)(grid_t(k + nx, unit, n, d) - at);
+            if (hold) {                                 /* LENGTH */
+                int32_t g0 = gated;
+                gated = gen_length(ps ? GEN_PSET_LEN(ps) : 0u, g0, next, (int32_t)pass, total);
+                if (gated > next && gated > g0 && *(const volatile uint32_t *)(seq + SEQ_OFFS_N) >= 20u)
+                    gated = next > g0 ? next : g0;      /* many notes held already (stock can end 32): no overlap for this one */
+            }
             uint32_t voice = padm || pitched ? pitch : fw_voice(pat + PAT_SCALE, pitch);   /* pitched: GEN's scale, not the sequence's */
             uint16_t chan = padm ? (uint16_t)(EV_CHAN + GEN_PSET_PAD(ps, lane)) : EV_CHAN;
             gen_tune_note(mem, seq, chan);
+            if (up >= 0) {
+                struct trill q;
+                int64_t t0 = 0, t1 = 0;
+                if (padm)
+                    up = (int)g->tak_note + up - 60;
+                up = up < 0 ? 0 : up > 127 ? 127 : up;
+                fw_off2t(&t0, clock, 0);
+                fw_off2t(&t1, clock, 48000);
+                int32_t step = (int32_t)(grid_t(k + 1, unit, n, d) - at), persec = (int32_t)(t1 - t0);
+                if (persec < step || persec > step * 64)
+                    persec = step * 6;                  /* no tempo to be had: as if 96 BPM */
+                trill_plan(&q, seed, bar, st, vel, next, step, persec);
+                for (int j = 0; j < q.n; j++) {
+                    int32_t end = gated > next ? gated : next, gl = j + 1 < q.n ? q.gate[j] : end - q.at[j];   /* the last one is held as the note would be */
+                    if (j)
+                        later(s, seq, j & 1 ? (uint32_t)up : voice, chan, q.vel[j], base + at + q.at[j], gl);
+                    else
+                        ratchet_play(seq, clock, a3, a5, voice, chan, q.vel[0], base + at, gl < 1 ? 1 : gl);
+                }
+                continue;
+            }
             lane_note(s, seq, clock, a3, a5, voice, chan, (uint8_t)(vel < 1 ? 1 : vel > 127 ? 127 : vel), base + at, gated, whole,
                       (unsigned)rat);
         }

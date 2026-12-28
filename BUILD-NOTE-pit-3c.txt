@@ -1,0 +1,18 @@
+BUILD-NOTE: PIT 3c = PIT 3b + Intiqal only moves to maqamat that fit the home tuning. Tested on the unit as part of PIT 3d.
+Date: 2026-12-23. Tree: E:\bbox mod\BBox-seq-pg, branch seqmod-pitch2 (1fcbbfa + uncommitted). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "PIT 3c".
+
+What changed
+- Intiqal picks only moves whose every note the GEN's own maqam tuning already has (within a comma, 24 cents). So the pad's tuning never has
+  to move, and baked notes are in tune too. Over all maqamat and roots 43 % of the old moves are left. The same seed now gives other moves.
+- 5 of the 972 maqam / root pairs have no move that fits: there Intiqal does nothing.
+- Two pairs tuned right now that were not in PIT 3b: Awsh and Besendidah on G#.
+- Nothing new on the screen or in the project file.
+
+To hear Intiqal: PIT2 Phrase = Clap ends or Call&echo, Follow = Maqam, the GEN on a maqam, some Clap on RHY (phrases end on claps).
+
+Check on the unit (Tools: Tuning = Allami)
+1. GEN on a maqam (Rast C, Bayati D), PITCH On, Phrase Call&echo, Intiqal up to 100: the melody changes colour and comes home, no note sour.
+2. Is there still enough movement, or did it get too tame? (The limit can be loosened.)
+3. BAKE, LIVE off: the baked melody is as in tune as the live one.
+4. Intiqal at 0: as PIT 3b.

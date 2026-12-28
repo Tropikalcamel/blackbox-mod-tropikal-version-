@@ -1,0 +1,23 @@
+BUILD-NOTE: PIT 3e = PIT 3d + LENGTH next to CHANCE, trills, grace notes, ghost notes on the melody. On the unit 2026-12-28, Roi: "all working sounds great".
+Date: 2026-12-28. Tree: E:\bbox mod\BBox-seq-pg, branch seqmod-pitch2 (1fcbbfa + uncommitted). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "PIT 3e".
+
+What changed
+- PIT tab, LENGTH next to CHANCE, for Dum, Tak and Clap, pitch on or off. 0 = as before. 50 = each note holds until the part's next one, at any
+  tempo. Above 50 notes overlap (a pad's Legato / Glide can work with that). 100 = up to a whole pattern: a drone on a sustaining pad.
+  Saved with the GEN. Repeats (ratchets) keep their length.
+- ORNAMENT now plays trills and grace notes. Every trill is somewhere between quick and straight and slow and free; it drifts over 8 bars.
+- PITCH On: Tak's soft ghost hits follow the melody (they all played the TAK NOTE), also with ORNAMENT at 0.
+
+Limits
+- The same key struck again ends the note before it (stock). A drone needs a melody that moves: Stability down, Range up.
+- BAKE: notes start on a step only (stock), so a baked trill is one note a step. Slides come from the pad's Glide (Sample pads).
+- Ornament's small volume changes are still not played.
+
+Check on the unit
+1. Slow tempo, piano pad, LIFE low: LENGTH 0, 25, 50. At 50 no gaps between Tak's notes.
+2. LENGTH 60, the pad's Glide on Legato: do the notes slide into each other?
+3. A sustaining pad (looped), LENGTH 100, low Stability, high Range: a drone. Stop the sequence: does every note end?
+4. ORNAMENT 50 to 100 for 8 bars or more: do the trills come and go, not all alike? Too many?
+5. ORNAMENT 0: the soft notes sit on the melody now.
+6. BAKE at LENGTH 50, LIVE off: same lengths. Save and load: LENGTH is back.

@@ -27,7 +27,7 @@ int pc_run(int stepped) {
     uint32_t bar = (uint32_t)a[17];
     q.stab=a[18]; q.evolve=a[19]; q.range=a[20]; q.grav=a[21]; q.wire=a[22]; q.orn=a[23]; q.intiqal=a[24];
     q.scale=a[25]; q.root=a[26]; q.motif=a[27]; q.phrase=a[28]; q.follow=a[29]; q.rangemode=a[30]; q.gravdir=a[31];
-    q.evomode=a[32]; q.chord_on=a[33]; q.lock=a[34]; q.seed=(uint32_t)a[35];
+    q.evomode=a[32]; q.chord_on=a[33]; q.lock=a[34]; q.seed=(uint32_t)a[35]; q.fit=0;   /* every Intiqal move, as the emulator */
     int L = p.length;
     if (stepped) { es.valid = 0; for (uint32_t b = 0; b <= bar; b++) { gen_eval(&p, b, &o); gen_pitch_eval(&q, &p, b, &o, &po, &es); } }
     else { gen_eval(&p, bar, &o); gen_pitch_eval(&q, &p, bar, &o, &po, 0); }

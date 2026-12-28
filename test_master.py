@@ -95,7 +95,7 @@ e.stub(0x0808C12C, lambda: nums.append((e.arg(1), e.cstr(e.arg(3)), e.cstr(e.r32
 e.w32(STACK, 0)
 e.w32(STACK + 4, 1000)
 e.w32(STACK + 8, 0x080CC3F4)
-e.call("comp_register", 0x24001000, 0xB4, 4, 0x080CC3E8)
+e.call("comp_register", 0x24001000, 0xB4, 4, 0x080CC3E8, count=8_000_000)   # it reads all of bank 2 once: more with every KB there
 check("Master FX registered: list param 0x1db 'Master FX:' [Off, VHS, Prism, TapeScam], xml 'mfx'", lists[1] == (0x1DB, "Master FX:", ["Off", "VHS", "Prism", "TapeScam"], "mfx"), lists)
 check("VHS's seven settings registered (0x1dc..0x1e2)", nums[3:10] == [(0x1DC, "Wow:", "mfxwow"), (0x1DD, "Flutter:", "mfxflutter"), (0x1DE, "Saturate:", "mfxsat"), (0x1DF, "Dropout:", "mfxfail"),
                                                                         (0x1E0, "Noise:", "mfxnoise"), (0x1E1, "Hi Cut:", "mfxhicut"), (0x1E2, "Lo Cut:", "mfxlocut")], nums)

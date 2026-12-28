@@ -586,8 +586,8 @@ int tune_key(unsigned scale, unsigned root_key, int tonic, int want, int key)
     if (!at || !table_read(at, c, 24))
         return key;
     int home = tonic + 50 >= 0 ? (tonic + 50) / 100 : -((-tonic - 50 + 99) / 100), best = key, err = 1 << 30;
-    for (int i = 0; i < 4; i++) {                       /* the key itself (it wins a tie), one below, one above; first the tonic's own shift */
-        int k = i == 0 ? home : i == 1 ? key : i == 2 ? key - 1 : key + 1;
+    for (int i = 0; i < 6; i++) {                       /* first the tonic's own shift; then the key itself (it wins a tie), 1 and 2 keys around it */
+        int k = i == 0 ? home : key + (i & 1 ? i / 2 : -(i / 2));
         int pc = ((k % 12) + 12) % 12, at_c = k * 100 + c[pc] - (pc - (int)root_key) * 100;
         if (i == 0) {
             want += at_c - tonic;

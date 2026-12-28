@@ -12,7 +12,7 @@
  * so the last project's knobs do not stay on.
  *
  * Attribute names: dd/ds/dr/dp/dx = Dum density/spread/rotation/Drive/seed, td/ts/tr/tp/tx = Tak (tp = Life),
- * p0 .. pf = the pitch / pads settings (struct gen_pset, one raw byte 0..255 each, in order; written only when any is non-zero; missing = 0 = off),
+ * p0 .. pf = the pitch / pads / chance settings (struct gen_pset, one raw byte 0..255 each, in order; written only when any is non-zero; missing = 0 = off),
  * gr grid, cm clap macro, cp coupling, dy dyn, gp grouping, dn/tn/cn bake notes, lv live bits (GEN 1e: 0..3, bit 0 LIVE; written when non-zero; missing = 0). Meter and length come from Ratio and Step Count at bake.
  */
 #include <stdint.h>

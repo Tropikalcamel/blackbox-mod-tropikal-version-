@@ -67,12 +67,23 @@ struct gen_pset {
     uint8_t oct[2];                /* PITCH 3: octave offsets, signed nibbles -3..+3: oct[0] = Dum | Tak << 4, oct[1] = Clap (bits 4-7 spare) */
     uint8_t pseed;                 /* PITCH 3: the pitch's own seed (0 = none; Reseed pitch changes it) */
     uint8_t pad[2];                /* PADS output: the pad (0..7 = pad 1..8) of each destination, nibbles: pad[0] = Dum | Tak << 4, pad[1] = Clap */
+    uint8_t thin;                  /* PIT 3d, the CHANCE fader: 100 - chance (0 = every hit plays, so an older file does) */
 };
-_Static_assert(sizeof(struct gen_pset) == 15, "gen_pset packing");
-#define GEN_PSET_BYTES   (GEN_ALL * 15u)
+_Static_assert(sizeof(struct gen_pset) == 16, "gen_pset packing");
+#define GEN_PSET_BYTES   (GEN_ALL * 16u)
 #define GEN_PSET_PAD(ps, e)  (((ps)->pad[(e) >> 1] >> (((e) & 1) * 4)) & 7u)   /* destination 0 Dum, 1 Tak (the pitched one), 2 Clap */
 #define GEN_PSET_PAD_SET(ps, e, v) ((ps)->pad[(e) >> 1] = (uint8_t)(((ps)->pad[(e) >> 1] & ~(15u << (((e) & 1) * 4))) | (((unsigned)(v) & 7u) << (((e) & 1) * 4))))
 _Static_assert(GEN_PSET_OFFSET + GEN_PSET_BYTES <= 0x56800u + 0x44110u + 0x2000u, "the settings stay inside keystrip.c's 0x2000 block");
+/* PIT 3e, the LENGTH fader, 0 .. 20 (x 5 on the screen), in spare bits: oct[1] bits 4-7 the low four, flags bit 7 the fifth */
+#define GEN_PSET_LEN(ps)       ((unsigned)((ps)->oct[1] >> 4) | (((ps)->flags & 0x80u) >> 3))
+#define GEN_PSET_LEN_SET(ps, v) ((ps)->oct[1] = (uint8_t)(((ps)->oct[1] & 15u) | (((unsigned)(v) & 15u) << 4)), \
+                                 (ps)->flags = (uint8_t)(((ps)->flags & 0x7fu) | (((unsigned)(v) & 16u) << 3)))
+/* a hit's own chance (percent) with the whole GEN's CHANCE on top; 0 = it never plays. Live and Bake, pitch on or off */
+static inline int gen_chance(const struct gen_pset *ps, int prob)
+{
+    int c = ps ? 100 - (int)ps->thin : 100, p = prob * c / 100;
+    return c >= 100 ? prob : c <= 0 || prob <= 0 ? 0 : p < 1 ? 1 : p;
+}
 /* lane 0 Dum, 1 Tak, 2 Clap: octave offset -3..+3 (0 = the engine's own base: Dum C2, Tak and Clap C4) */
 #define GEN_PSET_OCT(ps, l)  ((int)(((ps)->oct[(l) >> 1] >> (((l) & 1) * 4)) & 15u) - ((((ps)->oct[(l) >> 1] >> (((l) & 1) * 4)) & 8u) ? 16 : 0))
 #define GEN_PSET_OCT_SET(ps, l, v) ((ps)->oct[(l) >> 1] = (uint8_t)(((ps)->oct[(l) >> 1] & ~(15u << (((l) & 1) * 4))) | (((unsigned)(v) & 15u) << (((l) & 1) * 4))))

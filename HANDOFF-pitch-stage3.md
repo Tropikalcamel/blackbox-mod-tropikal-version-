@@ -36,9 +36,12 @@ Pitch works, the algorithms are "tuned quite okay". It needs more testing. Then:
    offer the mode switch there (stock clears the notes on KEYS <-> PADS, so never switch silently).
    The melody on the TAK PAD works too (Roi tested, 2026-12-23: "very balanced"). Stock's real note-on run in the emulator agrees. By disassembly:
    a Sample pad pitches by note - root (0x0805A734 -> 0x08058548); a Slicer only picks the slice, note - 36, clamped to the last (0x08065E9C).
-2. **Pads 1 .. 16, not 1 .. 8.** The nibbles hold 0 .. 15: change the 7u masks in gen.h, the slider and clamps in genpage2.c, the tests.
-3. **CHANCE fader after LOCK on PIT** (row 2, second slot): one chance for the whole engine, to thin a busy pattern quickly. Needs a byte in
-   gen_pset (80 B of the 120 left) or a spare one; append it at the end, so saved files stay readable. Live and Bake.
+2. **Pads 1 .. 16 and a clear "needs PADS" message: BUILT, not packaged** (named PIT 3f in the tree, 2026-12-28, on top of PIT 3e). OUTPUT tapped to 3 pads on a
+   KEYS / MIDI sequence shows a 3 s box, and the button stays orange with "needs PADS". Fast suites pass, full check not run, pictures sent to Roi.
+   Uncommitted: the commit of PIT 3e does not have it.
+3. **CHANCE fader after LOCK on PIT: BUILT in PIT 3d** (2026-12-28, `E:\bbox mod\flash-pit-3d`, with 3c in it; ok on the unit).
+   gen_pset.thin = 100 - chance (0 = all, so old files are unchanged), byte 16, saved as pf. gen_chance() in gen.h scales each hit's own chance;
+   live uses the same roll (turning it down only removes hits), Bake writes it as the note's PLAY value. The keys tail has 40 B left.
 4. **Range does not reach the higher octave.** Found by reading (not yet proven by a test):
    - the range is centred on the tonic: at 100 it is 7 degrees down and 7 up, so never more than one octave above it (gen_pitch.c span / lo / hi);
    - with Evolve on, a bigger range never re-spreads the melody (see 6).
@@ -58,10 +61,29 @@ Pitch works, the algorithms are "tuned quite okay". It needs more testing. Then:
      is handled within those 20 ms. If a GEN pad sounds in the Keys scale now and then, raise TUNE_MARK_MS.
    - tune_ratio's four callers all have the pad's engine object in r4 (disassembly only for 0x08065472 / 0x080657FE, thunk tune_ratio_b).
    - Found by test_gen_tune.py: rounding a quarter tone to the nearest key took the wrong key in 235 of 1,272 scale / root pairs (PIT 2b, 3a too).
-     tune_key now takes the key Allami tunes to the pitch. Left: 44 pairs a comma (24 cents) off in Allami's own table (Keys plays them so too), and
-     Awsh and Besendidah on G# further off (ALLAMI.BIN data, not looked into).
+     tune_key now takes the key Allami tunes to the pitch. Left: 44 pairs a comma (24 cents) off in Allami's own table (Keys plays them so too).
+     (Awsh and Besendidah on G# needed a look two keys away: right since PIT 3c.)
    - Pitched live notes skip the sequence's own Scale snap (pattern + 0x24); baked notes still pass it.
-   - Not covered: Intiqal's changed scales keep the home tuning (that needs C, cents per note).
+
+8. **Intiqal stays in the home tuning: BUILT as PIT 3c** (Roi, 2026-12-23: "remove from the algo the ones that does not fit", instead of moving the
+   tuning). `E:\bbox mod\flash-pit-3c`, BUILD-NOTE-pit-3c.txt, ok on the unit.
+   - gen_intiqal_fit.py works out, per home maqam and root, which moves have only notes the home Allami table has (FIT = 25 cents), and writes
+     src/gen_intiqal_fit.c (30 KB, bank 2). Run it again when gen_keys.c or ALLAMI.BIN changes; test_gen_intiqal.py fails until then.
+   - gen_pitch_params.fit points at the home's entry; 0 = every move, which the emulator golden files use, so they still match 896 of 896.
+   - 43 % of the moves are left; 5 of 972 homes have none. Looser or stricter: FIT.
+
+9. **Ornament, trills and LENGTH: BUILT as PIT 3e** (2026-12-28, `E:\bbox mod\flash-pit-3e`, BUILD-NOTE-pit-3e.txt). On the unit, Roi, 2026-12-28: "all working sounds great", committed.
+   PIT 3d on the unit before it: all working, save ok, Intiqal "working well" (3b had more of a Taksim character, "but its good").
+   - Roi's choices: trills between quick / straight and slow / free (his gimbri emulator's strumStrokes, preview B), "coming and going, not static". LENGTH is only a
+     note length ("this is a MIDI tool"): sliding comes from the pad's Glide / Legato; LIFE stays as it is; the far end may be a drone.
+   - LENGTH: 0 .. 20 (x 5) in spare bits, oct[1] bits 4-7 + flags bit 7 (GEN_PSET_LEN). gen_length(): 10 = to the lane's next hit, 20 = a whole pass, the
+     overlap kept to about 20 notes at once because stock can end only 32 a sequence (table at seq + 0x70). Live looks at the hits that really play (every
+     chance rolled); round the bar's end it takes this bar's first hit. A ghost hit on the held note's key holds on (stock cuts the note there).
+   - Trills: genlive.c trill_plan (calculated, no table), strokes 2 .. n go into the shared hit table (32). Not on a note that has a ratchet (the emulator
+     alternated ratchets: not built, Roi told). Bake: a note a step, stock starts stored notes on a step only in Step Mode (0x0805D244).
+   - Graces: gen_pitch_ghost. Tak's ghost hits had no pitch before and played the TAK NOTE. Ornament's small velocity changes (hits[]) are still unused.
+   - Sound files: ORN_DUMP=x.json python3 test_gen_orn.py, then research/pitchA/previews/live_wav.py with a numpy Python.
+10. Later, Roi's words: "Follow mode can also expand the range" - for discussion, nothing decided.
 
 ## Open from before
 - Trills, slides, grace notes, Legato, Decay, octave chance: not built. Then step B (cents).
