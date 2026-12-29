@@ -1,6 +1,6 @@
 # HANDOFF - GEN pitch, stage 3 (2026-12-23)
 
-Worktree `E:\bbox mod\BBox-seq-pg`, branch `seqmod-pitch2`, last commit 9f935b5 (stage 2, local). Stage 3 is the commit after it.
+Worktree `E:\bbox mod\BBox-seq-pg`, branch `seqmod-pitch2`, stage 2 is 9f935b5, stage 3 is 7629e6e (PIT 3a) to 173342d (PIT 3f), all pushed. DONE: works on the unit.
 Unit test build: PIT 3a, `E:\bbox mod\flash-pit-3a`, note in BUILD-NOTE-pit-3a.txt. On the unit 2026-12-23: pitch works; the 3 pads output works on a PADS-mode sequence.
 A rebuild of this commit's sources gives the flashed bank 2 file byte for byte.
 
@@ -23,7 +23,7 @@ A rebuild of this commit's sources gives the flashed bank 2 file byte for byte.
 - Note-on 0x0805CEF4: at 0x0805CF1A, (chan & 0x1e0) == 0x100 -> pad table 0x240150F0[chan & 0xff]. Then seq + 0xca9 != 0 -> table[seq + 0xcac].
 - Engine sequence settings (switch at 0x0805EBDA, index = setting - 0x45): 0xb7 Mode -> seq + 0x59 = (mode != MIDI); 0xb8 -> + 0xca9;
   0xb9 Play Pad -> + 0xcac. The app sends 0xb8 = (mode == KEYS) at 0x08098636. So 3 pads needs PADS mode; the page shows a hint.
-- Not yet copied into ADDRESSES.md.
+- Copied into `E:\bbox mod\ADDRESSES.md`, section 17.
 
 ## Traps
 - `struct x = {0}` in bank 2 makes gcc call memset in bank 1 (test_bank2.py catches it). Use a static const or a byte loop.
@@ -79,7 +79,4 @@ Pitch works, the algorithms are "tuned quite okay". It needs more testing. Then:
      alternated ratchets: not built, Roi told). Bake: a note a step, stock starts stored notes on a step only in Step Mode (0x0805D244).
    - Graces: gen_pitch_ghost. Tak's ghost hits had no pitch before and played the TAK NOTE. Ornament's small velocity changes (hits[]) are still unused.
    - Sound files: ORN_DUMP=x.json python3 test_gen_orn.py, then research/pitchA/previews/live_wav.py with a numpy Python.
-10. Later, Roi's words: "Follow mode can also expand the range" - for discussion, nothing decided.
-
-## Open from before
-- Trills, slides, grace notes, Legato, Decay, octave chance: not built. Then step B (cents).
+10. Follow mode: moved to a thread of its own (Roi, 2026-12-29). Start from HANDOFF-GEN-follow.md; the small things still open in GEN pitch are listed there too.
