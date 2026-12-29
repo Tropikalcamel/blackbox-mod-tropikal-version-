@@ -66,18 +66,22 @@ struct gen_pset {
     uint8_t mode;                  /* bits 0-1 motif, 2-3 phrase, 4-5 rangemode, 6-7 evomode */
     uint8_t oct[2];                /* PITCH 3: octave offsets, signed nibbles -3..+3: oct[0] = Dum | Tak << 4, oct[1] = Clap (bits 4-7 spare) */
     uint8_t pseed;                 /* PITCH 3: the pitch's own seed (0 = none; Reseed pitch changes it) */
-    uint8_t pad[2];                /* PADS output: the pad (0..7 = pad 1..8) of each destination, nibbles: pad[0] = Dum | Tak << 4, pad[1] = Clap */
+    uint8_t pad[2];                /* PADS output: the pad (0..15 = pad 1..16) of each destination, nibbles: pad[0] = Dum | Tak << 4, pad[1] = Clap; pad[1] bit 4 = Range mode 5 */
     uint8_t thin;                  /* PIT 3d, the CHANCE fader: 100 - chance (0 = every hit plays, so an older file does) */
 };
 _Static_assert(sizeof(struct gen_pset) == 16, "gen_pset packing");
 #define GEN_PSET_BYTES   (GEN_ALL * 16u)
-#define GEN_PSET_PAD(ps, e)  (((ps)->pad[(e) >> 1] >> (((e) & 1) * 4)) & 7u)   /* destination 0 Dum, 1 Tak (the pitched one), 2 Clap */
-#define GEN_PSET_PAD_SET(ps, e, v) ((ps)->pad[(e) >> 1] = (uint8_t)(((ps)->pad[(e) >> 1] & ~(15u << (((e) & 1) * 4))) | (((unsigned)(v) & 7u) << (((e) & 1) * 4))))
+#define GEN_PSET_PAD(ps, e)  (((ps)->pad[(e) >> 1] >> (((e) & 1) * 4)) & 15u)   /* 0..15 = pad 1..16; destination 0 Dum, 1 Tak (the pitched one), 2 Clap */
+#define GEN_PSET_PAD_SET(ps, e, v) ((ps)->pad[(e) >> 1] = (uint8_t)(((ps)->pad[(e) >> 1] & ~(15u << (((e) & 1) * 4))) | (((unsigned)(v) & 15u) << (((e) & 1) * 4))))
 _Static_assert(GEN_PSET_OFFSET + GEN_PSET_BYTES <= 0x56800u + 0x44110u + 0x2000u, "the settings stay inside keystrip.c's 0x2000 block");
 /* PIT 3e, the LENGTH fader, 0 .. 20 (x 5 on the screen), in spare bits: oct[1] bits 4-7 the low four, flags bit 7 the fifth */
 #define GEN_PSET_LEN(ps)       ((unsigned)((ps)->oct[1] >> 4) | (((ps)->flags & 0x80u) >> 3))
 #define GEN_PSET_LEN_SET(ps, v) ((ps)->oct[1] = (uint8_t)(((ps)->oct[1] & 15u) | (((unsigned)(v) & 15u) << 4)), \
                                  (ps)->flags = (uint8_t)(((ps)->flags & 0x7fu) | (((unsigned)(v) & 16u) << 3)))
+/* Range mode as the button counts it, 0 .. 4: Width, Split, Leap, Arch, Jumps. mode bits 4-5 hold 0 .. 3; Jumps is 3 + pad[1] bit 4 */
+#define GEN_PSET_RNG(ps)        ((((ps)->mode >> 4) & 3u) + ((((ps)->mode >> 4) & 3u) == 3u ? ((unsigned)(ps)->pad[1] >> 4 & 1u) : 0u))
+#define GEN_PSET_RNG_SET(ps, v) ((ps)->mode = (uint8_t)(((ps)->mode & ~0x30u) | (((v) > 3 ? 3u : (unsigned)(v)) << 4)), \
+                                 (ps)->pad[1] = (uint8_t)(((ps)->pad[1] & ~0x10u) | ((v) > 3 ? 0x10u : 0u)))
 /* a hit's own chance (percent) with the whole GEN's CHANCE on top; 0 = it never plays. Live and Bake, pitch on or off */
 static inline int gen_chance(const struct gen_pset *ps, int prob)
 {

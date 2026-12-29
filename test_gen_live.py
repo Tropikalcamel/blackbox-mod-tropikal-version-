@@ -476,6 +476,15 @@ check("... Dum, Tak and Clap all lose some", {v for b in range(8) for _t, v, _x 
 e.uc.mem_write(PS7, bytes(16))
 put(0, 1, 2, K)
 
+# ---- PIT 3f: pads 1 .. 16 ----
+put(0, 1, 2, K2)
+pattern()
+e.uc.mem_write(PS7, bytes([0x20] + [0] * 12 + [8 | 15 << 4, 11, 0]))          # Dum pad 9, Tak pad 16, Clap pad 12
+run(pass_of(16, 1, 1))
+check("pads over 8: Dum 9, Tak 16, Clap 12", {p[0]: c for p, c in zip(played, played_chan)} == {36: 0x108, 38: 0x10F, 39: 0x10B}, set(played_chan))
+e.uc.mem_write(PS7, bytes(16))
+put(0, 1, 2, K)
+
 # ---- save / load of the live bits is in test_gen_save.py ----
 print(f"{fails} failure(s)")
 sys.exit(1 if fails else 0)

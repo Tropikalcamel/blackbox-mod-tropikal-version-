@@ -94,7 +94,7 @@ enum { C_BAR = 1, C_BG = 2, C_TEXT = 3, C_ORANGE = 4, C_BLUE = 5, C_DIM = 9, C_C
 #define POP_BOT(n) (110 - POP_H(n) / 2)
 #define POP_Y(n, i) (POP_BOT(n) + POP_H(n) - (i + 2) * POP_ROW - 4)   /* row i's bottom (title on top) */
 enum { POP_NONE, POP_CPL, POP_GRP, POP_ND };
-enum { FLASH_NONE, FLASH_SCALE, FLASH_ROOT, FLASH_BAKE };
+enum { FLASH_NONE, FLASH_SCALE, FLASH_ROOT, FLASH_BAKE, FLASH_PADS };
 #define GEN_LEFT_OPEN 2                                      /* bit 1 of gen_knobs.used: the roll was left with this GEN page up */
 #define FLASH_MS  1500                                       /* as stock's one-line setting box: up while it turns */
 
@@ -229,7 +229,7 @@ static int su_kind(int padm, int row)
 {
     return !padm ? (row ? SK_SEED : SK_NOTE) : row == 0 ? SK_PAD : row == 1 ? SK_NOTE : SK_SEED;
 }
-static void pads_toggle(struct gen_pset *ps);
+static void output_tap(struct gen_page *pg, struct gen_pset *ps);
 static struct gen_pset *pset_of(const struct gen_page *pg);
 static void pit_turn(struct gen_page *pg, int col, int steps);                 /* the PIT and PIT2 tabs (below draw_setup) */
 static void pit_fader(struct gen_page *pg, int row, int col, int x);
@@ -269,10 +269,10 @@ static void knob_turn(struct gen_page *pg, struct gen_knobs *g, int col, int ste
         int padm = ps && (ps->flags & GEN_PSET_PADS), kind = su_kind(padm, row);
         if (kind == SK_PAD) {
             int v = (int)GEN_PSET_PAD(ps, col) + steps;
-            GEN_PSET_PAD_SET(ps, col, v < 0 ? 0 : v > 7 ? 7 : v);
+            GEN_PSET_PAD_SET(ps, col, v < 0 ? 0 : v > 15 ? 15 : v);
         } else if (kind == SK_SEED && col == 2) {
             if (ps && steps)
-                pads_toggle(ps);
+                output_tap(pg, ps);
         } else if (kind == SK_NOTE && col < 3) {
             uint8_t *np = nv[col];
             int v = *np + steps;
@@ -521,10 +521,17 @@ static int su_hit(const struct gen_page *pg, int y)      /* the row at y, or -1 
 static void pads_toggle(struct gen_pset *ps)         /* PADS output on / off; the first time the engines get pads 1 .. 4 */
 {
     ps->flags ^= GEN_PSET_PADS;
-    if ((ps->flags & GEN_PSET_PADS) && !ps->pad[0] && !ps->pad[1]) {
+    if ((ps->flags & GEN_PSET_PADS) && !ps->pad[0] && !(ps->pad[1] & 15u)) {
         for (int e = 0; e < 4; e++)
             GEN_PSET_PAD_SET(ps, e, e);
     }
+}
+
+static void output_tap(struct gen_page *pg, struct gen_pset *ps)
+{
+    pads_toggle(ps);
+    pg->flash = (ps->flags & GEN_PSET_PADS) && pg->seq_mode ? FLASH_PADS : FLASH_NONE;
+    pg->flash_ms = strip_now();
 }
 
 static void draw_setup(struct gen_page *pg, struct gen_knobs *g, void *cv)
@@ -571,12 +578,7 @@ static void draw_setup(struct gen_page *pg, struct gen_knobs *g, void *cv)
             for (int i = 0; i < 3; i++) {
                 int pd = (int)GEN_PSET_PAD(ps, i);
                 num(t, pd + 1);
-                slider(i * 80, y, pl[i], t, pd, 7, pc_[i], cv);
-            }
-            if (pg->seq_mode) {                         /* stock takes the pad from the note only in PADS mode (0x0805cf1a) */
-                static const char *const md[3] = {"", "KEYS seq", "MIDI seq"};
-                small(md[pg->seq_mode % 3], 244, y + 20, C_ORANGE, cv);
-                small("needs PADS", 244, y + 8, C_ORANGE, cv);
+                slider(i * 80, y, pl[i], t, pd, 15, pc_[i], cv);
             }
         } else if (kind == SK_NOTE) {                   /* the note a hit plays (a Slicer pad: its slice) */
             const uint8_t *nv4[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
@@ -592,7 +594,13 @@ static void draw_setup(struct gen_page *pg, struct gen_knobs *g, void *cv)
             slider(0, y, "DUM SEED", t, (int)(g->dum.seed % 1000u), 999, C_TEAL, cv);
             num(t, (int)(g->tak.seed % 1000u));
             slider(80, y, "TAK SEED", t, (int)(g->tak.seed % 1000u), 999, C_YELLOW, cv);
-            button2(164, y + 4, 72, 28, "OUTPUT", padm ? "3 pads" : "1 pad", cv);
+            if (padm && pg->seq_mode) {                 /* stock takes the pad from the note only in PADS mode (0x0805cf1a) */
+                box(164, y + 4, 72, 28, C_ORANGE, cv);
+                small("3 pads", 182, y + 19, C_BG, cv);
+                small("needs PADS", 170, y + 9, C_BG, cv);
+            } else {
+                button2(164, y + 4, 72, 28, "OUTPUT", padm ? "3 pads" : "1 pad", cv);
+            }
         }
     }
     if (pg->row < (padm ? 3 : 2))
@@ -615,7 +623,7 @@ static struct gen_pset *pset_of(const struct gen_page *pg)
 
 static const char *const pit_names[2][4] = {{"STABILITY", "EVOLVE", "RANGE", "GRAVITY"}, {"WIRE", "ORNAMENT", "INTIQAL", ""}};
 static const char *const evo_names[3] = {"1 Mutate", "2 Select", "3 vs Seed"};
-static const char *const rng_names[3] = {"1 Width", "2 Split", "3 Leap"};
+static const char *const rng_names[5] = {"1 Width", "2 Split", "3 Leap", "4 Arch", "5 Jumps"};
 static const char *const dir_names[3] = {"Down", "Off", "Up"};
 static const char *const mot_names[3] = {"1 Seeded", "2 Root+5th", "3 Dyn roll"};
 static const char *const phr_names[3] = {"Off", "Clap ends", "Call&echo"};
@@ -752,7 +760,7 @@ static void draw_pit2(struct gen_page *pg, void *cv)
             const char *v = "";
             int on = 0;
             if (r == 0)
-                v = c == 0 ? evo_names[((ps->mode >> 6) & 3) % 3] : c == 1 ? rng_names[((ps->mode >> 4) & 3) % 3] : c == 2 ? dir_names[(GEN_PSET_GDIR(ps->flags) + 1) % 3] : mot_names[(ps->mode & 3) % 3];
+                v = c == 0 ? evo_names[((ps->mode >> 6) & 3) % 3] : c == 1 ? rng_names[GEN_PSET_RNG(ps)] : c == 2 ? dir_names[(GEN_PSET_GDIR(ps->flags) + 1) % 3] : mot_names[(ps->mode & 3) % 3];
             else if (r == 1 && c == 0)
                 v = phr_names[((ps->mode >> 2) & 3) % 3];
             else if (r == 1 && c == 1) {
@@ -783,8 +791,8 @@ static void pit2_step(struct gen_page *pg, struct gen_pset *ps, struct gen_knobs
         v = (((ps->mode >> 6) & 3) + steps % 3 + 3) % 3;
         ps->mode = (uint8_t)((ps->mode & ~0xc0u) | ((unsigned)v << 6));
     } else if (row == 0 && col == 1) {
-        v = (((ps->mode >> 4) & 3) + steps % 3 + 3) % 3;
-        ps->mode = (uint8_t)((ps->mode & ~0x30u) | ((unsigned)v << 4));
+        v = ((int)GEN_PSET_RNG(ps) + steps % 5 + 5) % 5;
+        GEN_PSET_RNG_SET(ps, v);
     } else if (row == 0 && col == 2) {
         v = (GEN_PSET_GDIR(ps->flags) + 1 + steps % 3 + 3) % 3;
         GEN_PSET_GDIR_SET(ps, v - 1);
@@ -949,6 +957,11 @@ tabs:;
         *p = 0;
         box(20, 62, 280, 40, C_BAR, cv);
         big(s, 160, 74, C_TEXT, cv);
+    } else if (pg->flash == FLASH_PADS) {               /* OUTPUT set to 3 pads on a sequence that cannot */
+        box(14, 52, 292, 62, C_ORANGE, cv);
+        box(16, 54, 288, 58, C_BAR, cv);
+        big("3 pads needs PADS mode", 160, 88, C_TEXT, cv);
+        small(pg->seq_mode == 1 ? "This sequence is in KEYS mode: all play one pad" : "This sequence is in MIDI mode: no pad plays", pg->seq_mode == 1 ? 19 : 31, 64, C_TEXT, cv);
     } else if (pg->flash) {                             /* stock's one-line box: "Scale: Hijaz Kar" / "Root: C" */
         char s[40], *p = s;
         const char *k = pg->flash == FLASH_SCALE ? "Scale: " : "Root: ";
@@ -1278,7 +1291,7 @@ static void fader_at(struct gen_page *pg, struct gen_knobs *g, int row, int col,
         struct gen_pset *ps = pset_of(pg);
         int padm = ps && (ps->flags & GEN_PSET_PADS), kind = su_kind(padm, row);
         if (kind == SK_PAD) {
-            GEN_PSET_PAD_SET(ps, col, (f * 7 + 34) / 68);
+            GEN_PSET_PAD_SET(ps, col, (f * 15 + 34) / 68);
         } else if (kind == SK_NOTE && col < 3) {
             uint8_t *nv[3] = {&g->dum_note, &g->tak_note, &g->clp_note};
             *nv[col] = (uint8_t)((f * 127 + 34) / 68);
@@ -1364,7 +1377,7 @@ static void gp_down(uint8_t *w, const int32_t *pt)
                     fader_at(pg, g, r, c, x);
                 } else if (x < 240) {
                     if (ps)
-                        pads_toggle(ps);                /* OUTPUT: 1 pad / 4 pads */
+                        output_tap(pg, ps);             /* OUTPUT: 1 pad / 3 pads */
                 }
             } else if (x < 240) {
                 pg->drag = (uint8_t)(2 + r * 4 + c);
@@ -1542,7 +1555,7 @@ void gen_tick_b2(uint8_t *mem, uint8_t *view)
     if (!pg->shown)
         return;
     follow(pg, view);
-    if (pg->flash && now - pg->flash_ms > FLASH_MS) {
+    if (pg->flash && now - pg->flash_ms > (pg->flash == FLASH_PADS ? 2u * FLASH_MS : FLASH_MS)) {
         pg->flash = FLASH_NONE;
         pg->dirty = 1;
     }

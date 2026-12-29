@@ -1,0 +1,18 @@
+BUILD-NOTE: PIT 3f = PIT 3e + a melody that climbs (Range modes 4 Arch, 5 Jumps), 3 pads on pads 1 to 16. On the unit 2026-12-29, Roi: "all tested all working great".
+Date: 2026-12-28. Tree: E:\bbox mod\BBox-seq-pg, branch seqmod-pitch2 (3ebe38d + uncommitted). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "PIT 3f".
+
+What changed
+- PIT2, Range mode: 1 Width, 2 Split and 3 Leap as before. 4 Arch: over 4 bars the melody climbs and comes home, a new height and peak each time.
+  5 Jumps: half bars go up an octave. RANGE on PIT sets how high (Arch) or how often (Jumps); 0 = stays home. Older projects keep their mode.
+- SETUP, OUTPUT 3 pads: DUM / TAK / CLP PAD reach pads 1 to 16.
+- OUTPUT set to 3 pads on a KEYS or MIDI sequence: a message says it needs PADS mode, and the button stays orange until it is.
+
+Check on the unit
+1. PITCH On, Range mode 4 Arch, RANGE 100, 8 bars or more: it climbs and comes home. RANGE 50: about half as high.
+2. The same with STABILITY at 20 and at 95: is the difference clear now?
+3. 5 Jumps at RANGE 50 and 100.
+4. 4 Arch with Tak octave +1: does it get too high for your pad?
+5. A PADS sequence, 3 pads, one of them on pad 9 to 16.
+6. A KEYS sequence, OUTPUT to 3 pads: the message.
+7. BAKE takes the first bar only, so of an arch it writes just the start. Save and load keeps the mode.

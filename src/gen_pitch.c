@@ -337,6 +337,27 @@ static void eval_pitch(const struct gen_pitch_params *P, int dyn, const struct g
             for (int s = 0; s < len; s++) { if (tak[s] != PN) tak[s] = cur.tak[s]; if (dum[s] != PN) dum[s] = cur.dum[s]; }
         }
     }
+    /* ---- Range modes 3 and 4: the melody really climbs (Roi 2026-12-28) ----
+       The walk above starts at the tonic every bar and goes a step at a time: Range only gives it room it never reaches. Here Tak is
+       lifted as a whole, after Evolve and before the phrases, so their ends and answers belong to it and come home. Range = how far. */
+    if (rm >= 3) {
+        const uint32_t cyc = bar >> 2;                               /* an arch lasts 4 bars, each with a top and a height of its own */
+        const int reach = P->range * ((3 * N + 1) >> 1) / 1000;       /* at most an octave and a half */
+        const int height = 700 + (int)(sh(seed ^ 0x5E71u, cyc) % 301), peak = 450 + (int)(sh(seed ^ 0x5E72u, cyc) % 301);
+        for (int s = 0; s < len; s++) if (tak[s] != PN) {
+            int off, d;
+            if (rm == 3) {
+                int x = (int)((bar & 3u) * 250u + (uint32_t)(s * 250 / len));
+                off = (x < peak ? x * 1000 / peak : (1000 - x) * 1000 / (1000 - peak)) * reach / 1000 * height / 1000;
+            } else {
+                off = (int)(sh(seed ^ 0x5E73u, bar * 2u + (uint32_t)(s * 2 / len)) % 1000) < P->range * 6 / 10 ? N : 0;   /* half a bar, an octave up */
+            }
+            d = tak[s] + off;
+            if (rm == 3 && off && (int)(sh(seed ^ 0x5E74u, (uint32_t)s + 64 * bar) % 1000) < P->stab) d = p_snap_chord(d, -N, 2 * N, N, TH, FI);
+            tak[s] = (int8_t)d;
+        }
+    }
+
     /* ---- phrases ---- */
     uint8_t ts[GEN_MAX_STEPS], pa[GEN_MAX_STEPS + 1], pn[GEN_MAX_STEPS + 1];
     int nts = 0, nph = 0;

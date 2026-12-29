@@ -1,0 +1,36 @@
+--- src/gen_pitch.c	2026-12-23 21:42:16.979033100 +0100
++++ "C:\\Users\\rocky\\AppData\\Local\\Temp/pgx/src/gen_pitch.c"	2026-12-28 20:52:02.602064800 +0100
+@@ -205,7 +205,8 @@
+     const uint32_t seed = P->seed;
+     const struct gen_scale *SCI = &GEN_KEYS[P->scale];
+     const int N = SCI->n1, FI = SCI->fi, TH = SCI->th;
+-    const int span = 1 + (P->range * 2 * N / 1000);
++    const int way = P->range > 2000 ? 2 : P->range > 1000 ? 1 : 0, rg = way == 2 ? (P->range - 2000) * 2 : way ? P->range - 1000 : P->range;
++    const int span = 1 + (rg * 2 * N / 1000);
+     const int lo = -(span >> 1), hi = lo + span - 1;
+     const int rm = P->rangemode;
+     const int dumLo = lo, dumHi = rm == 1 ? 0 : hi, takLo = rm == 1 ? 0 : lo, takHi = hi;
+@@ -337,6 +338,23 @@
+             for (int s = 0; s < len; s++) { if (tak[s] != PN) tak[s] = cur.tak[s]; if (dum[s] != PN) dum[s] = cur.dum[s]; }
+         }
+     }
++    if (way) {
++        const uint32_t cyc = bar >> 2; const int R = rg * (N + 4) / 1000;                    /* way 1: up to an octave and a half */
++        const int top = 700 + (int)(sh(seed ^ 0x5E71u, cyc) % 301), peak = 450 + (int)(sh(seed ^ 0x5E72u, cyc) % 301);
++        for (int s = 0; s < len; s++) if (tak[s] != PN) {
++            int off;
++            if (way == 1) {
++                int x = (int)(((bar & 3u) * (uint32_t)len + (uint32_t)s) * 1000u / (4u * (uint32_t)len));
++                off = (x < peak ? x * 1000 / peak : (1000 - x) * 1000 / (1000 - peak)) * R / 1000 * top / 1000;
++            } else {
++                uint32_t h = sh(seed ^ 0x5E73u, bar * 2u + (uint32_t)(s * 2 / len));
++                off = (int)(h % 1000) < rg * 6 / 10 ? N : 0;
++            }
++            int d = tak[s] + off;
++            if (way == 1 && off && (int)(sh(seed ^ 0x5E74u, s + 64 * bar) % 1000) < P->stab) d = p_snap_chord(d, -N, 2 * N, N, TH, FI);
++            tak[s] = d;
++        }
++    }
+     /* ---- phrases ---- */
+     uint8_t ts[GEN_MAX_STEPS], pa[GEN_MAX_STEPS + 1], pn[GEN_MAX_STEPS + 1];
+     int nts = 0, nph = 0;

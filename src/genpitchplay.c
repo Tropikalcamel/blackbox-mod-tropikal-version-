@@ -94,7 +94,7 @@ int gen_pitch_run(uint8_t *mem, int cell, const struct gen_knobs *g, const struc
     P.stab = (uint16_t)(ps->stab * 10u); P.evolve = (uint16_t)(ps->evolve * 10u); P.range = (uint16_t)(ps->range * 10u);
     P.wire = (uint16_t)(ps->wire * 10u); P.orn = (uint16_t)(ps->orn * 10u); P.intiqal = (uint16_t)(ps->intiqal * 10u);
     P.grav = (int16_t)(ps->grav * 10); P.lock = ps->lock;
-    P.motif = ps->mode & 3u; P.phrase = (ps->mode >> 2) & 3u; P.rangemode = (ps->mode >> 4) & 3u; P.evomode = (ps->mode >> 6) & 3u;
+    P.motif = ps->mode & 3u; P.phrase = (ps->mode >> 2) & 3u; P.rangemode = (uint8_t)GEN_PSET_RNG(ps); P.evomode = (ps->mode >> 6) & 3u;
     P.chord_on = (ps->flags & GEN_PSET_CHORD) ? 1 : 0; P.follow = (ps->flags & GEN_PSET_SCALE) ? 1 : 0;
     P.gravdir = (int8_t)GEN_PSET_GDIR(ps->flags);
 #endif

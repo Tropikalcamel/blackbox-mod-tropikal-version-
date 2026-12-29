@@ -23,7 +23,8 @@ struct gen_pitch_params {
     int16_t  grav;                                      /* -1000..1000 */
     uint8_t  lock;                                      /* 0..100, chord ring: 100 = frozen */
     uint8_t  scale, root, motif, phrase;                /* scale 0..105 (Keys list), root 0..11, motif 0..2, phrase 0..2 */
-    uint8_t  rangemode, evomode, chord_on, follow;      /* follow 0 = Maqam (Intiqal allowed), 1 = Scale */
+    uint8_t  rangemode, evomode, chord_on, follow;      /* rangemode 0 width, 1 split, 2 leap (the emulator's); 3 arch, 4 octave jumps (Roi 2026-12-28) */
+                                                             /* follow 0 = Maqam (Intiqal allowed), 1 = Scale */
     int8_t   gravdir;                                   /* -1 desc, 0 off, +1 asc */
     uint32_t seed;
     const uint8_t *fit;                                 /* the Intiqal moves allowed: count (uint16), one bit a move (gen_intiqal_fit.c); 0 = all, as the emulator */

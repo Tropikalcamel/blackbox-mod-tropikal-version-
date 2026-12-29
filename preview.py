@@ -457,12 +457,16 @@ if __name__ == "__main__":
             touch(6, 130, 30320)                              # the pad row picked (finger at the track start: pad 1)
             knob(1, 0, 30322)
             knob(1, 1, 30330)                                 # Tak pad 2
-            knob(2, 4, 30332)                                 # Clp pad 7
+            knob(2, 9, 30332)                                 # Clp pad 12
             touch(6, 95, 30350)                               # the note row picked
             knob(0, 12, 30360)                                # Dum note C-1 -> C0 .. as a Slicer slice
             shot(f"preview/gen-setup-3pads-{tag}.png", theme)
-            PARAMS[0xB7] = 1                                  # a KEYS sequence: the hint
-            frame(30380)
+            PARAMS[0xB7] = 1                                  # a KEYS sequence
+            touch(200, 60, 30380)                             # OUTPUT: 1 pad, and 3 pads again: the message
+            touch(200, 95, 30390)
+            shot(f"preview/gen-setup-3pads-keys-message-{tag}.png", theme)
+            for t in range(30490, 33600, 100):
+                frame(t)
             shot(f"preview/gen-setup-3pads-keys-{tag}.png", theme)
             sys.exit(0)
         if os.environ.get("PIT"):                             # the PIT and PIT2 tabs (genpage2.c draw_pit, draw_pit2)
@@ -499,6 +503,8 @@ if __name__ == "__main__":
             touch(40, 110, 30580)
             knob(2, 2, 30585)                                 # Direction Up
             knob(3, 1, 30590)                                 # Motif next
+            for t in (30591, 30592, 30593):                   # Range mode: 4 Arch
+                touch(120, 110, t)
             shot(f"preview/gen-pit2-edited-{tag}.png", theme)
             sys.exit(0)
         knob(0, 25, 30300)                                    # Dum Dens 50 -> 75

@@ -453,6 +453,11 @@ for i in range(4):
     dirs.append(PS_()[0] >> 3 & 3)
     touch(200, 110, 30814 + i)
 check("PIT2: Direction starts Off; taps go Up, Down, Off", dirs == [0, 1, 2, 0], dirs)
+rng = []
+for i in range(6):
+    rng.append((PS_()[9] >> 4 & 3, PS_()[14] >> 4))
+    touch(120, 110, 30818)
+check("...Range mode taps: Width, Split, Leap, Arch, Jumps, Width; the Clap pad beside it stays", rng == [(0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (0, 0)] and PS_()[14] & 15 == 0, rng)
 octs = []
 for i in range(8):
     touch(280, 75, 30820 + i)
@@ -465,8 +470,26 @@ for i, val in enumerate((0, 1, 2, 0)):
     PARAMS[0xB7] = val
     frame(30830 + i)
     check(f"sequence mode {val} (PADS / KEYS / MIDI): the page knows it, for the needs-PADS hint", e.r8(SEQ_MODE) == val, e.r8(SEQ_MODE))
+# PIT 3f: 3 pads: pads 1 .. 16, and the message when the sequence is not in PADS mode
+FLASH_ = PG + 13 * 4 + 4 + 4 + 4 + 4 + 4 + 5 + 6            # gen_page.flash
 e.uc.mem_write(PS0, bytes(16))
-touch(40, 10, 30840)
+touch(280, 10, 30834)
+touch(200, 95, 30835)                                # OUTPUT: 3 pads, in PADS mode
+PAD_ = lambda: (PS_()[13] & 15, PS_()[13] >> 4, PS_()[14] & 15)
+check("OUTPUT: 3 pads, pads 1 2 3, no message in PADS mode", PS_()[0] & 0x20 and PAD_() == (0, 1, 2) and e.r8(FLASH_) == 0, (PS_().hex(), e.r8(FLASH_)))
+touch(4 + 68, 130, 30836)
+check("...a finger at the right end: pad 16", PAD_() == (15, 1, 2), PAD_())
+knob(1, 20, 30837)
+knob(2, 6, 30838)
+check("...the knobs: pad 16 at most, pad 9", PAD_() == (15, 15, 8), PAD_())
+touch(200, 60, 30839)                                # OUTPUT back to 1 pad (the seeds row sits lower now)
+PARAMS[0xB7] = 1                                     # KEYS
+frame(30840)
+touch(200, 95, 30841)
+check("...a KEYS sequence: the message comes up", PS_()[0] & 0x20 and e.r8(FLASH_) == 4, e.r8(FLASH_))
+PARAMS[0xB7] = 0
+e.uc.mem_write(PS0, bytes(16))
+touch(40, 10, 30842)
 frame(30850)
 check("GEN open on sequence 0x00", e.r8(SHOWN) == 1)
 frame(32000)                                         # a gap: the roll was left and entered again

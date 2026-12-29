@@ -36,24 +36,20 @@ Pitch works, the algorithms are "tuned quite okay". It needs more testing. Then:
    offer the mode switch there (stock clears the notes on KEYS <-> PADS, so never switch silently).
    The melody on the TAK PAD works too (Roi tested, 2026-12-23: "very balanced"). Stock's real note-on run in the emulator agrees. By disassembly:
    a Sample pad pitches by note - root (0x0805A734 -> 0x08058548); a Slicer only picks the slice, note - 36, clamped to the last (0x08065E9C).
-2. **Pads 1 .. 16 and a clear "needs PADS" message: BUILT, not packaged** (named PIT 3f in the tree, 2026-12-28, on top of PIT 3e). OUTPUT tapped to 3 pads on a
-   KEYS / MIDI sequence shows a 3 s box, and the button stays orange with "needs PADS". Fast suites pass, full check not run, pictures sent to Roi.
-   Uncommitted: the commit of PIT 3e does not have it.
+2. **Pads 1 .. 16 and a clear "needs PADS" message: BUILT, in PIT 3f** (2026-12-28). OUTPUT tapped to 3 pads on a
+   KEYS / MIDI sequence shows a 3 s box, and the button stays orange with "needs PADS". Pictures sent to Roi.
 3. **CHANCE fader after LOCK on PIT: BUILT in PIT 3d** (2026-12-28, `E:\bbox mod\flash-pit-3d`, with 3c in it; ok on the unit).
    gen_pset.thin = 100 - chance (0 = all, so old files are unchanged), byte 16, saved as pf. gen_chance() in gen.h scales each hit's own chance;
    live uses the same roll (turning it down only removes hits), Bake writes it as the note's PLAY value. The keys tail has 40 B left.
-4. **Range does not reach the higher octave.** Found by reading (not yet proven by a test):
-   - the range is centred on the tonic: at 100 it is 7 degrees down and 7 up, so never more than one octave above it (gen_pitch.c span / lo / hi);
-   - with Evolve on, a bigger range never re-spreads the melody (see 6).
-5. **The Dum / Tak / Clap octaves feel separate from Evolve and Stability.** True: gen_pitch_midi adds them after the engine has finished, so
-   the engine never sees them. Options for Roi: leave as a transpose, or feed them into the engine's low / high limits.
-6. **Stability is hardly felt** (Roi wants to test more). Found by reading:
-   - while Evolve > 0, last bar's evolved notes replace the fresh ones, and that memory is reset only by seed, scale, root, Evolve mode and
-     length (the `key` in gen_pitch_eval). Turning Stability, Range, Motif or Gravity changes only the small mutations, not the melody;
-   - the curve is flat at the top: the chance of a chord or neighbour note is already 84 % at 60 and 100 % at 100.
-   Quick check on the unit: set Evolve to 0 and turn Stability and Range. If they are clear there, the memory is the cause.
-   Changing this departs from emulator v52 (golden files): show Roi options first, his ear decides.
-
+4. - 6. **Range, the lane octaves, Stability: BUILT as PIT 3f** (2026-12-28, `E:\bbox mod\flash-pit-3f`, BUILD-NOTE-pit-3f.txt, with item 2 in it;
+   on the unit 2026-12-29, Roi: "all tested all working great"). Roi, after the sound files: "lets do three, keep this files in the documentation" -> docs/sounds/range (README there), read as all three
+   ways with a switch.
+   - The cause (the first guess here, Evolve's memory, was wrong): Tak's melody starts at the tonic every bar and walks a step at a time, so Range only
+     widened limits it never reached: 40 GENs at Range 100, highest note 0.5 degree above the tonic on average, 1.9 different notes a bar.
+   - Range mode 4 Arch and 5 Jumps (gen_pitch.c, rangemode 3 and 4): Tak is lifted after Evolve and before the phrases. The emulator's modes 0 .. 2 are
+     untouched, the golden files still match. Stored: mode bits 4-5 = 3, pad[1] bit 4 = Jumps (GEN_PSET_RNG). Clap copies Tak, Dum stays low.
+   - test_gen_range.py measures the climb. The octave steppers stay a transpose after the engine.
+   - Bake writes bar 0 only, so an arch is baked as its first quarter. Not solved, told to Roi.
 7. **Allami from GEN's own scale: BUILT as PIT 3b** (Roi chose B, a tuning per pad, 2026-12-23: "two pads wont play at the same time").
    `E:\bbox mod\flash-pit-3b`, note in BUILD-NOTE-pit-3b.txt. On the unit, Roi's ear, 2026-12-23: "sounds good".
    - Each pitched GEN note (live, its ratchets, baked through stock's player) marks its pad with the GEN's scale and root (genlive.c gen_tune_note ->

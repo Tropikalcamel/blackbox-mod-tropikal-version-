@@ -40,3 +40,4 @@ test_gen_pitch.py
 test_gen_tune.py
 test_gen_intiqal.py
 test_gen_orn.py
+test_gen_range.py
