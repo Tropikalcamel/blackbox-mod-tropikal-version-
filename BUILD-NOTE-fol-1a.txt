@@ -1,4 +1,4 @@
-BUILD-NOTE: FOL 1a = PIT 3f + the Mode Matrix menus for GEN Follow, saved with the project. Not yet tested on the unit.
+BUILD-NOTE: FOL 1a = PIT 3f + the Mode Matrix menus for GEN Follow, saved with the project. Tested on the unit by Roi 2026-12-29: "all is working".
 Date: 2026-12-29. Tree: E:\bbox mod\BBox-seq-follow, branch seqmod-follow (70b5a8e + uncommitted). PC build, GCC 15.2.1, normal build.
 Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "FOL 1a".
 
