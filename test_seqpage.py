@@ -44,6 +44,8 @@ GUI, VIEW = 0x24100000, 0x24100000 + 0x2A040
 ID = 0x7F0                                            # All, x2, Half, Rand
 P_HOLD, P_ROLE = 0x165, 0x163
 P_MSEQ, P_MPAT, P_CIRCLE = 0x181, 0x182, 0x183         # SEQ 0i: the master and the circle, Seq 1's
+GUIDE, CALL, ANCHOR = 0x15B, 0x15F, 0x160              # GEN Follow: Main reuses the last three role-row ids (Guide, Call+Answer, Anchor)
+MAIN_IDS = [GUIDE, P_MSEQ, P_MPAT, P_CIRCLE, CALL, ANCHOR]     # Main's rows, in order
 PAT_AT, BTN_AT, BOX_AT = 5821, 756, 936              # SEQ 0k: the matrix's pattern, its pattern button and pop-up
 PAT_ID, PICK_ID, BOX_ID = 0x7F4, 0x7F5, 0x7F9         # the button, its items A .. D, the pop-up (stock's menu)
 ROWS = [0x14E, 0x14F, 0x150, 0x151, 0x152, 0x153, 0x154, 0x155, 0x156, 0x157, 0x158, 0x159, 0x15A, 0x15B, 0x15F, 0x160]
@@ -219,16 +221,16 @@ e.stub(0x08093E9C, lambda: e.uc.reg_write(UC_ARM_REG_R0, setting(e.arg(0), e.arg
 e.stub(0x080A5038, lambda: rows.append((e.arg(1), e.arg(2))))
 e.stub(0x08098D40, lambda: rows.append("stock"))
 e.call(e.sym["sp_rows"], APP, VIEW + 0x34, MSG, 0)
-check("its rows, tab Main: Master Seq / Master Pat / Circle (Seq 1's)",
-      rows == [(P_MSEQ, 7), (P_MPAT, 2), (P_CIRCLE, 1)], rows)
+check("its rows, tab Main: Guide, Master Seq / Master Pat / Circle (Seq 1's), Call+Answer, Anchor (the new ones 0: RAM only)",
+      rows == [(GUIDE, 0), (P_MSEQ, 7), (P_MPAT, 2), (P_CIRCLE, 1), (CALL, 0), (ANCHOR, 0)], rows)
 rows.clear()
 e.call(e.sym["sp_rows"], APP, VIEW + 0x34, MSG, 1)
 check("... tab Follow: Seq 1 .. Seq 16, each its sequence's role", rows == [(ROWS[i], roles[i]) for i in range(16)], rows)
 e.uc.mem_write(SP + PAT_AT, bytes([1]))
 rows.clear()
 e.call(e.sym["sp_rows"], APP, VIEW + 0x34, MSG, 0)
-check("the matrix on pattern B: Main's rows from Seq 1's pattern B store", rows == [(P_MSEQ, 12), (P_MPAT, 3), (P_CIRCLE, 2)],
-      rows)
+check("the matrix on pattern B: Main's rows from Seq 1's pattern B store",
+      rows == [(GUIDE, 0), (P_MSEQ, 12), (P_MPAT, 3), (P_CIRCLE, 2), (CALL, 0), (ANCHOR, 0)], rows)
 rows.clear()
 e.call(e.sym["sp_rows"], APP, VIEW + 0x34, MSG, 1)
 check("... Follow's from each sequence's pattern B store", rows == [(ROWS[i], (roles[i] + 1) % 13) for i in range(16)], rows)
@@ -326,10 +328,10 @@ posted = []
 e.stub(0x080AED14, lambda: posted.append(bytes(e.uc.mem_read(e.arg(1), 0x18))))
 open_list(True)
 note(0xD4)
-check("the matrix shown: two tabs, Main and Follow, Main lit (stock would light the pattern's, A .. D)",
-      tabs() == (0, ["Main", "Follow"], [1, 0]), tabs())
+check("the matrix shown: four tabs, Main, Follow, Link and Indep, Main lit (stock would light the pattern's, A .. D)",
+      tabs() == (0, ["Main", "Follow", "Link", "Indep"], [1, 0, 0, 0]), tabs())
 note(0x66, cell=0x100)
-check("... its rows (stock's refresh): Main's three", rows == [P_MSEQ, P_MPAT, P_CIRCLE], [hex(r) for r in rows])
+check("... its rows (stock's refresh): Main's six", rows == MAIN_IDS, [hex(r) for r in rows])
 e.stub(0x0809BBF8, value=1)
 INFO = 0x24079800
 BAR = GUI + 0x280 + 0x3C                         # the root's title bar, built by its own constructor
@@ -354,7 +356,7 @@ check("bottom-right knob (index 3): stock's (the row's value, as the pads' Inser
       tabs()[0] == 0 and rows == [], tabs())
 note(0x66, cell=0x111)
 check("Seq 6's settings changed (0x66, cell 0x111): the rows redrawn (stock's only for its own cell, Seq 1's: a role "
-      "turned on Follow never showed, the knob looked dead)", rows == [P_MSEQ, P_MPAT, P_CIRCLE], [hex(r) for r in rows])
+      "turned on Follow never showed, the knob looked dead)", rows == MAIN_IDS, [hex(r) for r in rows])
 note(0x66, cell=0x205)
 check("... another kind of cell's (0x205): not", rows == [])
 B, BOX = SP + BTN_AT, SP + BOX_AT
@@ -421,7 +423,7 @@ check("C tapped in the pop-up: stock's menu passes the item's release up (as the
       up == (1, []), up)
 check("... the button reads C and is out, pattern C's rows (Main's), nothing posted",
       e.cstr(B + 0x65) == "C" and hidden(BOX) and not lit(B)
-      and rows == [P_MSEQ, P_MPAT, P_CIRCLE] and posted == [] and e.r8(SP + PAT_AT) == 2,
+      and rows == MAIN_IDS and posted == [] and e.r8(SP + PAT_AT) == 2,
       (e.cstr(B + 0x65), hidden(BOX), rows, posted))
 r0 = lambda: e.uc.reg_read(UC_ARM_REG_R0)
 e.call(e.sym["sp_pattern"])
@@ -442,7 +444,7 @@ check("... Seq 16's: cell 0x133", got == [(0x6E, 0x080CFBA4, 0x133, P_ROLE, 12, 
 got = turn(ROWS[0], 1, 0x3D)
 check("... a number row's 0x3d the same: Seq 1's (cell 0x100)", got == [(0x6E, 0x080CFBA4, 0x100, P_ROLE, 1, 0)], got)
 tap(0)
-check("Main tapped: Main", tabs()[0] == 0 and rows == [P_MSEQ, P_MPAT, P_CIRCLE])
+check("Main tapped: Main", tabs()[0] == 0 and rows == MAIN_IDS)
 got = turn(P_MSEQ, 12)
 check("Main's Master Seq turned (0x3c): stock's, 0x6e on Seq 1's cell (seqmod_ui_set puts it in the matrix's pattern)",
       got == [(0x6E, 0x080CFBA4, 0x100, P_MSEQ, 12, 0)], got)
@@ -450,7 +452,7 @@ tap(1)
 open_list(True)
 note(0xD4)
 e.call(e.sym["sp_pattern"])
-check("opened again: back on Main, on A", tabs() == (0, ["Main", "Follow"], [1, 0]) and e.cstr(B + 0x65) == "A"
+check("opened again: back on Main, on A", tabs() == (0, ["Main", "Follow", "Link", "Indep"], [1, 0, 0, 0]) and e.cstr(B + 0x65) == "A"
       and r0() == 0, tabs())
 open_list(False)
 e.stub(0x08098D40, value=1)                          # stock's rows for a sequence (the app's stores: not here)

@@ -47,7 +47,7 @@ def _boot_init(self, image, *a, **k):
 emu.Emu.__init__ = _boot_init
 
 PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
-if PAGE not in ("keys", "roll", "gen", "drum", "mut", "matrix"):
+if PAGE not in ("keys", "roll", "gen", "drum", "mut", "matrix", "follow"):
     sys.exit("--page keys | roll | gen | drum | mut")
 
 
@@ -93,7 +93,7 @@ data = img[DATA_SRC - 0x08040000: DATA_SRC - 0x08040000 + DATA_LEN]
 TITLE = GUI + 0x280 + 0x3C + 0x13C
 e.uc.mem_write(TITLE + 0x31, TITLE_TEXT.encode() + bytes(1))
 
-if PAGE == "matrix":
+if PAGE in ("matrix", "follow"):
     # the parameter registry, as the app's init builds it (FUN_0808c158, bl @0x08097814, seqmod_register inside)
     REG_CTX = struct.unpack_from("<I", img, 0x08097820 - 0x08040000)[0]
     e.call(0x0808C158, REG_CTX, count=200_000_000)
@@ -785,6 +785,87 @@ if __name__ == "__main__":
             bad = sum(1 for c in inside if c != box)
             print(f"GTE box edges: {len(inside) - bad} of {len(inside)} in the box's colour")
             sys.exit(1 if bad else 0)
+        sys.exit(0)
+    if PAGE == "follow":
+        # GEN Follow, the Mode Matrix's four tabs (seqpage2.c): preview/follow/<tab>-<theme>.png, and sheet.png (the pictures at native
+        # size, two columns, captioned, 16 colours or fewer). The values the new rows hold are RAM only: set here as a knob sets them
+        # (msg 0x3c / 0x3d up through the list's handler), then the tab tapped again to redraw. "Stabs" is a stored role (index 1):
+        # the setting read (FUN_08093e9c) is stubbed to give Seq 1 .. 5 roles 1 .. 5, as test_seqpage.py does.
+        os.makedirs("preview/follow", exist_ok=True)
+        out = lambda n: f"preview/follow/{n}-{tag}.png"
+        caps = []
+        def cap(n, caption):
+            shot(out(n), theme)
+            caps.append((caption, screen(theme)))
+        turn = lambda param, v, kind=0x3C: (e.uc.mem_write(g["MSG"], struct.pack("<HHIHHiii", kind, 0, 0x080CFBA4, 0, 0, v, param, 0)),
+                                           e.call(g["LMSG"], g["VIEW"], g["MSG"], count=50_000_000))
+        ROWS = [0x14E, 0x14F, 0x150, 0x151, 0x152, 0x153, 0x154, 0x155, 0x156, 0x157, 0x158, 0x159, 0x15A, 0x15B, 0x15F, 0x160]
+        scroll = lambda k: [g["note"](0x32, 0, 400) for _ in range(k)]
+        cap("main", "Main")
+        g["tap"](1)
+        cap("follow", "Follow")
+        def role():                                   # seq n's store (app + 0x1c00 + row * 0x370 + col * 0xb0): role n + 1 for Seq 1 .. 5
+            a = e.arg(0) - 0x24020088 - 0x1C00
+            seq = (a // 0x370) * 4 + (a % 0x370) // 0xB0
+            e.uc.reg_write(UC_ARM_REG_R0, seq + 1 if e.arg(1) == 0x163 and seq < 5 else 0)
+        from unicorn.arm_const import UC_ARM_REG_R0
+        e.stub(0x08093E9C, role)
+        g["tap"](1)
+        cap("follow-stabs", "Follow, stored roles (Seq 1 Stabs)")
+        e.stubs.pop(0x08093E9C, None)
+        for i, r in enumerate((13, 14, 15, 16, 17, 18, 19)):          # Shadow .. Ghost on Seq 1 .. 7
+            turn(ROWS[i], r)
+        g["tap"](1)
+        cap("follow-newroles", "Follow, new roles")
+        g["tap"](2)
+        for i, v in ((1, 1), (2, 1), (3, 2), (9, 16)):                # Seq 2 -> Seq 1, ...
+            turn(ROWS[i], v)
+        g["tap"](2)
+        cap("link", "Link")
+        g["tap"](3)
+        for i, v in ((0, 0), (1, 40), (2, 100), (3, 75)):
+            turn(ROWS[i], v, 0x3D)
+        g["tap"](3)
+        cap("indep", "Indep")
+        g["tap"](1)
+        scroll(6)
+        cap("follow-scrolled", "Follow, scrolled")
+        g["tap"](0)
+        scroll(4)
+        cap("main-scrolled", "Main, scrolled")
+        # the contact sheet
+        order = ["Main", "Main, scrolled", "Follow", "Follow, stored roles (Seq 1 Stabs)", "Follow, new roles", "Follow, scrolled", "Link", "Indep"]
+        bg, fg = colours(theme)[2], colours(theme)[3]
+        def caption(text):
+            band = [[bg] * W for _ in range(12)]
+            for k, ch in enumerate(text):
+                for r in range(8):
+                    bits = STOCK_FONT[(ord(ch) - 32) * 8 + r]
+                    for c in range(6):
+                        if bits & (0x80 >> c) and 4 + k * 6 + c < W:
+                            band[2 + r][4 + k * 6 + c] = fg
+            return band
+        cells = [caption(t) + dict(caps)[t] for t in order]
+        rows2 = [stack(cells[k:k + 2], gap=4, horizontal=True, fill=bytes([0, 0, 0])) for k in range(0, 8, 2)]
+        pic = stack(rows2, gap=4, fill=bytes([0, 0, 0]))
+        pal = sorted({px for row in pic for px in row})
+        if len(pal) > 16:
+            sys.exit(f"the sheet has {len(pal)} colours: more than 16")
+        idx = {c: n for n, c in enumerate(pal)}
+        h, w = len(pic), len(pic[0])
+        best = None
+        for filt in (0, 1):                           # none / Sub
+            raw = b""
+            for row in pic:
+                v = bytes(idx[px] for px in row)
+                raw += bytes([filt]) + (v if filt == 0 else bytes([v[0]]) + bytes((v[k] - v[k - 1]) & 255 for k in range(1, len(v))))
+            z = zlib.compress(raw, 9)
+            best = z if best is None or len(z) < len(best) else best
+        png = (bytes([0x89]) + b"PNG" + bytes([13, 10, 26, 10])
+               + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0))
+               + chunk(b"PLTE", b"".join(pal)) + chunk(b"IDAT", best) + chunk(b"IEND", b""))
+        open("preview/follow/sheet.png", "wb").write(png)
+        print("wrote preview/follow/sheet.png", w, "x", h, len(png), "bytes,", len(pal), "colours")
         sys.exit(0)
     shot(f"preview/matrix-main-{tag}.png", theme)
     g["press"]()

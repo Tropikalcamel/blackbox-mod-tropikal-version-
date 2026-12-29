@@ -35,8 +35,23 @@
  * row. The title bar (FUN_0809bbf8, bl @0x080ab7b2, every frame) reads "Mode Matrix", centred on the screen.
  * The press is the app task's (the hardware button, bl set_screen @0x080a3292); the list is the GUI task's: one byte
  * (want) passes between them.
+ *
+ * GEN Follow (the Mode Matrix grows): four tabs, Main / Follow / Link / Indep (7 characters a label).
+ *   Main    Guide (Scale / Master / Maqam), Master Seq, Master Pat, Circle, Call+Answer (Off / On), Anchor (Off / Pad 1 .. 16)
+ *   Follow  Seq 1 .. 16, a role: the 13 stored ones (Stabs, once Chords) and 7 new ones at the end (Shadow, Harmony,
+ *           Counter, Fill, Ostinato, Sub, Ghost), 20 in all
+ *   Link    Seq 1 .. 16, None or Seq 1 .. 16
+ *   Indep   Seq 1 .. 16, 0 .. 100
+ * No new setting ids: the rows are the 16 role rows' ids (display aliases, never stored), rewritten in stock's parameter
+ * registry (*0x2401f4fc, 28 bytes an id) as the tab changes: type, names + count or range, and for the three Main reuses
+ * (the last three, Seq 14 .. 16's ids) the label too. Every tab change starts from stock's entries again, and so does
+ * leaving the matrix (test_follow_menu.py compares all 28 bytes).
+ * The values are follow.h's block (SDRAM, saved in a <follow> element, follow.c), per pattern A .. D as the matrix shows;
+ * a role 13 .. 19 is held there and the sequence's stored role (P_ROLE) is set to 0, so an older build shows None. Nothing
+ * reads them yet: no sound, no follower.
  */
 #include "seqpage.h"
+#include "follow.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -77,7 +92,14 @@ typedef void (*view_fn)(uint8_t *view);
 #define SEQ_CELLS      0x1c00u                    /* a sequence's layer 0 store: app + 0x1c00 + row x 0x370 + col x 0xb0 */
 #define P_HOLD         0x165                      /* seqmod.c */
 #define P_ROLE         0x163
-#define ROLES          13
+#define ROLES          13                         /* the stored roles (seqmod.c's P_ROLE list) */
+#define ROLES_ALL      20                         /* shown on Follow: ROLES + 7 new ones */
+#define LINKS          (FOLLOW_LINK_MAX + 1)      /* None, Seq 1 .. 16 */
+#define ANCHORS        (FOLLOW_ANCHOR_MAX + 1)    /* Off, Pad 1 .. 16 */
+#define REGISTRY       (*(uint8_t *volatile *)0x2401f4fcu)   /* FUN_0808c0a8: 28 bytes an id; label + 4, names + 8, count + 0xc */
+#define REG_BYTES      28u
+#define REG_TYPE_LIST  5
+#define REG_TYPE_INT   1
 #define P_MSEQ         0x181                      /* seqmod.c: the master (sequence, pattern) and the circle, Seq 1's */
 #define P_MPAT         0x182
 #define P_CIRCLE       0x183
@@ -94,6 +116,8 @@ enum { B_ALL, B_DBL, B_HALF, B_RAND };
 /* The Mode Matrix's rows: seqmod.c's seqmod_role_rows, kept here too (bank 2 reads nothing of the cave's) */
 static const uint16_t role_rows[16] = {0x14e, 0x14f, 0x150, 0x151, 0x152, 0x153, 0x154, 0x155,
                                        0x156, 0x157, 0x158, 0x159, 0x15a, 0x15b, 0x15f, 0x160};
+/* Main shows no role rows, so its three new rows take the last three of those ids (their label is rewritten too) */
+enum { MAIN_GUIDE = 13, MAIN_CALL = 14, MAIN_ANCHOR = 15 };
 
 /* The list's tabs (the pads' template: Main Pos LFO LFO+ Conf; a sequence's: Seq A B C D). FUN_080a7330 (view, tab)
    asks FUN_080996b0 for them (info at view + 0x72c: count at + 0x44, labels 8 bytes each from + 0x4d), lays out the
@@ -105,7 +129,7 @@ static const uint16_t role_rows[16] = {0x14e, 0x14f, 0x150, 0x151, 0x152, 0x153,
 #define LABEL_BYTES    8
 #define INFO_TABS      6
 #define TAB_ID         0x12f
-enum { TAB_MAIN, TAB_FOLLOW, TABS };
+enum { TAB_MAIN, TAB_FOLLOW, TAB_LINK, TAB_INDEP, TABS };
 #define MSG_PRESS      1
 #define MSG_RELEASE    2
 #define MSG_ROW_LIST   0x3c                       /* a list row turned: value at + 0xc, its param at + 0x10 */
@@ -308,6 +332,9 @@ static void pick(struct seqpage *p, uint8_t *view, int k)
     fw_list_fill(view);
 }
 
+static struct follow_block *follow_of(const struct seqpage *p);
+static void alias_restore(struct follow_block *f);
+
 /* The list is given its cell (GUI msg 0xbc, bl @0x0808bb44, stock's done first): the matrix if SEQS asked for it. */
 void sp_list_cell_b2(struct seqpage *p, uint8_t *view)
 {
@@ -323,6 +350,7 @@ void sp_list_cell_b2(struct seqpage *p, uint8_t *view)
         strip_hide(p->pat_btn, 0);
         show_box(p, 0);
     } else {
+        alias_restore(follow_of(p));              /* a stock list: the role rows' ids as seqmod_register made them */
         restore_widgets(p, view);
         if (p->built) {
             show_box(p, 0);
@@ -335,7 +363,7 @@ void sp_list_cell_b2(struct seqpage *p, uint8_t *view)
 void sp_tabs_b2(struct seqpage *p, uint8_t *info)
 {
     (void)p;
-    static const char names[TABS][LABEL_BYTES] = {"Main", "Follow"};
+    static const char names[TABS][LABEL_BYTES] = {"Main", "Follow", "Link", "Indep"};
     for (int t = 0; t < INFO_TABS; t++)
         for (int k = 0; k < LABEL_BYTES; k++)
             info[INFO_LABELS + t * LABEL_BYTES + k] = t < TABS ? (uint8_t)names[t][k] : 0u;
@@ -380,18 +408,120 @@ static int clampv(int v, int lo, int hi, int dflt)
     return v >= lo && v <= hi ? v : dflt;
 }
 
-/* The list's rows (bl @0x080a7314), by tab, of the matrix's pattern: Main = Master Seq / Master Pat / Circle (Seq 1's:
-   the project's); Follow = the 16, each its sequence's role. */
+/* ---- the new rows' names, and the registry entries (see the header) ---- */
+
+static const char *const role_all[ROLES_ALL] = {"None", "Stabs", "Bass", "Melody", "Perc", "Kick", "Snare", "Hihat",
+                                                "Clap", "Acid", "Pad", "Drone", "Glitch",
+                                                "Shadow", "Harmony", "Counter", "Fill", "Ostinato", "Sub", "Ghost"};
+static const char *const link_names[LINKS] = {"None", "Seq 1", "Seq 2", "Seq 3", "Seq 4", "Seq 5", "Seq 6", "Seq 7",
+                                              "Seq 8", "Seq 9", "Seq 10", "Seq 11", "Seq 12", "Seq 13", "Seq 14",
+                                              "Seq 15", "Seq 16"};
+static const char *const anchor_names[ANCHORS] = {"Off", "Pad 1", "Pad 2", "Pad 3", "Pad 4", "Pad 5", "Pad 6", "Pad 7",
+                                                  "Pad 8", "Pad 9", "Pad 10", "Pad 11", "Pad 12", "Pad 13", "Pad 14",
+                                                  "Pad 15", "Pad 16"};
+static const char *const guide_names[3] = {"Scale", "Master", "Maqam"};
+static const char *const call_names[2] = {"Off", "On"};
+
+/* the block's base: the seqpage block is at FOLLOW_SEQPAGE_AT in it (seqpage.c's SEQPAGE_OFFSET) */
+static struct follow_block *follow_of(const struct seqpage *p)
+{
+    return follow_get((uint8_t *)p - FOLLOW_SEQPAGE_AT);
+}
+
+static uint32_t *reg_entry(unsigned id)
+{
+    uint8_t *t = REGISTRY;
+    return t ? (uint32_t *)(t + id * REG_BYTES) : 0;
+}
+
+/* a role row's entry as a list of these names (FUN_0808c0d8's layout: id | type << 16, label + 4, names + 8, count + 0xc,
+   0, 0, xml name + 0x18); the label and the xml name stay, unless the label is given */
+static void alias_list(int row, const char *label, const char *const *names, unsigned count)
+{
+    uint32_t *e = reg_entry(role_rows[row]);
+    if (!e)
+        return;
+    e[0] = (e[0] & ~0x00ff0000u) | (uint32_t)REG_TYPE_LIST << 16;      /* the type byte only: byte 3 (8 in every entry) and the id stay */
+    if (label)
+        e[1] = (uint32_t)(uintptr_t)label;
+    e[2] = (uint32_t)(uintptr_t)names;
+    e[3] = count;
+    e[4] = 0;
+    e[5] = 0;
+}
+
+static void alias_number(int lo, int hi)           /* FUN_0808c12c's layout: no names, min + 0x10, max + 0x14 */
+{
+    for (int i = 0; i < 16; i++) {
+        uint32_t *e = reg_entry(role_rows[i]);
+        if (!e)
+            return;
+        e[0] = (e[0] & ~0x00ff0000u) | (uint32_t)REG_TYPE_INT << 16;
+        e[2] = 0;
+        e[3] = 0;
+        e[4] = (uint32_t)lo;
+        e[5] = (uint32_t)hi;
+    }
+}
+
+/* the 16 role rows as seqmod_register made them: a list of P_ROLE's names and count (never changed), range words 0, and the
+   labels of the three Main reuses as they were (taken once, before the first rewrite: the registry is built at boot) */
+static void alias_restore(struct follow_block *f)
+{
+    uint32_t *r = reg_entry(P_ROLE);
+    if (!r || !r[2] || !f)
+        return;
+    if (!f->lbl_ok) {
+        for (int k = 0; k < 3; k++)
+            f->lbl[k] = reg_entry(role_rows[MAIN_GUIDE + k])[1];
+        f->lbl_ok = 1;
+    }
+    for (int i = 0; i < 16; i++)
+        alias_list(i, i >= MAIN_GUIDE ? (const char *)(uintptr_t)f->lbl[i - MAIN_GUIDE] : 0,
+                   (const char *const *)(uintptr_t)r[2], r[3]);
+}
+
+static void alias_main(void)
+{
+    alias_list(MAIN_GUIDE, "Guide:", guide_names, 3);
+    alias_list(MAIN_CALL, "Call+Answer:", call_names, 2);
+    alias_list(MAIN_ANCHOR, "Anchor:", anchor_names, ANCHORS);
+}
+
+/* The list's rows (bl @0x080a7314), by tab, of the matrix's pattern: Main = Guide, Master Seq / Master Pat / Circle (Seq 1's:
+   the project's), Call+Answer, Anchor; Follow = the 16, each its sequence's role; Link, Indep = the 16. Every tab starts
+   from stock's role rows (alias_restore), then rewrites what it needs. */
 void sp_rows_b2(struct seqpage *p, void *buf, int tab)
 {
     unsigned k = p->pat < SP_PATTERNS ? p->pat : 0u;
-    if (tab != TAB_FOLLOW) {
+    struct follow_block *f = follow_of(p);
+    alias_restore(f);
+    if (tab == TAB_MAIN || tab >= TABS) {
+        alias_main();
+        fw_row_add(buf, role_rows[MAIN_GUIDE], clampv(f->guide[k], 0, FOLLOW_GUIDE_MAX, 0));
         fw_row_add(buf, P_MSEQ, clampv(fw_setting(seq_store(0, k), P_MSEQ), 1, 16, 1));
         fw_row_add(buf, P_MPAT, clampv(fw_setting(seq_store(0, k), P_MPAT), 0, 3, 0));
         fw_row_add(buf, P_CIRCLE, clampv(fw_setting(seq_store(0, k), P_CIRCLE), 0, 2, 0));
-    } else
+        fw_row_add(buf, role_rows[MAIN_CALL], clampv(f->call[k], 0, FOLLOW_CALL_MAX, 0));
+        fw_row_add(buf, role_rows[MAIN_ANCHOR], clampv(f->anchor[k], 0, FOLLOW_ANCHOR_MAX, 0));
+    } else if (tab == TAB_FOLLOW) {
         for (int i = 0; i < 16; i++)
-            fw_row_add(buf, role_rows[i], clampv(fw_setting(seq_store(i, k), P_ROLE), 0, ROLES - 1, 0));
+            alias_list(i, 0, role_all, ROLES_ALL);
+        for (int i = 0; i < 16; i++) {
+            int n = follow_index(i, k), nr = f->role[n];
+            int r = nr >= FOLLOW_ROLE_MIN && nr <= FOLLOW_ROLE_MAX ? nr : clampv(fw_setting(seq_store(i, k), P_ROLE), 0, ROLES - 1, 0);
+            fw_row_add(buf, role_rows[i], r);
+        }
+    } else if (tab == TAB_LINK) {
+        for (int i = 0; i < 16; i++)
+            alias_list(i, 0, link_names, LINKS);
+        for (int i = 0; i < 16; i++)
+            fw_row_add(buf, role_rows[i], clampv(f->link[follow_index(i, k)], 0, FOLLOW_LINK_MAX, 0));
+    } else {
+        alias_number(0, FOLLOW_INDEP_MAX);
+        for (int i = 0; i < 16; i++)
+            fw_row_add(buf, role_rows[i], clampv(f->indep[follow_index(i, k)], 0, FOLLOW_INDEP_MAX, 0));
+    }
 }
 
 static void post_edit(uint8_t *view, unsigned type, int seq, unsigned param, int32_t value)
@@ -416,6 +546,49 @@ static int role_row(unsigned param)
     return -1;
 }
 
+static int clamp_to(int32_t v, int hi)
+{
+    return v < 0 ? 0 : v > hi ? hi : (int)v;
+}
+
+/* A matrix row turned (kind MSG_SET, from 0x3c / 0x3d) or edited (kind MSG_EDIT): 1 = handled here. The Follow, Link and
+   Indep values and Main's three new rows are follow.h's, in the matrix's pattern; a stored role (0 .. 12) goes up as
+   Seq n's P_ROLE and drops the new role; a new one (13 .. 19) is kept and sets the stored one to 0 (only if it is not), so
+   an older build shows None. */
+static int row_change(struct seqpage *p, uint8_t *view, unsigned param, int32_t value, unsigned kind)
+{
+    int i = role_row(param);
+    if (i < 0)
+        return 0;
+    unsigned k = p->pat < SP_PATTERNS ? p->pat : 0u;
+    struct follow_block *f = follow_of(p);
+    int n = follow_index(i, k);
+    if (p->tab == TAB_MAIN) {
+        if (i == MAIN_GUIDE)
+            f->guide[k] = (uint8_t)clamp_to(value, FOLLOW_GUIDE_MAX);
+        else if (i == MAIN_CALL)
+            f->call[k] = (uint8_t)clamp_to(value, FOLLOW_CALL_MAX);
+        else if (i == MAIN_ANCHOR)
+            f->anchor[k] = (uint8_t)clamp_to(value, FOLLOW_ANCHOR_MAX);
+        else
+            return 0;                             /* a role id on Main: not shown there, stock's way */
+        return 1;
+    }
+    if (p->tab == TAB_LINK)
+        f->link[n] = (uint8_t)clamp_to(value, FOLLOW_LINK_MAX);
+    else if (p->tab == TAB_INDEP)
+        f->indep[n] = (uint8_t)clamp_to(value, FOLLOW_INDEP_MAX);
+    else if (value >= FOLLOW_ROLE_MIN) {
+        f->role[n] = (uint8_t)clamp_to(value, FOLLOW_ROLE_MAX);
+        if (fw_setting(seq_store(i, k), P_ROLE) != 0)
+            post_edit(view, kind, i, P_ROLE, 0);
+    } else {
+        f->role[n] = 0;
+        post_edit(view, kind, i, P_ROLE, value);
+    }
+    return 1;
+}
+
 /* The list's message handler (vtable word 0x080f00b4): the pattern button opens / shuts its pop-up, a pick there
    shows that pattern; a tab tapped is the matrix's tab (stock's would set the sequence's pattern); a role row turned
    (0x3c) or edited (0x56) is its own sequence's P_ROLE, the master's and the circle's stay Seq 1's (stock's 0x6e);
@@ -438,11 +611,8 @@ int sp_list_msg_b2(struct seqpage *p, uint8_t *view, const uint16_t *msg)
             return 0;
         }
         if (msg[0] == MSG_ROW_LIST || msg[0] == MSG_ROW_NUM) {
-            int i = role_row(*(const uint32_t *)(msg + 8));
-            if (i >= 0) {
-                post_edit(view, MSG_SET, i, P_ROLE, *(const int32_t *)(msg + 6));
+            if (row_change(p, view, *(const uint32_t *)(msg + 8), *(const int32_t *)(msg + 6), MSG_SET))
                 return 0;
-            }
         }
     }
     if (msg[0] == MSG_PRESS && msg[6] >= TAB_ID && msg[6] < TAB_ID + TABS) {
@@ -452,6 +622,8 @@ int sp_list_msg_b2(struct seqpage *p, uint8_t *view, const uint16_t *msg)
     if (msg[0] == MSG_EDIT) {
         unsigned param = *(const uint32_t *)(msg + 6);
         int32_t value = *(const int32_t *)(msg + 8);
+        if (p->matrix && row_change(p, view, param, value, MSG_EDIT))
+            return 0;
         if (param == P_MSEQ || param == P_MPAT || param == P_CIRCLE) {
             post_edit(view, MSG_EDIT, 0, param, value);
             return 0;
@@ -485,6 +657,8 @@ static void centre_title(struct seqpage *p, int on)
         *(int32_t *)(b + LBL_W) = p->beat_w;
     }
     p->centred = (uint8_t)on;
+    if (!on)
+        alias_restore(follow_of(p));              /* the matrix is left: the role rows' ids as they were */
     strip_hide(t, 0);                             /* shown as they are, drawn again */
     strip_hide(b, 0);
 }

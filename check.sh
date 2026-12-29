@@ -20,7 +20,7 @@ KNOWN=" test_clipper.py test_filter.py test_insert.py test_machine.py test_motio
 # first, so the run takes about as long as the slowest suite (test_confetti, with the alignment trap) instead of the sum.
 SLOW="test_confetti.py test_munchi.py test_savexml.py test_relapse.py"
 # tests/test_b2_calls.py is in the core again: its ALLOW list was reviewed 2026-12-17.
-CORE="test_patchtargets.py test_param_ids.py test_id_collisions.py tests/test_b2_calls.py"
+CORE="test_patchtargets.py test_param_ids.py test_id_collisions.py test_registry.py tests/test_b2_calls.py"
 if [ $FAST = 1 ]; then
   SUITES="$CORE $(sed 's/#.*//' fast.list 2>/dev/null | tr '\n' ' ')"
   for k in $KNOWN; do SUITES=$(echo " $SUITES " | sed "s# $k # #g"); done

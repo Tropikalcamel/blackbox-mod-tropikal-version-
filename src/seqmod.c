@@ -211,7 +211,7 @@ int seqmod_snap(unsigned unit, int count, int old)
 static const char *const launch_names[LAUNCH_MODES] = {"Bar", "Step", "Cycle", "Continue"};
 static const char *const realign_names[REALIGNS] = {"Off", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars"};
 static const char *const dir_names[DIRS] = {"Forward", "Reverse", "Ping-Pong", "Random"};
-const char *const seqmod_role_names[13] = {"None", "Chords", "Bass", "Melody", "Perc", "Kick", "Snare", "Hihat",
+const char *const seqmod_role_names[13] = {"None", "Stabs", "Bass", "Melody", "Perc", "Kick", "Snare", "Hihat",
                                            "Clap", "Acid", "Pad", "Drone", "Glitch"};
 static const char *const mpat_names[4] = {"A", "B", "C", "D"};
 static const char *const circle_names[3] = {"Off", "4th", "5th"};

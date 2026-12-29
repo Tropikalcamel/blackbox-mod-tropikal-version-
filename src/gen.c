@@ -6,6 +6,7 @@
  * of seqmod.c's 0x1000 SDRAM block; B-D: the last GEN2_BYTES of seqpage.c's 0x2000 block. Stores sit at fixed
  * addresses, so the index is worked out from the pointer.
  *
+ * (GEN Follow: follow.c's <follow .../> rides the same three entry points, gen_save / gen_load / gen_drop.)
  * Save: <gen dd=".." .../> after </sequence>, inside the cell, only for a cell whose entry is used. Stock's loader
  * reads children by name and never asks for "gen", so stock opens the file as before and drops the tag.
  * Load: after stock has loaded the cell, its <gen> child (if any) is read; a cell without one is marked unused,
@@ -18,6 +19,7 @@
 #include <stdint.h>
 #include "gen.h"
 #include "gen_engine.h"
+#include "follow.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -166,11 +168,12 @@ void gen_drop(uint8_t *mem, const void *seq)
         g->used = 0;
         pset_clear(mem, gen_cell_index(seq));
     }
+    follow_drop(mem, seq);                               /* the Follow settings (follow.c) go with the cell, GEN data or not */
 }
 
 /* ---- save ---- */
 
-static void attr_int(void *prn, const char *name, int32_t v)
+void gen_attr_int(void *prn, const char *name, int32_t v)
 {
     char buf[12];
     char *p = buf + sizeof buf;
@@ -183,34 +186,34 @@ static void attr_int(void *prn, const char *name, int32_t v)
     fw_print(prn, FMT_QUOTE);
 }
 
-void gen_save(uint8_t *mem, void *prn, const void *seq)
+static void save_gen(uint8_t *mem, void *prn, const void *seq)
 {
     const struct gen_knobs *g = gen_find(mem, seq);
     if (!g)
         return;
     fw_open_el(prn, "gen", 0);
-    attr_int(prn, "dd", g->dum.density);
-    attr_int(prn, "ds", g->dum.spread);
-    attr_int(prn, "dr", g->dum.rotation);
-    attr_int(prn, "dp", g->dum.perf);
-    attr_int(prn, "dx", (int32_t)g->dum.seed);
-    attr_int(prn, "td", g->tak.density);
-    attr_int(prn, "ts", g->tak.spread);
-    attr_int(prn, "tr", g->tak.rotation);
-    attr_int(prn, "tp", g->tak.perf);
-    attr_int(prn, "tx", (int32_t)g->tak.seed);
-    attr_int(prn, "gr", g->grid);
-    attr_int(prn, "cm", g->clap_macro);
-    attr_int(prn, "cp", g->coupling);
-    attr_int(prn, "dy", g->dyn);
-    attr_int(prn, "gp", g->grouping);
-    attr_int(prn, "sc", g->scale);
-    attr_int(prn, "rt", g->root);
-    attr_int(prn, "dn", g->dum_note);
-    attr_int(prn, "tn", g->tak_note);
-    attr_int(prn, "cn", g->clp_note);
+    gen_attr_int(prn, "dd", g->dum.density);
+    gen_attr_int(prn, "ds", g->dum.spread);
+    gen_attr_int(prn, "dr", g->dum.rotation);
+    gen_attr_int(prn, "dp", g->dum.perf);
+    gen_attr_int(prn, "dx", (int32_t)g->dum.seed);
+    gen_attr_int(prn, "td", g->tak.density);
+    gen_attr_int(prn, "ts", g->tak.spread);
+    gen_attr_int(prn, "tr", g->tak.rotation);
+    gen_attr_int(prn, "tp", g->tak.perf);
+    gen_attr_int(prn, "tx", (int32_t)g->tak.seed);
+    gen_attr_int(prn, "gr", g->grid);
+    gen_attr_int(prn, "cm", g->clap_macro);
+    gen_attr_int(prn, "cp", g->coupling);
+    gen_attr_int(prn, "dy", g->dyn);
+    gen_attr_int(prn, "gp", g->grouping);
+    gen_attr_int(prn, "sc", g->scale);
+    gen_attr_int(prn, "rt", g->root);
+    gen_attr_int(prn, "dn", g->dum_note);
+    gen_attr_int(prn, "tn", g->tak_note);
+    gen_attr_int(prn, "cn", g->clp_note);
     if (g->used & 12u)                                   /* GEN live (bit 2, REPLACE bit 3): stock ignores it */
-        attr_int(prn, "lv", (g->used >> 2) & 3);
+        gen_attr_int(prn, "lv", (g->used >> 2) & 3);
     const uint8_t *pb = (const uint8_t *)gen_pset(mem, gen_cell_index(seq));    /* PITCH 3: the pitch / pads settings */
     int any = 0;
     for (unsigned k = 0; pb && k < sizeof(struct gen_pset); k++)
@@ -218,14 +221,21 @@ void gen_save(uint8_t *mem, void *prn, const void *seq)
     if (any) {
         static const char names[16][3] = {"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "pa", "pb", "pc", "pd", "pe", "pf"};
         for (unsigned k = 0; k < sizeof(struct gen_pset); k++)
-            attr_int(prn, names[k], pb[k]);
+            gen_attr_int(prn, names[k], pb[k]);
     }
     fw_close_el(prn, 0);
 }
 
+/* <gen> if the cell has GEN data, then <follow> if it has any Follow value (follow.c): a cell can have either alone */
+void gen_save(uint8_t *mem, void *prn, const void *seq)
+{
+    save_gen(mem, prn, seq);
+    follow_save(mem, prn, seq);
+}
+
 /* ---- load ---- */
 
-static int32_t rd(const void *el, const char *name, int32_t def, int32_t lo, int32_t hi)
+int32_t gen_rd(const void *el, const char *name, int32_t def, int32_t lo, int32_t hi)
 {
     const void *a = fw_find_attr(el, name);
     int32_t v = def;
@@ -234,7 +244,7 @@ static int32_t rd(const void *el, const char *name, int32_t def, int32_t lo, int
     return v < lo || v > hi ? def : v;
 }
 
-void gen_load(uint8_t *mem, const void *seq, const void *element)
+static void load_gen(uint8_t *mem, const void *seq, const void *element)
 {
     struct gen_knobs *g = entry(mem, gen_cell_index(seq));
     if (!g || !element)
@@ -246,31 +256,38 @@ void gen_load(uint8_t *mem, const void *seq, const void *element)
         return;
     }
     gen_defaults(g);
-    g->dum.density  = (uint16_t)rd(el, "dd", g->dum.density, 0, 1000);
-    g->dum.spread   = (uint16_t)rd(el, "ds", g->dum.spread, 0, 1000);
-    g->dum.rotation = (int16_t)rd(el, "dr", 0, -64, 64);
-    g->dum.perf     = (uint16_t)rd(el, "dp", g->dum.perf, 0, 1000);
-    g->dum.seed     = (uint32_t)rd(el, "dx", (int32_t)g->dum.seed, INT32_MIN, INT32_MAX);
-    g->tak.density  = (uint16_t)rd(el, "td", g->tak.density, 0, 1000);
-    g->tak.spread   = (uint16_t)rd(el, "ts", g->tak.spread, 0, 1000);
-    g->tak.rotation = (int16_t)rd(el, "tr", 0, -64, 64);
-    g->tak.perf     = (uint16_t)rd(el, "tp", g->tak.perf, 0, 1000);
-    g->tak.seed     = (uint32_t)rd(el, "tx", (int32_t)g->tak.seed, INT32_MIN, INT32_MAX);
-    g->grid         = (uint16_t)rd(el, "gr", 0, 0, 1000);
-    g->clap_macro   = (uint16_t)rd(el, "cm", 0, 0, 1000);
-    g->coupling     = (uint8_t)rd(el, "cp", 0, 0, GEN_CPL_COUNT - 1);
-    g->dyn          = (uint8_t)rd(el, "dy", 0, 0, 100);
-    g->grouping     = (uint8_t)rd(el, "gp", 0, 0, 2);
-    g->scale        = (uint8_t)rd(el, "sc", 0, 0, 105);
-    g->root         = (uint8_t)rd(el, "rt", 0, 0, 11);
-    g->dum_note     = (uint8_t)rd(el, "dn", 36, 0, 127);
-    g->tak_note     = (uint8_t)rd(el, "tn", 38, 0, 127);
-    g->clp_note     = (uint8_t)rd(el, "cn", 39, 0, 127);
+    g->dum.density  = (uint16_t)gen_rd(el, "dd", g->dum.density, 0, 1000);
+    g->dum.spread   = (uint16_t)gen_rd(el, "ds", g->dum.spread, 0, 1000);
+    g->dum.rotation = (int16_t)gen_rd(el, "dr", 0, -64, 64);
+    g->dum.perf     = (uint16_t)gen_rd(el, "dp", g->dum.perf, 0, 1000);
+    g->dum.seed     = (uint32_t)gen_rd(el, "dx", (int32_t)g->dum.seed, INT32_MIN, INT32_MAX);
+    g->tak.density  = (uint16_t)gen_rd(el, "td", g->tak.density, 0, 1000);
+    g->tak.spread   = (uint16_t)gen_rd(el, "ts", g->tak.spread, 0, 1000);
+    g->tak.rotation = (int16_t)gen_rd(el, "tr", 0, -64, 64);
+    g->tak.perf     = (uint16_t)gen_rd(el, "tp", g->tak.perf, 0, 1000);
+    g->tak.seed     = (uint32_t)gen_rd(el, "tx", (int32_t)g->tak.seed, INT32_MIN, INT32_MAX);
+    g->grid         = (uint16_t)gen_rd(el, "gr", 0, 0, 1000);
+    g->clap_macro   = (uint16_t)gen_rd(el, "cm", 0, 0, 1000);
+    g->coupling     = (uint8_t)gen_rd(el, "cp", 0, 0, GEN_CPL_COUNT - 1);
+    g->dyn          = (uint8_t)gen_rd(el, "dy", 0, 0, 100);
+    g->grouping     = (uint8_t)gen_rd(el, "gp", 0, 0, 2);
+    g->scale        = (uint8_t)gen_rd(el, "sc", 0, 0, 105);
+    g->root         = (uint8_t)gen_rd(el, "rt", 0, 0, 11);
+    g->dum_note     = (uint8_t)gen_rd(el, "dn", 36, 0, 127);
+    g->tak_note     = (uint8_t)gen_rd(el, "tn", 38, 0, 127);
+    g->clp_note     = (uint8_t)gen_rd(el, "cn", 39, 0, 127);
     {
         static const char names[16][3] = {"p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "pa", "pb", "pc", "pd", "pe", "pf"};
         uint8_t *pb = (uint8_t *)gen_pset(mem, gen_cell_index(seq));
         for (unsigned k = 0; pb && k < sizeof(struct gen_pset); k++)
-            pb[k] = (uint8_t)rd(el, names[k], 0, 0, 255);
+            pb[k] = (uint8_t)gen_rd(el, names[k], 0, 0, 255);
     }
-    g->used = (uint8_t)(1u | (unsigned)rd(el, "lv", 0, 0, 3) << 2);   /* the live bits after the data bit; no lv (a file from 1d or older) = live off */
+    g->used = (uint8_t)(1u | (unsigned)gen_rd(el, "lv", 0, 0, 3) << 2);   /* the live bits after the data bit; no lv (a file from 1d or older) = live off */
+}
+
+/* the cell's <gen>, then its <follow> (follow.c): neither needs the other */
+void gen_load(uint8_t *mem, const void *seq, const void *element)
+{
+    load_gen(mem, seq, element);
+    follow_load(mem, seq, element);
 }

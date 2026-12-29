@@ -36,7 +36,7 @@ P_N, P_D, P_COUNT, P_LAYER, P_L, P_R = 0x166, 0x16B, 0x86, 0xC0, 0x177, 0x185
 P_PGM, P_BANK, P_DIR, P_RFMT = 0x187, 0x18A, 0x18B, 0x192
 P_MSEQ, P_MPAT, P_CIRCLE = 0x181, 0x182, 0x183          # SEQ 0i: the Mode Matrix's master and circle
 P_HOLD, P_ROLE = 0x165, 0x163                    # SEQ 0g: the SEQS page's holds (engine only), the Mode Matrix's role
-ROLES = ["None", "Chords", "Bass", "Melody", "Perc", "Kick", "Snare", "Hihat", "Clap", "Acid", "Pad", "Drone", "Glitch"]
+ROLES = ["None", "Stabs", "Bass", "Melody", "Perc", "Kick", "Snare", "Hihat", "Clap", "Acid", "Pad", "Drone", "Glitch"]   # index 1 was "Chords" until GEN Follow (saved as the number, so old files are unaffected)
 ROWS = [0x14E, 0x14F, 0x150, 0x151, 0x152, 0x153, 0x154, 0x155, 0x156, 0x157, 0x158, 0x159, 0x15A, 0x15B, 0x15F, 0x160]
 
 

@@ -1,0 +1,22 @@
+BUILD-NOTE: FOL 1a = PIT 3f + the Mode Matrix menus for GEN Follow, saved with the project. Not yet tested on the unit.
+Date: 2026-12-29. Tree: E:\bbox mod\BBox-seq-follow, branch seqmod-follow (70b5a8e + uncommitted). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "FOL 1a".
+
+What changed
+- Mode Matrix has four tabs: Main, Follow, Link, Indep. Main also has Guide, Call+Answer, Anchor.
+- Role "Chords" is now "Stabs" (same number, old files unaffected). Seven new roles on Follow: Shadow, Harmony, Counter, Fill, Ostinato, Sub, Ghost.
+- The values save with the project, per pattern A to D, in a separate <follow> element in the sequence cell. Stock ignores it.
+- No sound: nothing follows anything yet.
+
+Before the test
+- Work on a copy of a project, not the only one.
+
+Check on the unit
+1. Tools shows FOL 1a without "!".
+2. Set values on all four tabs in pattern A, and different ones in pattern B.
+3. Save. Load another project: the values must be gone. Load the first one again: the values must be back, A and B separate.
+4. Load a project made before this build: roles as before, "Chords" shows as "Stabs".
+5. Leave the matrix and open a sequence's normal settings list: its labels are normal (Seq 14 to 16 rows too).
+6. GEN, GEN pitch, Drum and Keys play as in PIT 3f.
+
+Fallback: flash-pit-3f. PIT 3f ignores the new settings, and saving a project there drops them.

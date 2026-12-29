@@ -114,6 +114,8 @@ struct gen_pset *gen_pset(uint8_t *mem, int i);                      /* PITCH 2:
 void gen_drop(uint8_t *mem, const void *seq);                     /* stock reset the cell to defaults: no GEN */
 void gen_save(uint8_t *mem, void *prn, const void *seq);          /* <gen .../> if the cell has GEN data */
 void gen_load(uint8_t *mem, const void *seq, const void *element);
+void gen_attr_int(void *prn, const char *name, int32_t v);           /* follow.c writes its attributes the same way */
+int32_t gen_rd(const void *el, const char *name, int32_t def, int32_t lo, int32_t hi);   /* an int attribute in range, else def */
 
 /* bank 1 (seqmod.c): guarded entries */
 void seqmod_gen_save(void *prn, const void *seq);

@@ -40,6 +40,8 @@ _Static_assert(__builtin_offsetof(struct seqpage, btn) == 36, "4-aligned (stock'
 _Static_assert(__builtin_offsetof(struct seqpage, pat_btn) == 756 && __builtin_offsetof(struct seqpage, pat_box) == 936
                && __builtin_offsetof(struct seqpage, pat) == 5821,
                "where test_seqpage.py and test_seqmod.py read them");
+/* follow.h's block sits right behind it (SEQPAGE_OFFSET + 0x16d0 = FOLLOW_OFFSET): growing this struct runs into it */
+_Static_assert(sizeof(struct seqpage) == 0x16d0, "struct seqpage ends where follow.h's block starts");
 
 /* bank 2 (seqpage2.c), called by the bank-1 stand-ins only while b2_live(). The message handlers return SP_STOCK
    for "stock's handler takes it", else what the handler returns. */
