@@ -69,7 +69,7 @@ for k in range(7):
     p = struct.unpack_from("<I", img, tbl - B + 4 * k)[0]
     o = p - B
     names.append(img[o:img.index(b"\0", o)].decode())
-check(f"the Mode list: {names}", names == ["Sample", "Clip", "Slicer", "ChopShop", "Granular", "New Rec", "New Multi"], names)
+check(f"the Mode list: {names}", names == ["Sample", "Clip", "Slicer", "ChopShop", "Granular", "New Rec", "New Multi"], names)      # LXR and Drum start on the load page
 check("... its count 7 (movs r1,#7 @0x0808CF0E)", img[0x0808CF0E - B:0x0808CF10 - B] == bytes.fromhex("0721"))
 
 

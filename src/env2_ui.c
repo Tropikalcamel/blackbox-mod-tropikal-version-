@@ -6,6 +6,7 @@
 #include "env2.h"
 #include "lxr_engine.h"
 #include "lxr_fx.h"
+#include "rack.h"
 #include <stdint.h>
 
 #define FN(addr) ((addr) | 1u)
@@ -144,7 +145,15 @@ static void apply_layout(struct env2_state *s, uint8_t *view, int eligible)
     fw_set_rect(view + VIEW_NAME, name_r);
     fw_set_hidden(s->btns[0], !has_more);
     fw_set_lit(s->btns[0], has_more && s->ui_open);
-    if (eligible == 1) {
+    uint8_t *mem = (uint8_t *)s - ENV2_OFFSET;
+    int rack = eligible == 1 && rack_is(mem, s->ui_pad);   /* the drum rack: Choke in place of Sync and Loop */
+    int32_t first_r[4] = {0, 156, rack ? 160 : 80, 26};
+    fw_set_rect(s->btns[1], first_r);
+    if (rack) {
+        fw_set_text(s->btns[1], rack_choke_name(mem));
+        fw_set_text(s->btns[3], "Env 2");
+        fw_set_text(s->btns[4], "Env 1");
+    } else if (eligible == 1) {
         static const char *const l[4] = {"Sync", "Loop", "Env 2", "Env 1"};
         for (unsigned i = 0; i < 4; i++)
             fw_set_text(s->btns[1 + i], l[i]);
@@ -158,17 +167,21 @@ static void apply_layout(struct env2_state *s, uint8_t *view, int eligible)
             fw_set_text(s->btns[1 + i], l[i]);
     }
     for (unsigned i = 1; i < 5; i++)
-        fw_set_hidden(s->btns[i], !(has_more && s->ui_open));
+        fw_set_hidden(s->btns[i], !(has_more && s->ui_open) || (rack && i == 2u));
     fw_knobs_rect(view + VIEW_KNOBS, knobs_r);
 }
 
 static void bind_adsr_knobs(struct env2_state *s, uint8_t *view, const void *store)
 {
     const uint16_t *ids = s->ui_env2 ? env2_ids : env1_ids;
-    int sync_on = s->ui_env2 && fw_setting(store, P_ENV2_SYNC);
+    uint8_t *mem = (uint8_t *)s - ENV2_OFFSET;
+    int rack = rack_is(mem, s->ui_pad);
+    int sync_on = !rack && s->ui_env2 && fw_setting(store, P_ENV2_SYNC);
     for (unsigned k = 0; k < 4; k++) {
         uint8_t *knob = view + VIEW_KNOBS + KNOB_BASE + (4u + k) * KNOB_STRIDE;
         int val = fw_setting(store, ids[k]);
+        if (rack)
+            rack_value(mem, ids[k], &val);
         fw_knob_bind(knob, ids[k], val, 1);
         if (sync_on && k != 2u) {
             fw_text_set(knob + KNOB_TEXT, env2_sync_name_b2((unsigned)(val < 0 ? 0 : val)));
@@ -236,7 +249,23 @@ void env2_ui_tick_b2(struct env2_state *s, uint8_t *view)
             bind_adsr_knobs(s, view, store);
     }
 
-    if (eligible == 1 && s->ui_open) {
+    int rack = is_pad && rack_is(mem, p);
+    if ((uint8_t)rack != s->ui_rack) {
+        s->ui_rack = (uint8_t)rack;
+        if (eligible >= 0)
+            apply_layout(s, view, eligible);
+        fw_pad_refresh(view);
+    }
+    rack_pad_tick(mem, view, rack && page == 0);
+
+    if (eligible == 1 && s->ui_open && rack) {
+        fw_set_text(s->btns[1], rack_choke_name(mem));
+        fw_set_lit(s->btns[1], 0);
+        fw_set_lit(s->btns[3], s->ui_env2);
+        fw_set_lit(s->btns[4], !s->ui_env2);
+        if (s->ui_env2 && *(const uint16_t *)(view + VIEW_KNOBS + KNOB_BASE + 4u * KNOB_STRIDE + 0x94u) != P_ENV2_ATK)
+            bind_adsr_knobs(s, view, store);
+    } else if (eligible == 1 && s->ui_open) {
         int sync_on = fw_setting(store, P_ENV2_SYNC) != 0;
         int loop_on = fw_setting(store, P_ENV2_LOOP) != 0;
         fw_set_lit(s->btns[1], sync_on);
@@ -346,6 +375,10 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
     int q = cell_pad_q(cell);
     int is_lxr = (q >= 0 && q < 16 && DYN_LXR_VOICE(mem)[q] != 0u);
     int eff_page = page;
+    if (q >= 0 && rack_is(mem, (unsigned)q) && page <= 1) {
+        rack_pages(mem, list, page, s->magic == ENV2_MAGIC && s->ui_env2 && s->ui_eligible == 1, cell);
+        return;
+    }
     if (is_lxr) {
         if (page == 3 && s->magic == ENV2_MAGIC && s->ui_lxr_tab)
             eff_page = 4;                  /* LXR tab */
@@ -494,6 +527,23 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
             }
         }
     }
+    uint8_t *mem0 = (uint8_t *)s - ENV2_OFFSET;
+    if (s->ui_rack) {
+        if (rack_pad_msg(mem0, view, msg)) {
+            if (msg[0] == 2u)
+                fw_pad_refresh(view);
+            return 1;
+        }
+        if (s->ui_eligible == 1 && (msg[0] == MSG_EDIT || msg[0] == 0x3cu || msg[0] == 0x3du)) {
+            const uint32_t *m32 = (const uint32_t *)msg;
+            unsigned pid = msg[0] == MSG_EDIT ? m32[3] : m32[4];
+            for (unsigned k = 0; k < 4u && s->ui_env2; k++)
+                if (pid == env1_ids[k])
+                    pid = env2_ids[k];
+            if (rack_edit(mem0, pid, (int)(msg[0] == MSG_EDIT ? m32[4] : m32[3])))
+                return 1;
+        }
+    }
     if (s->ui_eligible != 1 && s->ui_eligible != 2 && s->ui_eligible != 4)
         return 0;
     /* Guard: while Env 2 is active, never let a knob edit (0x6e from grid or 0x3c/0x3d from list) touch Env 1 */
@@ -544,7 +594,10 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
             }
             apply_layout(s, view, s->ui_eligible);
         } else if (s->ui_eligible == 1) {
-            if (id == ID_SYNC) {
+            if (s->ui_rack && (id == ID_SYNC || id == ID_LOOP)) {
+                rack_choke_step(mem0);
+                fw_set_text(s->btns[1], rack_choke_name(mem0));
+            } else if (id == ID_SYNC) {
                 int cur = fw_setting(store, P_ENV2_SYNC) != 0;
                 post_pad_param(view, (void *)store, ref_id, P_ENV2_SYNC, !cur);
                 bind_adsr_knobs(s, view, store);

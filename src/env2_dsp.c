@@ -3,6 +3,7 @@
  * Self-contained in Bank 2 (calls only stock fw_setting 0x08093e9c).
  */
 #include "env2.h"
+#include "rack.h"
 #include <stdint.h>
 
 #define FN(addr) ((addr) | 1u)
@@ -161,6 +162,7 @@ static void refresh_pad_cfg(struct env2_state *s, unsigned q)
 void env2_block_tick_b2(struct env2_state *s, uint8_t *engine, uint32_t now)
 {
     s->engine = (uint32_t)(uintptr_t)engine;
+    rack_audio_tick((uint8_t *)s - ENV2_OFFSET, engine);
     uint32_t step = now - s->last_clock;
     s->last_clock = now;
     if (step > 4800u)
@@ -183,11 +185,18 @@ void env2_block_tick_b2(struct env2_state *s, uint8_t *engine, uint32_t now)
     }
 }
 
+/* the pad's settings, or on the drum rack those of the voice's slot (rack.h) */
+static const struct env2_cfg *voice_cfg(struct env2_state *s, unsigned p, const struct env2_voice *v, struct env2_cfg *own)
+{
+    return rack_env2((uint8_t *)s - ENV2_OFFSET, p, (const uint8_t *)(uintptr_t)v->_hdr, own) ? own : &s->cfg[p];
+}
+
 void env2_voice_start_b2(struct env2_state *s, unsigned p, unsigned vi)
 {
     refresh_pad_cfg(s, p);
     struct env2_voice *v = &s->v[p][vi];
-    const struct env2_cfg *c = &s->cfg[p];
+    struct env2_cfg own;
+    const struct env2_cfg *c = voice_cfg(s, p, v, &own);
     v->gate = 1;
     v->phase = 0.0f;
     v->start_lvl = 0.0f;
@@ -216,7 +225,8 @@ void env2_voice_tick_b2(struct env2_state *s, unsigned p, unsigned vi, uint32_t 
     struct env2_voice *v = &s->v[p][vi];
     if (v->stage == ENV2_IDLE)
         return;
-    const struct env2_cfg *c = &s->cfg[p];
+    struct env2_cfg own;
+    const struct env2_cfg *c = voice_cfg(s, p, v, &own);
     float sus = (float)c->sus * 0.001f;
     float df = (float)frames;
 

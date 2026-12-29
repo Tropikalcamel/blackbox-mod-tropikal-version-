@@ -50,6 +50,8 @@ _G = {
     "insert_tick",
  "b2_live() / b2_present() directly before Bank 2 calls (LXR + Macro Matrix XML save/load, reviewed 2026-12-22)":
     "insert_cmd_hook insert_defaults insert_register lxr_load_msg lxr_load_tick lxr_pad_tile savexml savexml_load sel_view_draw",
+ "b2_live() in the function itself, before the call (rackhook.c, the drum rack, reviewed 2026-12-29)":
+    "rack_snap_c rack_zone_c rack_load rack_all rack_wave_msg rack_keep rack_keys_page pianoslice_children",
 }
 ALLOW = {c: why for why, names in _G.items() for c in names.split()}
 

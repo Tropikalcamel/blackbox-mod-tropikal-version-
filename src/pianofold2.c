@@ -3,7 +3,12 @@
  *
  * Moved from pianofold.c to Bank 2 behind b2_live() stand-ins in pianofold.c.
  * scale_entry is passed in as a function pointer so Bank 2 never branches into Bank 1.
+ *
+ * The drum rack (LXR 1e, Roi 2026-12-29: "as a scale"): when the sequence plays the rack, Scale is its eight slots, numbered
+ * 1 to 8 by pianoslice2.c, and the roll opens that way. Fold turned Off by hand stays off until another pad's sequence is shown.
+ * Nothing of this is saved.
  */
+#include "rack.h"
 #include "scales.h"
 #include <stdint.h>
 
@@ -64,6 +69,9 @@ typedef const uint8_t *(*scale_entry_fn)(unsigned id);
 #define FOLD       0xb2b4
 #define FOLD_SCALE 0xb2b5
 #define REBUILD    0xb44c
+/* roll[FOLD_SCALE]: 0 notes, 1 the Keys scale, SLOTS the rack's slots; SLOTS_OFF (with FOLD 0) the user's Off on a rack */
+#define SLOTS      2
+#define SLOTS_OFF  4
 #define LIST_MAX   97
 #define TOP        128
 
@@ -109,7 +117,13 @@ void pf_build_b2(uint8_t *roll, scale_entry_fn get_entry)
                     hi = p;
             }
         }
-        if (roll[FOLD_SCALE]) {
+        if (roll[FOLD_SCALE] == SLOTS) {
+            for (unsigned i = 0; i < RACK_SLOTS; i++) {
+                int p = rack_note(i);
+                n += !bm[p];
+                bm[p] |= 2;
+            }
+        } else if (roll[FOLD_SCALE]) {
             unsigned mode = song(P_KEYMODE), root = (song(P_KEYROOT) + 9) % 12;
             unsigned mask = scale_mask(mode, get_entry);
             for (int p = MIN_BASE; p < TOP; p++)
@@ -131,7 +145,7 @@ void pf_build_b2(uint8_t *roll, scale_entry_fn get_entry)
             if (bm[p])
                 LIST[n++] = p;
         COUNT = n;
-        if (!roll[FOLD_SCALE] && n)
+        if (roll[FOLD_SCALE] != 1 && n)
             ROWS = n < MAX_ROWS ? n : MAX_ROWS;
     }
     int over = COUNT - ROWS;
@@ -149,12 +163,14 @@ static int index_of(uint8_t *roll, int pitch)
     return i;
 }
 
-void pf_set_b2(uint8_t *roll, int mode)
+void pf_set_b2(uint8_t *mem, uint8_t *roll, int mode)
 {
+    int rack = rack_roll(mem, roll - VIEW_ROLL) >= 0;
     if (mode == 2 && roll[PADS])
         mode = 0;
     if (!mode) {
         fw_fold_off(roll, 0);
+        roll[FOLD_SCALE] = rack ? SLOTS_OFF : 0;
         return;
     }
     if (!roll[FOLD]) {
@@ -162,24 +178,24 @@ void pf_set_b2(uint8_t *roll, int mode)
         SAVED_BASE = BASE;
     }
     roll[FOLD] = 1;
-    roll[FOLD_SCALE] = mode == 2;
+    roll[FOLD_SCALE] = mode != 2 ? 0 : rack ? SLOTS : 1;
     roll[REBUILD] = 1;
     fw_layout(roll);
     if (!roll[FOLD])
         return;
-    if (mode == 2)
+    if (mode == 2 && !rack)
         ROWS = SAVED_ROWS < COUNT ? SAVED_ROWS : COUNT;
     SCROLL = index_of(roll, SAVED_BASE);
     fw_layout(roll);
     roll[DIRTY] = roll[DIRTY + 1] = 1;
 }
 
-void pf_tap_b2(uint8_t *roll)
+void pf_tap_b2(uint8_t *mem, uint8_t *roll)
 {
     int mode = !roll[FOLD] ? 1 : roll[FOLD_SCALE] ? 0 : 2;
-    pf_set_b2(roll, mode);
+    pf_set_b2(mem, roll, mode);
     if (mode == 1 && !roll[FOLD])
-        pf_set_b2(roll, 2);
+        pf_set_b2(mem, roll, 2);
 }
 
 void pf_tick_b2(uint8_t *roll, uint8_t *dirty)
@@ -234,11 +250,19 @@ void pf_follow_b2(uint8_t *roll, int step, int pitch, scale_entry_fn get_entry)
     fw_follow(roll, step, pitch);
 }
 
-void pf_refresh_b2(uint8_t *view)
+void pf_refresh_b2(uint8_t *mem, uint8_t *view)
 {
+    uint8_t *roll = view + VIEW_ROLL;
+    int rack = rack_roll(mem, view) >= 0;
+    if (!rack && roll[FOLD] && roll[FOLD_SCALE] == SLOTS)      /* another pad's sequence: the slots go */
+        fw_fold_off(roll, 0);
+    if (!rack && roll[FOLD_SCALE] > 1)
+        roll[FOLD_SCALE] = 0;
     fw_refresh(view);
-    if (view[VIEW_ROLL + FOLD])
-        fw_layout(view + VIEW_ROLL);
+    if (rack && roll[FOLD_SCALE] != SLOTS_OFF && (!roll[FOLD] || roll[FOLD_SCALE] == 1))
+        pf_set_b2(mem, roll, 2);
+    else if (roll[FOLD])
+        fw_layout(roll);
 }
 
 void pf_pitch_b2(uint8_t *roll, int counts)
@@ -282,7 +306,7 @@ void pf_menu_add_b2(uint8_t *menu, const char *label, int id, int style)
     fw_menu_add(menu, fold_scale, ID_SCALE, style);
 }
 
-int pf_view_msg_b2(uint8_t *view, const uint16_t *msg)
+int pf_view_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     unsigned id = msg[6];
     if ((unsigned)(msg[0] - 1) > 1 || (id != ID_NOTES && id != ID_SCALE))
@@ -290,7 +314,7 @@ int pf_view_msg_b2(uint8_t *view, const uint16_t *msg)
     if (msg[0] == 2) {
         uint8_t *roll = view + VIEW_ROLL;
         int want = id == ID_NOTES ? 1 : 2, now = !roll[FOLD] ? 0 : roll[FOLD_SCALE] ? 2 : 1;
-        pf_set_b2(roll, now == want ? 0 : want);
+        pf_set_b2(mem, roll, now == want ? 0 : want);
         fw_menu_hide(view + VIEW_MENU, 1);
         fw_button(view + VIEW_EDIT, 0);
     }

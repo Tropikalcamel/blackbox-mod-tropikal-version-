@@ -8,6 +8,7 @@
  */
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 #include "tune.h"
+#include "rack.h"
 
 #define FN(a) ((a) | 1u)
 typedef int (*setting_fn)(const void *store, unsigned param);
@@ -520,6 +521,7 @@ void tune_disk_poll(uint8_t *mem)
 {
     if (!mem)
         return;
+    rack_disk_b2(mem);                               /* the drum rack's kit files */
     struct tune *t = (struct tune *)(mem + TUNE_OFFSET);
     if (t->magic != TUNE_MAGIC)
         return;
@@ -653,7 +655,12 @@ void tune2_fb_load(uint8_t *mem, uint8_t *app, const char *path)
     if (!mem || !app)
         return;
     struct tune *t = (struct tune *)(mem + TUNE_OFFSET);
+    unsigned what = t->browsing;
     t->browsing = 0;
+    if (what == TUNE_BROWSE_KIT) {
+        rack_kit_pick(mem, app, path);
+        return;
+    }
     if (path && path[0]) {
         unsigned i = 0;
         while (path[i] && i < TUNE_PATH_MAX - 1u) {

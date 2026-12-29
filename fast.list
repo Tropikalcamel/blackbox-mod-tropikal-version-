@@ -27,3 +27,7 @@ test_mod_slots.py
 test_lxr_clip.py
 # LXR 0n: an LFO on Drive, Mix or Ring Mod Freq glides
 test_lxr_glide.py
+test_rack.py                 # the drum rack: slots, Load All, screens, Choke, project file
+test_rackflow.py             # the drum rack by touch: load page, slots seen on both layers, browser, sample stays
+test_rackkit.py              # its "..." menu by touch: kit files saved and loaded, Copy, Clear
+test_rackseq.py              # rack and sequences: Keys recording, notes stay on their slots, the roll shows slots 1 to 8

@@ -12,6 +12,7 @@
 #include "mix.h"
 #include "dyn.h"
 #include "lxr_engine.h"
+#include "rack.h"
 
 #define FN(addr) ((addr) | 1u)
 typedef int (*setting_fn)(const void *store, int param);
@@ -80,7 +81,15 @@ int chop_set_b2(struct str_bank *b, uint8_t *mem, struct lxr_state *lst, uint8_t
         lxr_set_param_b2(mem, lst, (unsigned)q, (unsigned)id, value);
         return 1;
     }
+    if (q >= 0 && rack_is(mem, (unsigned)q) && rack_edit(mem, (unsigned)id, value))
+        return 1;                                /* a rack slot's own setting, never the pad's */
     if (id == P_MODE) {
+        if (value == POS_RACK && q >= 0)
+            lxr_set_param_b2(mem, lst, (unsigned)q, P_LXR_VOICE, 0);
+        if (rack_mode_b2(mem, app, ref, value))
+            return 1;
+        if (value == POS_RACK)                   /* no memory for it: leave the pad as it is */
+            return 0;
         uint8_t *cell = fw_cell(app, ref);
         int want_lxr = value == POS_LXR;
         int was = is_chop(cell), want = value == POS_CHOP;

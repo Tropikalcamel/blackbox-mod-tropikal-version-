@@ -1,6 +1,27 @@
 # BBox-lxr (`lxr-synth`) Handoff
 
-## LXR 0n (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-28: all working) - READ FIRST
+## STATE (2026-12-29) - READ FIRST
+- **Where it is:** LXR 1e, done on the unit by Roi 2026-12-29 ("all is working"). Committed on `lxr-synth` and pushed to the `github` remote (commit named "LXR 1a-1e: the drum rack"). Flash pair: `E:\bbox mod\flash-lxr-1e` (BUILD-NOTE.txt inside). Earlier test folders: flash-lxr-1d, 1c.
+- **PC build (GCC 15.2.1):** `.cave` 56,243 (469 free of 56,712), `.bank2` 324,282, `BBEXTRA.BIN` 324,320, B2_ID 0xa62c73d0, `BLACKBOX.bin` 784,939 (sha256 fed16cb7...; the `seqmod` image is the flash one). BBEXTRA sha256 4efc0286...
+- **What the rack is (1a-1e):** a drum rack of 8 slots on a pad (rack.c / rack.h, hooks in rackhook.c, thunks in rack_thunk.S; slice keys in pianoslice2.c). Slots on white keys C2..C3, KEYS shows the 8 slots only, DRUM label, play button plays the selected slot, FILTER / RES set the whole rack, a sequence that plays the rack shows 1 to 8, a Keys scale does not move the rack notes. "..." menu on the 8-slot page: Save, Load, Copy, Clear. Kits are small text files in `\KITS` on the card with links to the samples (a missing sample leaves the slot empty).
+- **Next stage: LXR kits.** Not started. First question to Roi: what a kit holds beyond the rack (the LXR synth's own sounds / sequences?), and whether kit files should also keep the rack's per-slot settings (pitch, level, filter). Read `src/rack.c` kit save/load and `test_rackkit.py` first. Trace how stock stores a pad's sample and settings before changing the file format (rule 13).
+- **Tests (1e, run once each, all pass):** b2_calls, patchtargets, param_ids, id_collisions, registry, rack, rackflow, rackkit, rackseq, pianofold, pianoslice, keystrip, chopmode, cpu, lxr, lxr_tabs, lxr_nosample, scl_parse, tune2, tune_boot. The full check.sh was not run for 1e; the 22 older failures listed below were not re-checked.
+- **Still open from before:** the merge with the sequencer builds (Drum + GEN, `seqmod-drum-gen`, `BBox-seq-dg`); Roi said not now. Bank 1 has only 469 bytes free, so measure first.
+- **Not in git:** `sound-tests/`.
+- **Open questions:** the kit contents above.
+
+## Earlier state (2026-12-28)
+- **Where it is:** LXR 0n, commit a0f153a on `lxr-synth`, pushed to the `github` remote, tested on the unit by Roi. Flash pair: `E:\bbox mod\flash-lxr-0n`. No open LXR bug known. This STATE section was written after that commit and is not committed.
+- **Done in the "Fix LXR LFO tab knobs" thread:** 0j 0a95fd8 (tabs, LFO 1, Tube MIDI leak), 0k b83d539 (Pos hidden), 0l 8ed28b1 (12 modulation slots kept on load), 0m 3c75da3 (Clip silent after the sound), 0n a0f153a (LFO on Drive / Mix / Ring Mod Freq glides). Details in the sections below.
+- **Next:** the merge with the sequencer builds (Drum + GEN, `seqmod-drum-gen`, folder `BBox-seq-dg`). Roi said "not now" on 2026-12-28: there is other work first. Do not start it without Roi's word. Then, first measure whether both fit in bank 1 (617 bytes free here).
+- **Bring over in that merge:** the slot fix. The same `env2_defaults` loop is in the source of BBox-seq-dg, -pg, -songmac, -mut and -merge (read, not run). Needs `src/env2.c`, the hook at 0x08094B4C in `patches/duck.py`, `patch_targets.txt` and `test_mod_slots.py`.
+- **Check in that merge:** setting numbers. 0xA9, 0xAA, 0xA5 (Drive Model, Ring Mod Wave, Freq) must stay free in every branch; run `test_param_ids.py` and `test_engine_ids.py`. Numbers the engine acts on: `E:\bbox mod\ADDRESSES.md` sections 15 and 16.
+- **Limits to know:** Clip's feedback limit holds while Drive's target changes at most once per 128-sample block. Time on the chip was not measured, only emulator instructions.
+- **Tests:** 69 of 91 suites pass, plus `test_lxr_glide.py`. The 22 that fail have failed since 0h: b2load, chopmode, clipper, clipsel, comp, discokit, duck, dynmem, filter, insert, layout, lfo, machine, macro_morph, macro_sources, master, motion, prism, smash, stretch, tapescam, transient.
+- **Not in git:** `sound-tests/` (the WAV previews Roi chose from).
+- **Open questions:** none.
+
+## LXR 0n (2026-12-23, committed on `lxr-synth`; UNIT-TESTED by Roi 2026-12-28: all working)
 - **Issue:** an LFO on Drive moved in steps. `insert_tick_b2` reaches each pad once in 16 blocks, so Drive held for 43 ms and then jumped (about 10% at 1 Hz, full depth).
 - **Fix (`src/insert_dsp.c`, bank 2):** `b2_lxr_mod` reads the modulated knobs every block, `lxr_glide` runs from the last value to the new one in 8-sample pieces. Covers Drive, Ring Mod's Freq, and Mix on both. Roi chose this by ear from WAV previews (option 2: the others were a new value every block without the glide, and leaving it). Drive matches the chosen WAV within 0.0000005; Mix and Freq were not in the previews.
 - **At rest:** one call per block as before, bit-identical.

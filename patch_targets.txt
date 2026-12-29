@@ -27,6 +27,7 @@ normal 0x08057214 bl voice_read_a
 normal 0x080574ce bl voice_read_a
 normal 0x080575d2 bl voice_read_a
 normal 0x08057694 bl voice_read_a
+normal 0x080588ca bl rack_zone
 normal 0x0805895e bl env2_note_on_a
 normal 0x08058c34 bl env_mod_attach
 normal 0x080596e6 bl insert_empty_a
@@ -46,8 +47,11 @@ normal 0x0805a910 bl duck_voice_start_a
 normal 0x0805aa12 bl meter_add
 normal 0x0805b6e4 bl duck_voice_start_a
 normal 0x0805b9ba bl duck_voice_start_a
+normal 0x0805c82a bl rack_snap_on
 normal 0x0805c936 bl repeat_rec_tick
+normal 0x0805c986 bl rack_snap_off
 normal 0x0805d238 bl groove_s2t
+normal 0x0805d2a4 bl rack_snap_play
 normal 0x0805d51e bl cond_roll
 normal 0x0805d9a4 bl seq_play
 normal 0x0805dc90 bl groove_s2t
@@ -139,6 +143,8 @@ normal 0x080a0a44 bl repeat_pad_down
 normal 0x080a0aa2 bl chord_note_on
 normal 0x080a0b6c bl sel_assign_clear
 normal 0x080a0cba bl sel_reset_cell
+normal 0x080a11d8 bl rack_preview
+normal 0x080a1612 bl rack_preview
 normal 0x080a1a72 bl repeat_pad_up
 normal 0x080a1be6 bl chop_set
 normal 0x080a23cc bl ps_key
@@ -151,6 +157,7 @@ normal 0x080a30ac bl master_tools_info
 normal 0x080a30b8 bl master_tools_info
 normal 0x080a30c4 bl master_tools_info
 normal 0x080a3220 bl master_back
+normal 0x080a3286 bl rack_keys_page
 normal 0x080a32b2 bl mp_fx
 normal 0x080a32de bl solo_mix_pressed
 normal 0x080a43e0 bl solo_mute_fill
@@ -181,6 +188,9 @@ normal 0x080ae776 bl padsel_add_cell
 normal 0x080aeaf4 word fw_version
 normal 0x080b06e4 bl sel_knob_text
 normal 0x080b0e88 bl sel_accel
+normal 0x080b3426 bl rack_load
+normal 0x080b3472 bl rack_all
+normal 0x080b34a2 bl rack_all
 normal 0x080b3f3e bl lxr_pad_tile
 normal 0x080b43a4 bl pads_panels_thunk
 normal 0x080b4934 bl lxr_pad_tile
@@ -217,6 +227,7 @@ normal 0x080d079c word seq_set
 normal 0x080d07a0 word seq_del
 normal 0x080f0004 word sel_view_tick
 normal 0x080f0008 word sel_view_draw
+normal 0x080f0034 word rack_wave_msg
 normal 0x080f0660 word rta_graph_draw
 normal 0x080f06bc word mp_tick
 normal 0x080f06f0 word mp_note
@@ -272,6 +283,7 @@ seqmod 0x080574ce bl voice_read_a
 seqmod 0x080575d2 bl voice_read_a
 seqmod 0x08057694 bl voice_read_a
 seqmod 0x0805864c bl glide_retune_thunk
+seqmod 0x080588ca bl rack_zone
 seqmod 0x0805892a bl glide_start_thunk
 seqmod 0x0805895e bl env2_note_on_a
 seqmod 0x08058c34 bl env_mod_attach
@@ -293,9 +305,12 @@ seqmod 0x0805aa12 bl meter_add
 seqmod 0x0805b6e4 bl duck_voice_start_a
 seqmod 0x0805b9ba bl duck_voice_start_a
 seqmod 0x0805c74a bl seqmod_launch_thunk
+seqmod 0x0805c82a bl rack_snap_on
 seqmod 0x0805c936 bl repeat_rec_tick
+seqmod 0x0805c986 bl rack_snap_off
 seqmod 0x0805d1d8 bl seqmod_ratchet_tick_thunk
 seqmod 0x0805d238 bl groove_s2t
+seqmod 0x0805d2a4 bl rack_snap_play
 seqmod 0x0805d3ce bl seqmod_arp_noteon_thunk
 seqmod 0x0805d40a bl seqmod_ratchet_on_thunk
 seqmod 0x0805d464 bl seqmod_step_ticks
@@ -415,6 +430,8 @@ seqmod 0x080a0a44 bl repeat_pad_down
 seqmod 0x080a0aa2 bl chord_note_on
 seqmod 0x080a0b6c bl sel_assign_clear
 seqmod 0x080a0cba bl sel_reset_cell
+seqmod 0x080a11d8 bl rack_preview
+seqmod 0x080a1612 bl rack_preview
 seqmod 0x080a1a72 bl repeat_pad_up
 seqmod 0x080a1be6 bl chop_set
 seqmod 0x080a23cc bl ps_key
@@ -427,6 +444,7 @@ seqmod 0x080a30ac bl master_tools_info
 seqmod 0x080a30b8 bl master_tools_info
 seqmod 0x080a30c4 bl master_tools_info
 seqmod 0x080a3220 bl master_back
+seqmod 0x080a3286 bl rack_keys_page
 seqmod 0x080a3292 bl sp_seqs
 seqmod 0x080a32b2 bl mp_fx
 seqmod 0x080a32de bl solo_mix_pressed
@@ -467,6 +485,9 @@ seqmod 0x080b06e4 bl sel_knob_text
 seqmod 0x080b0e88 bl sel_accel
 seqmod 0x080b33e8 bl tune_fb_load
 seqmod 0x080b340a bl tune_fb_load
+seqmod 0x080b3426 bl rack_load
+seqmod 0x080b3472 bl rack_all
+seqmod 0x080b34a2 bl rack_all
 seqmod 0x080b3e0a bl tune_fb_audition
 seqmod 0x080b3e26 bl tune_fb_audition
 seqmod 0x080b3f3e bl lxr_pad_tile
@@ -506,6 +527,7 @@ seqmod 0x080d079c word seq_set
 seqmod 0x080d07a0 word seq_del
 seqmod 0x080f0004 word sel_view_tick
 seqmod 0x080f0008 word sel_view_draw
+seqmod 0x080f0034 word rack_wave_msg
 seqmod 0x080f00b4 word sp_list_msg
 seqmod 0x080f00b8 word sp_list_note
 seqmod 0x080f0660 word rta_graph_draw

@@ -182,6 +182,22 @@ check("ChopShop (Slicer + 0x14d) gets the same numbers as a plain Slicer", ok an
 ok, extra_c, _ = draw(chop=7)
 check("... with a chop type set (0x14d = 7: Find)", ok and extra_c == extra_s, extra_c)
 
+# --- the drum rack (LXR 1d): its eight slots on the white keys from C2, nothing on the black ones
+SD, KEY = 0xC0000000, 0x5052534D
+ep.uc.mem_map(SD, 0xC0000)
+ep.w32(0x38800F70, SD)                               # master_block()
+ep.w32(0x38800F74, SD ^ KEY)
+RACK = SD + 0x56800 + 0x4E010
+ep.uc.mem_write(RACK, struct.pack("<IBB", 0x4B434152, 9, 0))         # pad 10
+ok, extra, _ = draw(mode=0, slices=0)
+texts = [(t, r[1]) for kind, t, r, c in [x for x in extra if x[0] == "text"]]
+check("the drum rack: 1 to 8 on C2 D2 E2 F2 G2 A2 B2 C3", ok and texts == [(str(i + 1), label_y(n - 30)) for i, n in
+      enumerate((36, 38, 40, 41, 43, 45, 47, 48))], texts)
+check("... no black key repainted", not [x for x in extra if x[0] == "fill" and x[1][2] == 24], extra)
+ok, extra, _ = draw(mode=0, slices=0, pad=0x20)
+check("... another pad stays stock", ok and extra == [], extra)
+ep.uc.mem_write(RACK, bytes(8))
+
 # --- exactly stock
 for name, kw in [("a Sample / multisample pad (0x8b 0) with a slice list", dict(mode=0)),
                  ("a Clip pad (0x8b 1)", dict(mode=1)),

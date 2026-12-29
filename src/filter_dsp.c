@@ -406,6 +406,8 @@ static void run(struct fstate *st, float **ch, int n, int hp)
     }
 }
 
+void rack_block_b2(uint8_t *mem, uint8_t *voice, void *buf, const uint8_t *pad);    /* rack.c */
+
 /* The per-voice filter: filter_process (filter.c) with bank 2 live. pad = the pad object the voice belongs to. */
 void filt_block(uint8_t *obj, void *buf, const uint8_t *pad, uint8_t *mem)
 {
@@ -425,6 +427,7 @@ void filt_block(uint8_t *obj, void *buf, const uint8_t *pad, uint8_t *mem)
     if (fw_buf_silent(buf)) {
         return;
     }
+    rack_block_b2(mem, obj - 0xa8, buf, pad);                /* a drum rack voice: its slot's level, filter and envelope */
     struct fstate *st = (struct fstate *)(obj + 4);
     struct ostate *o = (struct ostate *)(obj + 0x60);
     if (st->magic != MAGIC) {

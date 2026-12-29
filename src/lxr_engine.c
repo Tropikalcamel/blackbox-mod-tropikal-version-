@@ -8,6 +8,7 @@
  * - Never calls into Bank 1 or libm/libc.
  * - Renders 256-frame Blackbox blocks as 8 x 32-sample LXR sub-blocks at 48 kHz.
  */
+#include "rack.h"
 #include <stdint.h>
 #include "dyn.h"
 #include "env2.h"
@@ -738,6 +739,7 @@ void lxr_save_xml_b2(void *prn, uint8_t *mem, struct lxr_state *st)
 {
     if (!prn || !mem)
         return;
+    rack_save_xml(prn, mem);                             /* the drum rack's slots, <rack> (rack.h) */
     int any = 0;
     for (unsigned q = 0; q < 16u; q++)
         if (DYN_LXR_VOICE(mem)[q] != 0u) { any = 1; break; }
@@ -771,6 +773,7 @@ void lxr_load_xml_b2(void *doc, uint8_t *mem)
     if (!d)
         return;
     void *sess = fw_xml_first(d, "session");
+    rack_load_xml(sess, mem);
     if (!sess)
         return;
     void *lxr = fw_xml_first(sess, "lxr");
@@ -837,6 +840,7 @@ void lxr_load_tick_b2(uint8_t *mem, uint8_t *view)
 {
     if (!mem || !view)
         return;
+    rack_load_tick(mem, view);
     struct lxr_load_ui *ui = (struct lxr_load_ui *)(mem + DYN_LXR_LOAD_UI_OFFSET);
     if (ui->magic == LXR_MAGIC && ui->view_ptr == (uint32_t)view)
         return;
@@ -857,6 +861,8 @@ int lxr_load_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     if (!mem || !view || !msg)
         return 0;
+    if (rack_load_msg(mem, view, msg))
+        return 1;
     if (msg[0] != 2u || *(const uint32_t *)(msg + 6) != LXR_SYNTH_BTN_ID)
         return 0;
     uint16_t cell = *(const uint16_t *)(view + LXR_LOAD_CELL);

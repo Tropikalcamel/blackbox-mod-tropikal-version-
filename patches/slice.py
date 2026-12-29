@@ -66,13 +66,26 @@ PATCHES = [
     hook(0x080A0B6C, 0x08093ECC, "sel_assign_clear"),   # a sample assigned to a pad that had one (0x90 = 0)
     hook(0x0809D622, 0x08093ECC, "sel_assign_clear"),   # recording done (0x95), after a reset
     hook(0x0809D686, 0x08093ECC, "sel_assign_clear"),   # recording done (0x95) into a pad already in Clip mode
-    # ChopShop + LXR (src/chopmode.c): the Mode list gets 7th (ChopShop) and 8th (LXR) entries
-    (0x0808D0E4, word(0x080EC87C), word(sym["chop_mode_names"])),       # the names: our 8-entry table
-    (0x0808CF0E, bytes.fromhex("0621"), bytes.fromhex("0821")),          # movs r1,#6 -> #8 (the count)
+    # ChopShop + LXR (src/chopmode.c): the Mode list gets a 7th entry (ChopShop); LXR and Drum start on the load page
+    (0x0808D0E4, word(0x080EC87C), word(sym["chop_mode_names"])),       # the names: our 7-entry table
+    (0x0808CF0E, bytes.fromhex("0621"), bytes.fromhex("0721")),          # movs r1,#6 -> #7 (the count)
     hook(0x080A1BE6, 0x0809FA50, "chop_set"),           # app msg 0x6e: positions -> stored mode + flag; Chop / Roll run
     hook(0x080A5A5A, 0x080BD74E, "chop_show_wave"),     # the Waveform screen's Mode popup highlight
     hook(0x080B8AA2, 0x080BD74E, "chop_show_pad"),      # the pad view's Mode popup highlight
     hook(0x080B8956, 0x08098D40, "chop_pages"),         # the pad view's pages: Chop + Roll on ChopShop's POS page
+    # Drum rack (src/rack.c): note -> slot, the browser's Load / Load All, the Waveform screen's slot buttons
+    hook(0x080588CA, 0x08055054, "rack_zone"),
+    # (the browser's own Load, 0x080B33E8 / 0x080B340A, comes through tune_fb_load in patches/seqmod.py)
+    hook(0x080B3426, 0x080A0AC8, "rack_load"),          # Load All: the pad made ready
+    hook(0x080B3472, 0x0809B3D8, "rack_all"),           # ... each file
+    hook(0x080B34A2, 0x0809B3D8, "rack_all"),           # ... the end (stock spreads the keys by file name)
+    hook(0x080A1612, 0x0804C3A8, "rack_preview"),       # the browser's preview empties the pad: not the rack
+    hook(0x080A11D8, 0x0804C3A8, "rack_preview"),
+    hook(0x080A3286, 0x0809EAEC, "rack_keys_page"),     # KEYS on the rack: the slots at once, no piano
+    hook(0x0805C82A, 0x0806E960, "rack_snap_on"),       # a sequence note onto the Keys scale: not the rack's (recorded ...
+    hook(0x0805C986, 0x0806E960, "rack_snap_off"),      # ... its end ...
+    hook(0x0805D2A4, 0x0806E960, "rack_snap_play"),     # ... played)
+    (0x080F0034, word(0x080A66DD), word(sym["rack_wave_msg"] | 1)),
     hook(0x0809DD28, 0x08093ECC, "chop_header_mode"),   # a fresh WAV header's mode: ChopShop stays ChopShop
     hook(0x0809DEF2, 0x080B5758, "chop_header_post"),   # ... and its refresh: chop the new sample
 ]

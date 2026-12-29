@@ -30,6 +30,7 @@ site,status,LXR,GEN
 0x080575d2,shared,voice_read_a,voice_read_a
 0x08057694,shared,voice_read_a,voice_read_a
 0x0805864c,shared,glide_retune_thunk,glide_retune_thunk
+0x080588ca,lxr,rack_zone,
 0x0805892a,shared,glide_start_thunk,glide_start_thunk
 0x0805895e,shared,env2_note_on_a,env2_note_on_a
 0x08058c34,shared,env_mod_attach,env_mod_attach
@@ -51,10 +52,12 @@ site,status,LXR,GEN
 0x0805b6e4,shared,duck_voice_start_a,duck_voice_start_a
 0x0805b9ba,shared,duck_voice_start_a,duck_voice_start_a
 0x0805c74a,shared,seqmod_launch_thunk,seqmod_launch_thunk
+0x0805c82a,lxr,rack_snap_on,
 0x0805c936,shared,repeat_rec_tick,repeat_rec_tick
+0x0805c986,lxr,rack_snap_off,
 0x0805d1d8,shared,seqmod_ratchet_tick_thunk,seqmod_ratchet_tick_thunk
 0x0805d238,shared,groove_s2t,groove_s2t
-0x0805d2a4,gen,,seqmod_mut_thunk
+0x0805d2a4,DIFFERS,rack_snap_play,seqmod_mut_thunk
 0x0805d3ce,shared,seqmod_arp_noteon_thunk,seqmod_arp_noteon_thunk
 0x0805d40a,shared,seqmod_ratchet_on_thunk,seqmod_ratchet_on_thunk
 0x0805d464,shared,seqmod_step_ticks,seqmod_step_ticks
@@ -179,6 +182,8 @@ site,status,LXR,GEN
 0x080a0aa2,shared,chord_note_on,chord_note_on
 0x080a0b6c,shared,sel_assign_clear,sel_assign_clear
 0x080a0cba,shared,sel_reset_cell,sel_reset_cell
+0x080a11d8,lxr,rack_preview,
+0x080a1612,lxr,rack_preview,
 0x080a1a72,shared,repeat_pad_up,repeat_pad_up
 0x080a1be6,shared,chop_set,chop_set
 0x080a23cc,shared,ps_key,ps_key
@@ -191,6 +196,7 @@ site,status,LXR,GEN
 0x080a30b8,shared,master_tools_info,master_tools_info
 0x080a30c4,shared,master_tools_info,master_tools_info
 0x080a3220,shared,master_back,master_back
+0x080a3286,lxr,rack_keys_page,
 0x080a3292,shared,sp_seqs,sp_seqs
 0x080a32b2,shared,mp_fx,mp_fx
 0x080a32de,shared,solo_mix_pressed,solo_mix_pressed
@@ -231,6 +237,9 @@ site,status,LXR,GEN
 0x080b0e88,shared,sel_accel,sel_accel
 0x080b33e8,shared,tune_fb_load,tune_fb_load
 0x080b340a,shared,tune_fb_load,tune_fb_load
+0x080b3426,lxr,rack_load,
+0x080b3472,lxr,rack_all,
+0x080b34a2,lxr,rack_all,
 0x080b3e0a,shared,tune_fb_audition,tune_fb_audition
 0x080b3e26,shared,tune_fb_audition,tune_fb_audition
 0x080b3f3e,lxr,lxr_pad_tile,
@@ -271,6 +280,7 @@ site,status,LXR,GEN
 0x080d07a0,shared,seq_del,seq_del
 0x080f0004,shared,sel_view_tick,sel_view_tick
 0x080f0008,lxr,sel_view_draw,
+0x080f0034,lxr,rack_wave_msg,
 0x080f00b4,shared,sp_list_msg,sp_list_msg
 0x080f00b8,shared,sp_list_note,sp_list_note
 0x080f0660,shared,rta_graph_draw,rta_graph_draw

@@ -4,6 +4,7 @@
  */
 #include "env2.h"
 #include "b2.h"
+#include "rack.h"
 #include <stdint.h>
 
 _Static_assert(sizeof(struct env2_state) <= 0x3800u, "env2_state exceeds 0x3800");
@@ -197,9 +198,12 @@ void *env2_source(const uint8_t *pad, const uint8_t *voice)
  * Fires on EVERY Sample / Granular / Multi-sample note-on (Pads, Keys, Sequencer, MIDI). */
 void env2_note_on_a(uint8_t *env_obj)
 {
-    fw_env_note_on(env_obj);
     struct env2_state *s = env2_state();
-    if (!s || !s->pool || !b2_live())
+    int live = s && b2_live();
+    if (live)
+        rack_note_b2((uint8_t *)s - ENV2_OFFSET, env_obj - 0x28u);   /* a rack slot's own Env 1: read by the call below */
+    fw_env_note_on(env_obj);
+    if (!live || !s->pool)
         return;
     const uint8_t *voice = env_obj - 0x28u;
     uintptr_t va = (uintptr_t)voice;

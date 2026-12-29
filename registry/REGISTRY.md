@@ -5,7 +5,7 @@ Common ancestor: e4af92d (SONG 0n4). Everything here is read from source, from t
 disassembly. Nothing in this file was tested on the unit. No code was changed.
 
 - `ids.csv`: all 500 setting ids, with the xml name on each line.
-- `hooks.csv`: 314 hook sites (branches and pointers into our code) on each line. Byte edits of stock are not in it.
+- `hooks.csv`: 319 hook sites (branches and pointers into our code) on each line. Byte edits of stock are not in it.
 - `test_registry.py`: the test, see section 6.
 
 ## Rules
@@ -61,6 +61,7 @@ Offsets are DYN_ORIGIN + x. The two lines use **no overlapping areas**.
 | 0x37790 | 16 | LXR | LXR voice per pad (dyn_state tail) |
 | 0x43b80 .. 0x43e00 | 640 | LXR | LXR settings cache (sequence page tail) |
 | 0x4df10 .. 0x4e010 | 256 | LXR | Synth button, waveform cache (Env 2 tail) |
+| **0x4e010 .. 0x4f010** | **4,096** | **LXR (claimed 2026-12-29)** | drum rack (rack.h), 2,448 used. Moves DYN_END to 0x4f010 on LXR; GEN keeps 0x4e010 and must not use this area |
 | LFO block tail | 0x100 + 0x874 | GEN | drum lanes, GEN patterns B-D |
 | repeat tail | 1,152 | GEN | Evolve state |
 | pianostrip tail | 0x138 + 0x48 | GEN | GEN page, MUT screen |
@@ -84,13 +85,14 @@ Merge estimate from the per-file sizes, no build made: bank 1 about 55,600 (abou
 has moved different code to bank 2: LXR the insert tick (about 980 B), GEN the piano strip and slice numbers (about 1,360 B).
 
 ## 4. Hooks
-290 sites are the same on both, 14 are LXR only, 8 GEN only, 2 differ.
+290 sites are the same on both, 21 are LXR only (7 of them the drum rack, claimed 2026-12-29), 7 GEN only, 3 differ.
 
 | Site | LXR | GEN | At a merge |
 |---|---|---|---|
+| 0x0805D2A4 | rack_snap_play | seqmod_mut_thunk | chain both: MUT's thunk, with the rack's test in place of its scale call (LXR 1e, 2026-12-29) |
 | 0x08065472, 0x080657FE | tune_ratio | tune_ratio_b | take GEN's (PIT 3b, it also passes the pad) |
 
-One byte edit differs too: 0x0808CF0E, the length of the pad Mode list, 8 on LXR and 7 on GEN. Take LXR's.
+One byte edit differs too: 0x0808CF0E, the length of the pad Mode list, 9 on LXR (8 before the drum rack) and 7 on GEN. Take LXR's.
 
 ## 5. Shared fixes missing on one side (read in the source, not run)
 Roi 2026-12-29: not ported now. Both come together at the merge: keep the LXR mod-slot fix and the GEN macro matrix load.

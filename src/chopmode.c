@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include "chop.h"
 #include "dyn.h"
+#include "rack.h"
 
 #define FN(addr) ((addr) | 1u)
 typedef int (*setting_fn)(const void *store, int param);
@@ -55,7 +56,7 @@ typedef void (*app_post_fn)(uint8_t *queue, void *msg);
 int chop_retempo(int q, int old, int new_code);         /* below: chop.c's, through bank 1 */
 #define MODE_SLICER  2
 #define POS_CHOP     3          /* the list position of ChopShop */
-#define POS_LXR      7          /* the list position of LXR (slot 8) */
+#define POS_LXR      7          /* past the list's end: an LXR pad lights no entry; the Synth button sets it */
 
 /* chop.c is in bank 2 (SEQ 0c.5). Its entry points, for bank 1: run only when b2_live(), handed stretch.c's area.
    Without bank 2: no chop, the Roll row's resting die, and chop_retempo's "nothing to reuse". */
@@ -106,10 +107,11 @@ const char *chop_roll_text(int q, char *buf)
     return b ? chop_roll_text_b2(b, q, buf) : "[:.:]";
 }
 
-/* the stock names (pointers read from the table at 0x080ec87c), ChopShop after Slicer, LXR in slot 8 */
-const char *const chop_mode_names[8] = {
+/* the stock names (pointers read from the table at 0x080ec87c), ChopShop after Slicer. LXR and Drum are not modes of this list:
+   both start on the empty pad's load page (Synth, Drum). Their pads light no entry here */
+const char *const chop_mode_names[7] = {
     (const char *)0x080ce7ac, (const char *)0x080ce7b4, (const char *)0x080ce7bc, "ChopShop",
-    (const char *)0x080ce7c4, (const char *)0x080ce7d0, (const char *)0x080ce7d8, "LXR",
+    (const char *)0x080ce7c4, (const char *)0x080ce7d0, (const char *)0x080ce7d8,
 };
 static const char *const type_names[9] = { "--", "Off", "1/4", "1/2", "Beat", "2 Beats", "Bar", "Find", "Random" };
 static const char *const tempo_names[3] = { "1/2", "x1", "x2" };
@@ -123,11 +125,18 @@ static int is_chop(const void *store)
 uint8_t *master_block(void);
 struct lxr_state;
 
+static int rack_is_b1(uint8_t *mb, unsigned q)          /* rack.c's rack_is, for bank 1 */
+{
+    return mb && RACK(mb)->magic == RACK_MAGIC && RACK(mb)->pad == q;
+}
+
 static int pos_of_q(const void *store, int mode, int q)  /* stored mode -> list position */
 {
     uint8_t *mb = master_block();
     if (mb && q >= 0 && q < 16 && DYN_LXR_VOICE(mb)[q])
         return POS_LXR;
+    if (q >= 0 && rack_is_b1(mb, (unsigned)q))
+        return POS_RACK;
     if (mode == MODE_SLICER && is_chop(store))
         return POS_CHOP;
     return mode >= 3 ? mode + 1 : mode;
@@ -161,7 +170,7 @@ int chop_set(uint8_t *app, void *ref, int id, int value, int extra)
     if (b2_live())
         return chop_set_b2(stretch_bank(), master_block(), (struct lxr_state *)dyn_block(DYN_LXR), app, ref, id, value, extra);
     if (id == P_MODE)
-        value = value == POS_LXR ? 0 : value == POS_CHOP ? MODE_SLICER : value > POS_CHOP ? value - 1 : value;
+        value = value >= POS_LXR ? 0 : value == POS_CHOP ? MODE_SLICER : value > POS_CHOP ? value - 1 : value;
     return fw_set_param(app, ref, id, value, extra);
 }
 

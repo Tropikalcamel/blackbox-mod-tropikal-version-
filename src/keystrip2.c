@@ -51,6 +51,7 @@
  */
 #include "scales.h"
 #include "keystrip.h"
+#include "rack.h"
 #include "seqmod.h"                               /* SEQ 0n: P_ARP_*, the arp's settings per sequence */
 
 #define FN(addr) ((addr) | 1u)
@@ -349,6 +350,10 @@ static void set_mode(struct keystrip *k, int mode)
 #define CELL_SIZE   0x3c
 #define CELL_COUNT  52
 #define CELL_NOTE   0x38
+#define CELL_NUMBER 0x37                          /* the slice's number is drawn */
+#define GRID_COUNT  0xc74                         /* how many slices */
+#define fw_keys_show ((void (*)(uint8_t *))((0x080ad978) | 1u))        /* one of the two grids, by VIEW_SLICES */
+#define fw_cell_note ((void (*)(uint8_t *, int))((0x080ad8ac) | 1u))   /* a square's note; ends the one it held */
 #define CELL_LIT    0x35                          /* stock lights a held square only with this set */
 #define CHORD_ROWS  4
 #define SCALES      ((const uint8_t *)0x24015a38u) /* stock's scale table: 0x1c each, offsets at + 1, count + 0x10 */
@@ -433,8 +438,34 @@ static int place(const struct keystrip *k, const uint8_t *cell, int *row, int *c
     return *row >= 0 && *row < CHORD_ROWS;
 }
 
+/* The drum rack on Keys: the slice grid with the eight slots only, two rows as on the rack's page (1 to 4 on top), on the white
+   keys from C2. -> the rack's memory if this grid view shows the rack pad */
+static unsigned keys_cell(const uint8_t *view);
+
+#define KEYS_OFFSET (0x56800u + 0x44110u)          /* keystrip.c's */
+
+static uint8_t *rack_keys(const struct keystrip *k, const uint8_t *view)
+{
+    uint8_t *mem = (uint8_t *)k - KEYS_OFFSET;
+    if (!view || piano(view))
+        return 0;
+    unsigned c = keys_cell(view), row = c >> 4, col = c & 15u;
+    return row < 4u && col < 4u && rack_is(mem, row * 4u + col) ? mem : 0;
+}
+
+/* the slot a square stands for, -1 = none */
+static int rack_square(const struct keystrip *k, const uint8_t *cell)
+{
+    if (!rack_keys(k, k->view) || !k->view[VIEW_SLICES])
+        return -1;
+    unsigned at = (unsigned)(cell - (k->view + GRID_SLICES + CELL_FIRST));
+    return at < RACK_SLOTS * CELL_SIZE && at % CELL_SIZE == 0 ? (int)(at / CELL_SIZE) : -1;
+}
+
 int kc_ours_b2(const struct keystrip *k, const uint8_t *cell)
 {
+    if (rack_square(k, cell) >= 0)
+        return 1;
     int n, row, col;
     if (!k->chord_on || !k->view || piano(k->view) || k->view[VIEW_SLICES])
         return 0;
@@ -562,7 +593,16 @@ void kc_draw_b2(const struct keystrip *k, const uint8_t *cell, const uint8_t *ct
     const int32_t *r = (const int32_t *)(cell + 4);
     int note = *(const int32_t *)(cell + CELL_NOTE);
     int colour = cell[CELL_LIT] && fw_note_held(note) ? COL_TEXT_LIT : COL_TEXT;
-    chord_of(k, cell, s, tag);
+    int slot = rack_square(k, cell);
+    if (slot >= 0) {                              /* its name, and the key it is on */
+        const struct rack_state *r = RACK((uint8_t *)k - KEYS_OFFSET);
+        s[put(s, 0, r->name[slot])] = 0;
+        int m = put(tag, 0, note_names[note % 12]);
+        tag[m++] = (char)('0' + note / 12 - 1);
+        tag[m] = 0;
+    } else {
+        chord_of(k, cell, s, tag);
+    }
     int len = text_len(s);
     if (len * 12 <= r[2] - 2) {                   /* big when it fits */
         int32_t at[4] = {r[0] + (r[2] - len * 12) / 2, r[1] + (r[3] - 16) / 2, len * 12, 16};
@@ -785,6 +825,30 @@ static void shrink(uint8_t *view)
     }
 }
 
+/* stock gives the rack its scale grid (its message 0x63 sets the kind again on every way in): the slots instead */
+static void rack_grid(struct keystrip *k, uint8_t *view)
+{
+    uint8_t *g = view + GRID_SLICES, *cell = g + CELL_FIRST;
+    if (!rack_keys(k, view))
+        return;
+    if (view[VIEW_SLICES] && *(int32_t *)(g + GRID_COUNT) == (int)RACK_SLOTS && !cell[CELL_NUMBER]
+        && *(int32_t *)(cell + CELL_SIZE + CELL_NOTE) == rack_note(1))
+        return;
+    view[VIEW_SLICES] = 1;
+    fw_keys_show(view);
+    *(int32_t *)(g + GRID_COUNT) = (int)RACK_SLOTS;
+    fw_layout(g, rack_note(0));
+    ((void (*)(uint8_t *, const char *))FN(0x080a3dec))(view + 0x2cc4u, "DRUM");    /* stock's text here: SLICE */
+    const int32_t *gr = (const int32_t *)(g + 4);
+    for (unsigned i = 0; i < RACK_SLOTS; i++, cell += CELL_SIZE) {
+        int32_t to[4] = {gr[0] + (int)(i & 3u) * gr[2] / 4, gr[1] + (i < 4u ? gr[3] / 2 : 0), gr[2] / 4, gr[3] / 2};
+        (*(rect_fn *)(*(uint8_t **)cell + W_SET_RECT))(cell, to);
+        fw_cell_note(cell, rack_note(i));
+        cell[CELL_NUMBER] = 0;                    /* stock's slice number: the note - 35 */
+    }
+    strip_hide(g, 0);
+}
+
 static void build(struct keystrip *k, uint8_t *view)
 {
     k->view = view;
@@ -881,6 +945,7 @@ void ks_tick_b2(struct keystrip *k, uint8_t *view, uint32_t now)
     arp_publish(k);
     replace_deletes(k);
     shrink(view);
+    rack_grid(k, view);
     if (k->close) {                               /* BACK: the box, else the arp strip */
         k->close = 0;
         if (k->editing)

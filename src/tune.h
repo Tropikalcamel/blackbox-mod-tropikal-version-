@@ -45,6 +45,7 @@
 
 #include "scales.h"
 
+#define TUNE_BROWSE_KIT 2
 struct tune {
     uint32_t magic;                       /* TUNE_MAGIC once initialized */
     uint16_t index[SCALE_SLOTS];          /* 212 B: Allami file offsets */
@@ -67,7 +68,7 @@ struct tune {
     volatile uint8_t scl_loaded;          /* 1 = valid .scl in scl_cents/note_count/scl_name */
     volatile uint8_t list_dirty;          /* disk -> GUI: refresh P_TUNING label */
     uint8_t list_taken;                   /* GUI: 1 once dyn_names installed in registry */
-    volatile uint8_t browsing;            /* 1 = Screen 8 File Browser is open for *.scl */
+    volatile uint8_t browsing;            /* 1 = Screen 8 File Browser is open for *.scl, TUNE_BROWSE_KIT: for the drum rack's *.kit (rack.c) */
     volatile uint8_t allami_na;           /* 1 = Allami has no table for the Keys scale / root (the row says "n/a") */
     uint8_t _pad[2];
     char     scl_name[TUNE_NAME_MAX];     /* 24 B: display name */

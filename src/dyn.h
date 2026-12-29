@@ -28,7 +28,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x4e010u)      /* one past the last (+0x3800 for ENV2; net -0x2000 boot SDRAM via 0x47 cell cap 96->64) */
+#define DYN_END       (DYN_ORIGIN + 0x4f010u)      /* one past the last (+0x1000 for the drum rack, rack.h; +0x3800 for ENV2; net -0x2000 boot SDRAM via 0x47 cell cap 96->64) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -44,6 +44,7 @@
 #define DYN_LXR_VOICE(mem)   ((volatile uint8_t *)((mem) + DYN_LXR_VOICE_OFFSET))
 #define DYN_LXR_CFG_OFFSET   (DYN_ORIGIN + 0x43b80u)    /* 0x280 B in seqpage's unused tail (before PADMOD 0x43e00): XML reload cache */
 #define ENV2_OFFSET      (DYN_ORIGIN + 0x4a810u)   /* env2.h: 16x32 polyphonic Env 2 + PadView strip UI, 0x3800 */
+#define RACK_OFFSET      (DYN_ORIGIN + 0x4e010u)   /* rack.h: the drum rack, 0x1000 */
 #define DYN_LXR_LOAD_UI_OFFSET (ENV2_OFFSET + 0x3700u)  /* 0x100 B in env2's spare tail: Screen 4 Synth button (0xa0 B) */
 /* 0x3e110 seqmod.c 0x1000, 0x3f110 pianostrip.c 0x2c00, 0x41d10 songstrip.h 0x400, 0x42110 seqpage.c 0x2000, 0x44110 keystrip.c 0x2000,
    0x46110 arp.c 0x2000 (seqmod.h ARP_OFFSET), 0x48110 tune.h 0x400 (struct tune + streaming read buffer, SCL fix),

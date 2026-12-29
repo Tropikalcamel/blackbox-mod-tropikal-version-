@@ -76,6 +76,7 @@ struct env2_state {
     uint8_t ui_lxr_p2;             /* 0=LXR Page 1 (8 knobs), 1=LXR Page 2 (6 knobs) */
     uint8_t ui_lxr_on;             /* 1 if last PadView pad was in LXR mode */
     uint8_t ui_lxr_tab;            /* LXR pads, stock page 3: 1 = the LXR tab (sixth), 0 = FX */
+    uint8_t ui_rack;               /* the pad on the PadView is the drum rack (rack.h) */
 };
 
 /* Bank 1 entry points */

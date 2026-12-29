@@ -20,6 +20,7 @@
  * After two such boots in a row, the next boot's own load (its first request, within ~30 s) is skipped (the unit comes up with an empty
  * session; Tools says "Skip"). Any load that finishes clears the count.
  */
+#include "rack.h"
 #include <stdint.h>
 #include "dyn.h"
 #include "macro.h"
@@ -265,6 +266,7 @@ void dyn_poll(uint8_t *mem)
         return;
     volatile struct dyn_state *s = st(mem);
     s->frames++;
+    rack_poll(mem);                                          /* rack.c: Load All, the slots' names */
     uint32_t a = s->ask;
     if (!a || a > DYN_SLOTS)
         return;

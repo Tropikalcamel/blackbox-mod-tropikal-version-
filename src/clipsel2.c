@@ -7,6 +7,7 @@
  * without bank 2 the stand-in does what stock does there. The engine side (setup, the spawns, the block, the resets)
  * stays in bank 1: it runs while a preset loads at boot, before b2_live() can say yes.
  */
+#include "rack.h"
 #include <stdint.h>
 #include "stretch.h"
 #include "dyn.h"
@@ -636,6 +637,7 @@ void sel_view_tick_b2(struct str_bank *bk, uint8_t *mem, struct lxr_state *lst, 
         lxr_refresh_knobs(mem, lst, view, 0);
     else if (clip_mode(view))
         take_tempo(bk, view);
+    rack_wave_tick(mem, view);
     fw_wave_tick(view, flags);
 }
 
@@ -653,6 +655,7 @@ void sel_view_draw_b2(uint8_t *mem, struct lxr_state *lst, uint8_t *view, void *
         }
     }
     fw_wave_draw(view, ctx);
+    rack_wave_draw(mem, view, ctx);
     if (!ctx || !is_lxr)
         return;
     uint8_t *cv = *(uint8_t **)((uint8_t *)ctx + 4);

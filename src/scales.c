@@ -75,10 +75,9 @@ void tune_defaults(void *store)
  */
 typedef float (*ratio_fn)(int semitones);
 typedef void (*fb_audition_fn)(uint8_t *app, const char *path, int flag);
-typedef void (*fb_load_fn)(uint8_t *app, const char *path, void *cell_ref, int load_all);
 #define fw_stock_ratio  ((ratio_fn)(0x0805f6b8u | 1u))
 #define fw_fb_audition  ((fb_audition_fn)(0x080a1560u | 1u))
-#define fw_fb_load      ((fb_load_fn)(0x080a0ac8u | 1u))
+void rack_load(uint8_t *app, const char *path, const void *ref, int multi);
 #define TUNE_CARD_FOUND (*(const volatile uint8_t *)(0x240021a4u + 0x15u))
 
 float tune_ratio(int r0, int r1, int r2, int note)
@@ -119,5 +118,5 @@ void tune_fb_load(uint8_t *app, const char *path, void *cell_ref, int load_all)
         tune2_fb_load(m, app, path);
         return;
     }
-    fw_fb_load(app, path, cell_ref, load_all);
+    rack_load(app, path, cell_ref, load_all);           /* the drum rack's slots, else stock's load (rackhook.c) */
 }
