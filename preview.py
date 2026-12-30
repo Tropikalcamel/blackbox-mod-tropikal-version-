@@ -48,14 +48,14 @@ def _boot_init(self, image, *a, **k):
 emu.Emu.__init__ = _boot_init
 
 PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
-if PAGE not in ("keys", "roll", "gen", "drum", "mut", "matrix", "follow", "dots"):
-    sys.exit("--page keys | roll | gen | drum | mut")
+if PAGE not in ("keys", "roll", "gen", "drum", "euclid", "mut", "matrix", "follow", "dots"):
+    sys.exit("--page keys | roll | gen | drum | euclid | mut")
 
 
 def setup(test, cut):
     """a test's own setup of a page (stock's real view, ours on it), run up to its first check of what a tap does"""
     src = open(test, encoding="utf-8").read()
-    if PAGE in ("drum", "mut", "dots"):          # the mode list's hooks are in the sequencer build only
+    if PAGE in ("drum", "euclid", "mut", "dots"):          # the mode list's hooks are in the sequencer build only
         src = src.replace("+seqfix+fx2+", "+seqfix+seqmod+fx2+")
     gl = {"__name__": "preview"}
     with contextlib.redirect_stdout(io.StringIO()):
@@ -72,7 +72,7 @@ if PAGE == "keys":
     img = open(g["IMG"], "rb").read()
     e.call(0x080AB614, GUI + 0x280 + 0x3C, count=50_000_000)     # the root's title bar, built by its own constructor
     TITLE_TEXT = "Keys"
-elif PAGE in ("roll", "gen", "drum", "mut", "dots"):
+elif PAGE in ("roll", "gen", "drum", "euclid", "mut", "dots"):
     # stock's piano roll view with the strip on it, as test_pianostrip.py builds it (constructor, first frame)
     g = setup("test_pianostrip.py", 'check("a later frame does not build again"')
     e, VIEW, GUI = g["e"], g["V"], 0x24100000
@@ -281,7 +281,7 @@ if __name__ == "__main__":
         sys.exit(0)
     use_font(font)
     tag = theme.replace(" ", "").lower() + ("" if font == "stock" else "-" + font)
-    if PAGE in ("drum", "dots"):
+    if PAGE in ("drum", "euclid", "dots"):
         # The drum view (drumpage2.c, bank 2: run with BANK2_NEW=1) on sequence 1. Real: the roll view, its header, its
         # mode button and list (stock's refresh and pop-up, through our hooks), the registry with the 4th name, the
         # drawing. Stand-ins: the app's stores (PARAMS, by cell), the pads' names, the pattern's notes.
@@ -330,6 +330,67 @@ if __name__ == "__main__":
             e.uc.mem_write(g["MSG"], struct.pack("<HHIHHiii", 0x66, 0, 0x080CFBA4, 0x100, 0, 1, 0, 0))
             e.call(struct.unpack_from("<I", img, 0x080F168C - 0x08040000)[0], VIEW, g["MSG"], count=50_000_000)
         refresh()
+        if PAGE == "euclid":
+            # The Euclid Pads view (euclidpage2.c, bank 2), sequence 1: P_DRUM = 2. Rings, cubes, value rows, ticker.
+            # (a) lanes 16/4 rot 0, 12/5 rot 2, 7/3 rot 0, 32/13 rot 4, lane 4 picked, ticker at k = 21; (b) lane 1
+            # picked; (c) lane 4 at 100 pulses, 37 hits.
+            frame(29990)
+            g["tap"](0xE6, 30000)                             # the mode button: stock's list, with its 5th name
+            frame(30010)
+            shot(f"preview/euclid-modelist-frame-{tag}.png", theme)
+            if not os.environ.get("ML_NOMOCK"):                     # a six-row mock, for the size check only (stock's fill, then ours)
+                NAMES = ["PADS", "KEYS", "MIDI", "DRUM", "EUCLID PADS", "MELODIC"]
+                ptrs = 0x70018000
+                for i, nm in enumerate(NAMES):
+                    e.uc.mem_write(ptrs + 0x40 + 16 * i, nm.encode() + bytes(1))
+                    e.w32(ptrs + 4 * i, ptrs + 0x40 + 16 * i)
+                e.call(0x080BD398, VIEW + 0xE2D0, ptrs, 6, count=50_000_000)
+                e.call(e.sym["mode_list_fit"], VIEW + 0xE2D0, 6, count=50_000_000)
+                e.uc.mem_write(VIEW + 0xE2D0 + 0x34 + 0xA0 * 5 + 0x65, b"MELODIC\0")
+                g["tick"]()
+                shot(f"preview/euclid-modelist-frame-mock6-{tag}.png", theme)
+            g["tap"](0xE6, 30020)
+            SEQP[0x17A] = 2
+            refresh()                                             # the header reads EUCLID
+            EB = 0xC0000000 + 0x56800 + 0x3E110 + 0xD20
+            PGE = 0xC0000000 + 0x56800 + 0x3C800 + 0x160
+            def lanes(spec):
+                for i, (n, h, r) in enumerate(spec):
+                    e.uc.mem_write(EB + 8 + 8 * i, bytes([n, h, r, 0, 100, 100, 0, 0x30 | i]))
+            def ticker(k, beat):
+                e.w32(PGE + 0x64, k)
+                e.w32(PGE + 0x60, beat)
+            A = [(16, 4, 0), (12, 5, 2), (7, 3, 0), (32, 13, 4)]
+            frame(30000)
+            lanes(A)
+            e.uc.mem_write(PGE + 0x41, bytes([3]))                # lane 4 picked
+            ticker(21, 1)
+            frame(30100)
+            ticker(21, 2)
+            frame(30110)
+            shot(f"preview/euclid-a-lane4-{tag}.png", theme, passes=True)
+            e.uc.mem_write(PGE + 0x41, bytes([0]))                # lane 1 picked
+            frame(30120)
+            ticker(21, 3)
+            frame(30130)
+            shot(f"preview/euclid-b-lane1-{tag}.png", theme, passes=True)
+            lanes([A[0], A[1], A[2], (100, 37, 0)])
+            e.uc.mem_write(PGE + 0x41, bytes([3]))
+            ticker(21, 4)
+            frame(30140)
+            ticker(21, 5)
+            frame(30150)
+            shot(f"preview/euclid-c-100-37-{tag}.png", theme, passes=True)
+            e.uc.mem_write(PGE + 0x42, bytes([1]))                # the second value row lit
+            frame(30160)
+            shot(f"preview/euclid-d-row2-{tag}.png", theme, passes=True)
+            g["tap"](0x27, 30200)                                 # "...": RESET, FOLLOW, AUTO
+            frame(30210)
+            shot(f"preview/euclid-e-menu-{tag}.png", theme, passes=True)
+            g["tap"](0x2A, 30300)                                 # FOLLOW
+            frame(30310)
+            shot(f"preview/euclid-f-follow-{tag}.png", theme, passes=True)
+            sys.exit(0)
         frame(30000)
         if PAGE == "dots":                                    # the three-dots menu (FOL 1e): its pictures are dots_pictures.py's
             exec(open(os.environ.get("DOTS", "dots_pictures.py")).read())

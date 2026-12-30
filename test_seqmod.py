@@ -155,7 +155,7 @@ check("registered: Ratio N / D 1..16 (labels swapped, seqfix 0dfd41f), PGM 0..12
                                 (P_PGM, 1, "PGM:", 0, 128),
                                 (P_BANK, 1, "Bank:", 0, 128), (P_RFMT, 1, "RFmt:", 0, 1), (P_MSEQ, 1, "Master Seq:", 1, 16),
                                 (0x193, 1, "REP:", 1, 8)] + [(p, 1, "Arp:", 0, m) for p, m, _x, _d in ARP]
-      + [(0x17A, 1, "drum", 0, 1), (0x19A, 1, "drum", 0, 0xFFFFFFF), (0x19C, 1, "drum", 0, 0xFFFFFFF)],                  # batch 7: Drum mode's flag (drum.h P_DRUM)
+      + [(0x17A, 1, "drum", 0, 3), (0x19A, 1, "drum", 0, 0xFFFFFFF), (0x19C, 1, "drum", 0, 0xFFFFFFF)],                  # batch 7: Drum mode's flag, 1 Drum, 2 Euclid Pads (drum.h P_DRUM)
       regs)
 check("xml names", [e.cstr(r[5]) for r in regs] == ["rationum", "ratioden", "pgm", "bank", "ratiopat", "mastseq", "ratchetui"]
       + [x for _p, _m, x, _d in ARP] + ["drum", "drumlen", "drumlenb"])

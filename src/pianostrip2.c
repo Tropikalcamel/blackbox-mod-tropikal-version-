@@ -34,13 +34,14 @@ typedef int (*msg_fn)(uint8_t *view, const uint16_t *msg);
 #define DOTS_ITEM_W   116                         /* stock's EDIT menu item (its column width) */
 #define DOTS_ITEMS    4
 #define ID_DOTS_GEN   0x28                        /* the EDIT menu's first four items keep their ids (Cut, Copy, Paste, Clear Seq): */
-#define ID_DOTS_EVENT 0x29                        /* ... here they are GEN (CLR on a Drum sequence), EVENT, FOLLOW, AUTO */
+#define ID_DOTS_EVENT 0x29                        /* ... here they are GEN (CLR on a Drum sequence, RESET on Euclid), EVENT (not on Euclid), FOLLOW, AUTO */
 #define ID_DOTS_FOLLOW 0x2a
 #define ID_DOTS_AUTO  0x25
 #define F_LAID        1u                          /* struct strip pad0 bits: the header is laid out, */
 #define F_DRUM        2u                          /* the first row reads CLR, */
 #define F_EVENT       4u                          /* EVENT is lit, */
 #define F_FOLLOW      8u                          /* the menu shows FOLLOW. pad1: bits 0 .. 1 the lit row, 8 .. 23 the knob counts */
+#define F_EUCLID      16u                         /* the rows are Euclid's: RESET, FOLLOW, AUTO */
 #define DOTS_GREY     9                           /* palette index of a dim label (the unselected "ROOT" look) */
 #define P_ROLE        0x163
 #define P_LAYER       0xc0
@@ -161,6 +162,10 @@ static void mut_tick(struct strip *p, uint8_t *mem, uint8_t *view)
     mut_ui_tick(mem, view, !pg->shown, p->menu[M_CLEAR]);
 }
 
+int euclid_page_tick(uint8_t *mem, uint8_t *view);   /* euclidpage2.c, as the next two */
+int euclid_page_up(uint8_t *mem);
+void euclid_page_reset(uint8_t *mem);
+
 /* ---- THREE DOTS: "..." replaces GEN and Event in the header; its menu is stock's own EDIT menu, four rows ----
    Stock lays the header out once, in the view constructor (FUN_080c04dc: the only callers of FUN_080c5040 in the roll's code), so
    the rects written here stay. The EDIT menu (view + 0xbc10, nine items in two columns) has no other use now: its first four items
@@ -277,6 +282,8 @@ static void follow_open(struct strip *p, uint8_t *mem, uint8_t *view)
     p->pad1 = 0;                                  /* Role lit, no knob counts yet */
     for (int i = 0; i < DOTS_ITEMS; i++)
         strip_rect(menu + 0x34 + 0xa0 * i, (struct rect){54, 147 - 35 * i, 212, 31});
+    if (menu[0x34 + 0xa0 + W_HIDDEN])             /* Euclid's menu has no EVENT row, FOLLOW needs all four */
+        strip_hide(menu + 0x34 + 0xa0, 0);
     menu[0x34 + 0xa0 * 3 + 0x34 + 0x53] = 3;      /* the fourth row is Link now, not the dim AUTO */
     set_pressed(menu + 0x34, 0);
     strip_label(menu + 0x34, "FOLLOW");
@@ -373,7 +380,9 @@ static void dots_tick(struct strip *p, uint8_t *mem, uint8_t *view)
     struct rect ed = *(const struct rect *)(view + VIEW_EDIT + 4);
     int32_t dx = g2.x - 1 - DOTS_W;
     uint8_t *menu = view + VIEW_MENU;
-    int drum = drum_page_up(mem);
+    int drum = drum_page_up(mem), euc = euclid_page_up(mem);
+    if (!!(p->pad0 & F_EUCLID) != euc)            /* to or from Euclid: the rows are laid again */
+        p->pad0 &= ~(F_LAID | F_FOLLOW);
     if ((p->pad0 & F_FOLLOW) && menu[W_HIDDEN])   /* FOLLOW shut (BACK, a tap outside, the page left): the four rows again */
         p->pad0 &= ~(F_FOLLOW | F_LAID);
     if (!(p->pad0 & F_LAID) || ed.x != dx) {
@@ -385,15 +394,17 @@ static void dots_tick(struct strip *p, uint8_t *mem, uint8_t *view)
         for (int i = 0; i < 9; i++) {
             uint8_t *it = menu + 0x34 + 0xa0 * i;
             if (i < DOTS_ITEMS) {
-                strip_rect(it, (struct rect){dx + DOTS_W - DOTS_ITEM_W, 147 - 35 * i, DOTS_ITEM_W, 31});
-                strip_label(it, i == 1 ? "EVENT" : i == 2 ? "FOLLOW" : i == 3 ? "AUTO" : drum ? "CLR" : "GEN");
+                strip_rect(it, (struct rect){dx + DOTS_W - DOTS_ITEM_W, 147 - 35 * (euc && i ? i - 1 : i), DOTS_ITEM_W, 31});
+                if (i == 1 && (menu + 0x34 + 0xa0)[W_HIDDEN] != euc)
+                    strip_hide(it, euc);                               /* Euclid: no EVENT row, the two below move up */
+                strip_label(it, i == 1 ? "EVENT" : i == 2 ? "FOLLOW" : i == 3 ? "AUTO" : euc ? "RESET" : drum ? "CLR" : "GEN");
                 set_pressed(it, 0);                                    /* (stock's pressed look sets the label colour: before ours) */
                 it[0x34 + 0x53] = i == 3 ? DOTS_GREY : 3;              /* AUTO: a dim label (the colour byte at label + 0x53) */
             } else {
                 strip_hide(it, 1);
             }
         }
-        p->pad0 = (p->pad0 & ~(F_DRUM | F_EVENT)) | F_LAID | (drum ? F_DRUM : 0u);
+        p->pad0 = (p->pad0 & ~(F_DRUM | F_EVENT | F_EUCLID)) | F_LAID | (drum ? F_DRUM : 0u) | (euc ? F_EUCLID : 0u);
     }
     if (!view[VIEW_EVENT + W_HIDDEN])
         strip_hide(view + VIEW_EVENT, 1);
@@ -448,6 +459,10 @@ void ps_tick_b2(uint8_t *mem, uint8_t *roll)
     if (f != p->fold) {
         p->fold = (uint8_t)f;
         strip_label(p->btn[B_FOLD], fold_names[f]);
+    }
+    if (euclid_page_tick(mem, view)) {            /* Euclid Pads: its own view (euclidpage2.c), no GEN, no Drum */
+        dots_tick(p, mem, view);                  /* the "..." menu: RESET, FOLLOW, AUTO */
+        return;
     }
     int was = drum_page_up(mem);
     dots_tick(p, mem, view);
@@ -520,7 +535,9 @@ int ps_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
                     p->pad1 = id == ID_DOTS_EVENT ? 0u : id == ID_DOTS_FOLLOW ? 1u : 2u;     /* the row; the knob counts start again */
             } else if (id == ID_DOTS_GEN) {
                 close_edit(view);
-                if (drum_page_up(mem))
+                if (euclid_page_up(mem))
+                    euclid_page_reset(mem);
+                else if (drum_page_up(mem))
                     drum_page_clr(mem, !drum_page_clr(mem, -1));   /* CLR: its box (drum_clr) */
                 else
                     gen_open_b2(mem, view);

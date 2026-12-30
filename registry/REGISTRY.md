@@ -5,7 +5,7 @@ Common ancestor: e4af92d (SONG 0n4). Everything here is read from source, from t
 disassembly. Nothing in this file was tested on the unit. No code was changed.
 
 - `ids.csv`: all 500 setting ids, with the xml name on each line.
-- `hooks.csv`: 314 hook sites (branches and pointers into our code) on each line. Byte edits of stock are not in it.
+- `hooks.csv`: 315 hook sites (branches and pointers into our code) on each line. Byte edits of stock are not in it.
 - `test_registry.py`: the test, see section 6.
 
 ## Rules
@@ -84,7 +84,7 @@ Merge estimate from the per-file sizes, no build made: bank 1 about 55,600 (abou
 has moved different code to bank 2: LXR the insert tick (about 980 B), GEN the piano strip and slice numbers (about 1,360 B).
 
 ## 4. Hooks
-290 sites are the same on both, 14 are LXR only, 8 GEN only, 2 differ.
+290 sites are the same on both, 14 are LXR only, 9 GEN only, 2 differ.
 
 | Site | LXR | GEN | At a merge |
 |---|---|---|---|

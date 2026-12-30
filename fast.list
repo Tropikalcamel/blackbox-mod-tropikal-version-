@@ -18,3 +18,13 @@ test_guidechord.py
 test_guide_play.py
 test_guide_keys.py
 test_dots.py
+test_pianostrip_nob2.py
+test_pianostrip.py
+test_drum.py
+test_drummode.py
+test_pianoslice.py
+test_drumapp.py
+test_gen_live.py
+test_gen_live_entry.py
+test_euclidpage.py
+test_euclid_live.py

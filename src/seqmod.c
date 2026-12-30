@@ -264,7 +264,7 @@ void seqmod_register(void *table)                     /* from comp_register, wit
                                                                                  the label small, as VEL: / PLAY: */
     for (int i = 0; i < ARP_SETTINGS; i++)                /* SEQ 0n: the arp's, on no page (the Keys strip shows them) */
         fw_register_num(table, arp_param[i], TYPE_INT, "Arp:", 0, arp_max[i], arp_xml[i]);
-    fw_register_num(table, P_DRUM, TYPE_INT, "drum", 0, 1, "drum");         /* on no page: only saved and loaded */
+    fw_register_num(table, P_DRUM, TYPE_INT, "drum", 0, 3, "drum");         /* on no page: only saved and loaded */
     fw_register_num(table, P_DRUM_LEN, TYPE_INT, "drum", 0, 0xfffffff, "drumlen");
     fw_register_num(table, P_DRUM_LEN2, TYPE_INT, "drum", 0, 0xfffffff, "drumlenb");
 }
@@ -456,14 +456,40 @@ int seqmod_mut_pitch(const uint8_t *frame, int pitch, const uint8_t *seq)
    The set handler (case 0xb7) reads the cell's old mode at 0x0809febc: drum_mode_thunk comes here with the new value.
    Low word: the old mode, as stock asked; high word: the new one, Drum turned into PADS + the flag. PADS <-> Drum does
    not cross PADS, so the notes stay; KEYS / MIDI clear the flag. */
-const char *const drum_mode_names[4] = {(const char *)0x080ce5f0u, (const char *)0x080ce5f8u, (const char *)0x080cafc0u,
-                                        "DRUM"};      /* stock's PADS, KEYS, MIDI */
+const char *const drum_mode_names[5] = {(const char *)0x080ce5f0u, (const char *)0x080ce5f8u, (const char *)0x080cafc0u,
+                                        "DRUM", "EUCL"};      /* stock's PADS, KEYS, MIDI */
+
+/* Euclid Pads (euclidpage.h) keeps at most EUC_MAX_SEQS sequences: a 17th is not entered (the mode stays as it was) */
+static int euc_full(const void *self)
+{
+    int n = 0;
+    for (unsigned r = 0; r < 4; r++)
+        for (unsigned c = 0; c < 5; c++) {
+            const uint8_t *st = (const uint8_t *)0x24020088u + 0x1c00u + r * 0x370u + c * 0xb0u;      /* a sequence's pattern A store: layer 0 */
+            n += st != self && fw_setting(st, P_DRUM) == 2;
+        }
+    return n >= 16;
+}
+
+/* The header mode button's click handler fills stock's list with FUN_080bd398 (0x080c0ca6): stock's fill, then, for this
+   list only (its names table is ours) and with bank 2 live, the list laid out again (modelist2.c) */
+void mode_list_fit(uint8_t *menu, int n);                /* modelist2.c, bank 2 */
+void mode_list_populate(uint8_t *menu, const char *const *names, int n)
+{
+    ((void (*)(uint8_t *, const char *const *, int))(0x080bd398u | 1u))(menu, names, n);
+    if (names == drum_mode_names && b2_live())
+        mode_list_fit(menu, n);
+}
 
 uint64_t drum_mode_set(void *store, int param, int value)
 {
-    int drum = value == MODE_DRUM;
-    fw_store_set(store, P_DRUM, drum);
-    return (uint64_t)(uint32_t)(drum ? 0 : value) << 32 | (uint32_t)fw_setting(store, param);
+    int old = fw_setting(store, param), flag = value == MODE_DRUM ? 1 : value == MODE_EUCLID ? 2 : 0;
+    if (flag == 2 && fw_setting(store, P_DRUM) != 2 && euc_full(store)) {
+        value = old;                                     /* refused: as it was */
+        flag = old ? 0 : fw_setting(store, P_DRUM);
+    }
+    fw_store_set(store, P_DRUM, flag);
+    return (uint64_t)(uint32_t)(value >= MODE_DRUM ? 0 : value) << 32 | (uint32_t)old;
 }
 
 /* The piano roll header's mode button and its list (bl @0x0809986c): the mode to show. With bank 2 not
@@ -471,7 +497,8 @@ uint64_t drum_mode_set(void *store, int param, int value)
 int drum_mode_get(const void *store, int param)
 {
     int mode = fw_setting(store, param);
-    return !mode && fw_setting(store, P_DRUM) ? MODE_DRUM : mode;
+    int flag = fw_setting(store, P_DRUM);
+    return !mode && flag ? MODE_DRUM + (flag > 1) : mode;
 }
 
 /* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. where = the pattern
@@ -493,7 +520,7 @@ void seqmod_msg(uint8_t *seq, unsigned param, int value, unsigned where)
         int i = where >> 8 ? -1 : seqmod_lane_in(state(), seq, value != 0);
         if (i < 0)
             return;
-        state()->last[i].drum = value != 0;
+        state()->last[i].drum = value == 1 || value == 2 ? (uint8_t)value : 0;   /* 1 = Drum, 2 = Euclid Pads (drum.c: drum_mode) */
         uint8_t any = 0;
         for (i = 0; i < LANES; i++)
             any |= state()->last[i].drum;

@@ -83,6 +83,9 @@ TAIL = [
     ("drum lanes", sym("DRUM_OFFSET"), sym("DRUM_BYTES"), "lfo"),
     ("padmod", sym("PADMOD_OFFSET"), sym("PADMOD_BYTES"), "seqpage"),
     ("macro matrix", sym("MACRO_MAT_OFFSET"), sym("MACRO_MAT_BYTES"), "seqpage"),
+    ("euclid table", sym("EUC_OFFSET"), 728, "seqmod"),
+    ("euclid page", sym("EUC_PG_OFFSET"), 172, "repeat"),
+    ("gen pitch evolve slots", sym("GEN_EVO_OFFSET"), sym("EVO_BYTES"), "repeat"),
 ]
 top = {n: (n, o, s) for n, o, s in TOP}
 for n, o, s, parent in TAIL:
@@ -97,11 +100,20 @@ for n, o, s, parent in TAIL:
     check(not hit, "%s touches no other top-level owner %s" % (n, hit))
 
 # the parents' own structs must stay out of the tails: the asserts are in the source
-text = {f: open(f, errors="replace").read() for f in ("src/keystrip.c", "src/lfo.h", "src/pianostrip.h", "src/seqpage.c", "src/padmod.h", "src/macro.h")}
+text = {f: open(f, errors="replace").read() for f in ("src/keystrip.c", "src/lfo.h", "src/pianostrip.h", "src/seqpage.c", "src/padmod.h", "src/macro.h", "src/euclidpage.h", "src/repeat.h")}
 check("GEN pattern A (gen.h GEN_OFFSET) takes the block's tail from 0x1800" in text["src/keystrip.c"], "keystrip vs GEN assert present")
 check("GEN patterns B-D take the tail of the LFO block" in text["src/lfo.h"], "lfo_state vs GEN B-D assert present")
 check("GEN page (genpage.h) has the part's tail" in text["src/pianostrip.h"], "strip vs GEN page assert present")
 check("sizeof(struct seqpage) <= 0x2000" in text["src/seqpage.c"], "seqpage struct assert present")
+
+check("seqmod's block tail" in text["src/euclidpage.h"] and "the table starts behind struct seqmod_state" in text["src/euclidpage.h"]
+      and "the repeat block's free part below the Evolve slots" in text["src/euclidpage.h"] and "the page starts after note repeat's state" in text["src/euclidpage.h"],
+      "Euclid: sizeof(euc_state) <= EUC_BYTES, sizeof(euc_page) <= EUC_PG_BYTES, seqmod_state <= 0xd20 and rpt_state <= 0x160 asserts present")
+check(sym("EUC_OFFSET") == sym("SEQMOD_OFFSET") + 0xd20, "the Euclid table starts at seqmod + 0xd20 (master.c clears its magic there)")
+check(sym("EUC_PG_OFFSET") == sym("REPEAT_OFFSET") + 0x160, "the Euclid page starts at REPEAT_OFFSET + 0x160")
+check(sym("EUC_OFFSET") + 728 <= sym("SEQMOD_OFFSET") + sym("SEQMOD_BYTES") and sym("EUC_PG_OFFSET") + 172 <= sym("GEN_EVO_OFFSET"),
+      "the table ends inside seqmod's block, the page ends below pitch's Evolve slots")
+check("0x56800u + 0x3e110u + 0xd20u" in open("src/master.c").read(), "master.c clears the Euclid magic at boot")
 
 # the unused room in seqpage's tail below PadMod: seqpage's measured struct (0x16d0, GCC 15.2.1)
 check(sym("SEQPAGE_OFFSET") + 0x16d0 <= sym("PADMOD_OFFSET"), "seqpage struct (0x16d0) ends below PadMod")
