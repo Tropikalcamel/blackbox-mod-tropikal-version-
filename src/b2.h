@@ -45,7 +45,9 @@
 #define B2_MARK          ((volatile uint32_t *)0x388003c8u)
 #define B2_TRIES_ID      ((volatile uint32_t *)0x388003ccu)
 #define B2_TRIES_N       ((volatile uint32_t *)0x388003d0u)
-#define B2_DIAG          ((volatile uint32_t *)0x388003d4u)   /* last fail stage: u/r/w/W (loader) or h/s/e/E (scan) */
+#define B2_DIAG          ((volatile uint32_t *)0x388003d4u)   /* why it is not paired. Loader: p reset while writing, u open / unlock,
+   r erase, w word or card read, W header, v reads back different. Scan: h no payload, s sum, e / E ECC. Since LXR 1j2 an
+   h never replaces a loader letter; so an h after a write = it was written and read back well, and then was gone. */
 #define B2_MARK_SCANNING 0x4e435332u         /* "2SCN" */
 #define B2_MARK_NAMING   0x4d414e32u         /* "2NAM": b2_present is reading it, to decide what the lists call the effects */
 #define B2_MARK_CLAIMING 0x4d4c4332u         /* "2CLM": the loader is reading it, to decide whether it may erase it */

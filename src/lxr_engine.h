@@ -38,6 +38,7 @@
 #define P_LXR_P_SLP    0x9eu   /* 0..1000: pitch envelope slope, Drum and Snare (500 = straight, as before LXR 1g) */
 #define P_LXR_FLT_DRV  0xc7u   /* 0..1000: what goes into the LXR filter (the original's filter drive) */
 #define P_LXR_COUNT    21u
+extern const uint16_t lxr_ids[P_LXR_COUNT];
 #define LXR_FLT_BB     6u      /* P_LXR_FLT's last entry: the LXR filter is off and the Blackbox 24 dB filter does it */
 
 struct lxr_params {

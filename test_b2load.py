@@ -650,6 +650,35 @@ if WRITES:
         loop.append(poll())
     check("WRITE BUILD - write, restart, and the next boot unpaired again: two restarts, then it stops (it restarted for ever before 0m.1)",
           loop == [True, True, False, False], loop)
+    # LXR 1j2: the letter that says why a write failed outlives the next boot's scan, which finds no payload ("h")
+    def next_boot(bank):
+        kept, n, k = word(DIAG), word(TRIES_N), word(TRIES_ID)
+        fresh(bank=bank, tries=(k, n), claim=True)
+        uc.mem_write(DIAG, struct.pack("<I", kept))
+        flash.word_error = 2048
+    fresh(bank=b"", claim=True)
+    flash.word_error = 1024
+    poll()
+    seen = [readout()[:5]]
+    for _ in range(2):
+        next_boot(b"")
+        poll()
+        seen.append(readout()[:5])
+    check("LXR 1j2 - a word that will not program: 'w' on the first boot, and still 'w' two boots later",
+          seen == ["!+1w ", "!+2w ", "!+2w "], seen)
+    fresh(bank=b"", claim=True)
+    cut = uc.hook_add(UC_HOOK_MEM_WRITE, lambda *_: uc.emu_stop() if len(flash.words) >= 5000 else None, begin=B2, end=B2 + LIMIT - 1)
+    uc.emu_start(e.sym["b2_load_poll"] | 1, 0x0807FFF0, count=2_000_000_000)     # the unit resets after 5,000 words
+    uc.hook_del(cut)
+    early = (flash.locked, word(DIAG))
+    next_boot(b"")
+    uc.mem_write(TRIES_N, struct.pack("<I", 2))
+    poll()
+    check("LXR 1j2 - a reset in the middle of the write: 'p' at the next boot", early == (False, ord("p")) and readout().startswith("!+2p "),
+          (early, readout()))
+    fresh(bank=b"", claim=True)
+    again = poll()
+    check("LXR 1j2 - a write that reads back well leaves no letter", again and word(DIAG) == 0, hex(word(DIAG)))
 
 # ---------------------------------------------------------------- whose is it? (3.3.d) - an erase cannot be taken back
 CLAIM_MARK = 0x4D4C4332

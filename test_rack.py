@@ -711,8 +711,8 @@ lpage(ECELL)
 check("the load page starts with 1x and its list closed", text(CHOICE + 0x65) == "1x" and e.r8(EL + 0x30) == 1, text(CHOICE + 0x65))
 lmsg(0xE6)
 three = entries()
-check("the list next to Load: stock's two, Drum and Synth Kit, 1x lit", e.r8(EL + 0x30) == 0 and len(three) == 4 and three[2:] == ["Drum", "Synth Kit"]
-      and [e.r8(EL + 0x34 + 0xA0 * i + 0x96) for i in range(4)] == [1, 0, 0, 0], (three, e.r8(EL + 0x30)))
+check("the list next to Load: stock's two, Drum, Synth Kit and Instrument, 1x lit", e.r8(EL + 0x30) == 0 and len(three) == 5 and three[2:] == ["Drum", "Synth Kit", "Instrument"]
+      and [e.r8(EL + 0x34 + 0xA0 * i + 0x96) for i in range(5)] == [1, 0, 0, 0, 0], (three, e.r8(EL + 0x30)))
 lpress(EL + 0x34 + 0xA0 * 2)
 check("a tap on Drum: the button says Drum, the pad is not touched yet",
       text(CHOICE + 0x65) == "Drum" and st("pad") == NONE and setting(ECELL, 0xEA) == 0, (text(CHOICE + 0x65), st("pad")))

@@ -28,7 +28,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x4f810u)      /* one past the last (+0x800 for the Synth Kit, synkit.h; +0x1000 for the drum rack, rack.h; +0x3800 for ENV2; net -0x2000 boot SDRAM via 0x47 cell cap 96->64) */
+#define DYN_END       (DYN_ORIGIN + 0x4fc10u)      /* one past the last (+0x400 for instr.h; +0x800 for the Synth Kit, synkit.h; +0x1000 for the drum rack, rack.h; +0x3800 for ENV2; net -0x2000 boot SDRAM via 0x47 cell cap 96->64) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -44,6 +44,8 @@
 #define DYN_LXR_VOICE(mem)   ((volatile uint8_t *)((mem) + DYN_LXR_VOICE_OFFSET))
 #define DYN_LXR_CFG_OFFSET   (DYN_ORIGIN + 0x4f410u)    /* XML reload cache (at 0x43b80, 0x280 B, until LXR 1g's two new knobs) */
 #define DYN_LXR_CFG_BYTES    0x400u
+#define IN_OFFSET        (DYN_ORIGIN + 0x4f810u)   /* instr.h: instrument files */
+#define IN_BYTES         0x400u
 #define ENV2_OFFSET      (DYN_ORIGIN + 0x4a810u)   /* env2.h: 16x32 polyphonic Env 2 + PadView strip UI, 0x3800 */
 #define RACK_OFFSET      (DYN_ORIGIN + 0x4e010u)   /* rack.h: the drum rack, 0x1000 */
 #define SK_OFFSET        (DYN_ORIGIN + 0x4f010u)   /* synkit.h: the Synth Kit's slots */

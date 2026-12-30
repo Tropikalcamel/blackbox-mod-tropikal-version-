@@ -399,7 +399,11 @@ void b2_load_poll(void)
         unsigned n = tries();
         if (n < B2_MAX_TRIES) {
             tries_set(n + 1u);                           /* before the write, so one that kills the boot still counts */
-            if (b2_program() && b2_rescan())
+            bkp_put(B2_DIAG, 'p');                       /* LXR 1j2: still up at the next boot = the unit reset in here */
+            int written = b2_program();
+            if (written)
+                bkp_put(B2_DIAG, 'v');                   /* every step reported clean; stays if it does not read back */
+            if (written && b2_rescan())
                 restart();       /* the count stays up until a boot finds bank 2 paired (above): if that boot does
                                     not, for any reason, write -> restart -> unpaired is not a loop but two tries */
         }

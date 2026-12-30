@@ -322,7 +322,11 @@ shut = seen()
 uc.mem_write(RACK + 4, b"\xff")
 frame(n=4)
 hid = [e.r8(RACK + MENU + 0xA0 * k + 0x30) for k in range(5)]
-check("a pad that is not the rack: no menu left, the name box is wide again", hid == [1] * 5 and TITLE()[2] == 185, (hid, TITLE()))
+check("a pad that is not the rack: its menu is closed, only the '...' of a single pad is left (LXR 1j)", hid == [0, 1, 1, 1, 1] and TITLE()[2] == 137, (hid, TITLE()))
+uc.mem_write(e.r32(APP + 0x1840 + 0xF0 + 0x60 + 0x18) & 0xFFFFFFFF, b"\0")
+frame(n=4)
+hid = [e.r8(RACK + MENU + 0xA0 * k + 0x30) for k in range(5)]
+check("an empty pad: no menu left, the name box is wide again", hid == [1] * 5 and TITLE()[2] == 185, (hid, TITLE()))
 check("the rack's memory: nothing after it was written", uc.mem_read(RACK + 0xF70, 0x90) == GUARD)
 print(f"{fails} failed" if fails else "all passed")
 sys.exit(1 if fails else 0)

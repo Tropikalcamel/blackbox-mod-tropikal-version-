@@ -50,7 +50,7 @@ _Static_assert(sizeof(struct lxr_cfg_cache) <= DYN_LXR_CFG_BYTES, "struct lxr_cf
 
 float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
 
-static const uint16_t lxr_ids[P_LXR_COUNT] = {
+const uint16_t lxr_ids[P_LXR_COUNT] = {
     P_LXR_WAVE, P_LXR_FM_AMT, P_LXR_FM_FRQ, P_LXR_FM_WAV,
     P_LXR_P_AMT, P_LXR_P_DEC, P_LXR_CLICK, P_LXR_DRIVE,
     P_LXR_PWM, P_LXR_CLK_NUM, P_LXR_SNAP, P_LXR_FLT, P_LXR_MOD, P_LXR_DECIM,

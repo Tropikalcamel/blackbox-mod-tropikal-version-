@@ -82,9 +82,9 @@ struct rack_state {
     char kit_name[32];                     /* the last kit saved or loaded: offered as the name */
     char kit_ask[32];                      /* a name that exists: saving it again replaces the file */
     char kit_buf[600];
-    uint8_t kit_synth;                     /* the kit job is the Synth Kit's */
+    uint8_t kit_synth;                     /* whose file the kit job is about: the rack's, the Synth Kit's, an instrument (JOB_ in rack.c) */
     uint8_t play_q;                        /* the pad `playing` is on */
-    uint8_t load_synth;                    /* the load page: load_cell's choice is Synth Kit, not Drum */
+    uint8_t load_synth;                    /* the load page: load_cell's choice: Drum, Synth Kit, Instrument (LOAD_ in rack.c) */
     uint8_t _r2;
 };
 #define RACK_BYTES   0x1000u
@@ -132,6 +132,7 @@ const char *rack_choke_name(uint8_t *mem, unsigned q);
 void rack_choke_step(uint8_t *mem, unsigned q);
 void rack_kit_pick(uint8_t *mem, uint8_t *app, const char *path);   /* the browser's Load, opened by the menu's Load */
 /* disk task */
+void kit_full_path(char *out, const char *path);                     /* a sample's place from the card's top, 256 bytes (GUI task) */
 void rack_disk_b2(uint8_t *mem);                                    /* a kit file's reads and writes */
 
 /* project file */
