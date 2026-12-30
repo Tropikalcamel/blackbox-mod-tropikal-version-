@@ -85,6 +85,7 @@ static void roll_rect(struct strip *p, uint8_t *roll, const struct rect *r)
 }
 
 void gen_tick_b2(uint8_t *mem, uint8_t *view);   /* genpage2.c */
+int euclid_page_tick(uint8_t *mem, uint8_t *view);   /* euclidpage2.c */
 int drum_page_tick(uint8_t *mem, uint8_t *view); /* drumpage2.c, as the next four */
 int drum_page_up(uint8_t *mem);
 int drum_page_clr(uint8_t *mem, int set);
@@ -147,6 +148,8 @@ void ps_tick_b2(uint8_t *mem, uint8_t *roll)
         p->fold = (uint8_t)f;
         strip_label(p->btn[B_FOLD], fold_names[f]);
     }
+    if (euclid_page_tick(mem, view))              /* Euclid Pads: its own view (euclidpage2.c), no GEN, no Drum */
+        return;
     int was = drum_page_up(mem);
     if (drum_page_tick(mem, view)) {              /* batch 7: a Drum sequence shows its own view (drumpage2.c), no GEN */
         drum_clr(p, mem, view);

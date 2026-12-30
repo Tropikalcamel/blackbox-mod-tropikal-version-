@@ -82,6 +82,7 @@ TAIL = [
     ("drum lanes", sym("DRUM_OFFSET"), sym("DRUM_BYTES"), "lfo"),
     ("padmod", sym("PADMOD_OFFSET"), sym("PADMOD_BYTES"), "seqpage"),
     ("macro matrix", sym("MACRO_MAT_OFFSET"), sym("MACRO_MAT_BYTES"), "seqpage"),
+    ("euclid (table + page)", sym("EUC_OFFSET"), sym("EUC_BYTES"), "repeat"),
 ]
 top = {n: (n, o, s) for n, o, s in TOP}
 for n, o, s, parent in TAIL:
@@ -96,11 +97,16 @@ for n, o, s, parent in TAIL:
     check(not hit, "%s touches no other top-level owner %s" % (n, hit))
 
 # the parents' own structs must stay out of the tails: the asserts are in the source
-text = {f: open(f, errors="replace").read() for f in ("src/seqmod.c", "src/lfo.h", "src/pianostrip.h", "src/seqpage.c", "src/padmod.h", "src/macro.h")}
+text = {f: open(f, errors="replace").read() for f in ("src/seqmod.c", "src/lfo.h", "src/pianostrip.h", "src/seqpage.c", "src/padmod.h", "src/macro.h", "src/euclidpage.h", "src/repeat.h")}
 check("GEN takes the tail of seqmod's block" in text["src/seqmod.c"], "seqmod_state vs GEN assert present")
 check("GEN patterns B-D take the tail of the LFO block" in text["src/lfo.h"], "lfo_state vs GEN B-D assert present")
 check("GEN page (genpage.h) has the part's tail" in text["src/pianostrip.h"], "strip vs GEN page assert present")
 check("sizeof(struct seqpage) <= 0x2000" in text["src/seqpage.c"], "seqpage struct assert present")
+
+check("the repeat block's free tail" in text["src/euclidpage.h"] and "the table starts after note repeat's state" in text["src/euclidpage.h"],
+      "Euclid: sizeof(euc_state) <= EUC_BYTES and rpt_state <= 0x160 asserts present")
+check(sym("EUC_OFFSET") == sym("REPEAT_OFFSET") + 0x160, "Euclid starts at REPEAT_OFFSET + 0x160 (master.c clears its magic there)")
+check("0x56800u + 0x3c800u + 0x160u" in open("src/master.c").read(), "master.c clears the Euclid magic at boot")
 
 # the unused room in seqpage's tail below PadMod: seqpage's measured struct (0x16d0, GCC 15.2.1)
 check(sym("SEQPAGE_OFFSET") + 0x16d0 <= sym("PADMOD_OFFSET"), "seqpage struct (0x16d0) ends below PadMod")

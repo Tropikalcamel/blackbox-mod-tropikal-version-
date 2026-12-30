@@ -479,6 +479,7 @@ seqmod 0x080c04d6 bl ps_roll_rect
 seqmod 0x080c064c bl ps_roll_rect
 seqmod 0x080c0880 word ps_gen_label
 seqmod 0x080c08b8 bl pf_menu_add
+seqmod 0x080c0ca6 bl mode_list_populate
 seqmod 0x080c145c bl pf_refresh
 seqmod 0x080c179a bl ratchet_knob
 seqmod 0x080c17ba bl pf_pitch
