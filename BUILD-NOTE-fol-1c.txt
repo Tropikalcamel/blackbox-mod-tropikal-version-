@@ -1,0 +1,28 @@
+BUILD-NOTE: FOL 1c = FOL 1b + GEN Follow Master guide, role Bass. Not yet tested on the unit.
+Date: 2026-12-30. Tree: E:\bbox mod\BBox-seq-follow, branch seqmod-follow (uncommitted). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "FOL 1c".
+Bank 2 id 0xc990fa33 (both files carry it). Bank 1 .cave 56,023 B, bank 2 273,408 B (FOL 1b: 270,400 B).
+Packaged on ./check.sh --fast: only the known test_prism fails (it fails on stock HEAD too).
+
+What changed
+- Guide = Master (Mode Matrix, Main) now does something for a GEN whose role is Bass and whose Pitch engine is on:
+  its notes are the Master sequence's chords (Master Seq / Master Pat, Seq 1's). The master need not be playing or unmuted.
+- Notes: the chord's root (C2 + root), with fifth, third and a lead-in to the next root as Independence goes up:
+  0..24 root and fifth; 25..49 + a lead into the next chord's root; 50+ + the third; 75+ + a note beside the next one.
+- A chord played in a little late (by hand) still counts from its step; the master's speed hold (Double / Half) is followed.
+- One note a step (the lanes merge into one line); PADS output moves only the Tak lane.
+- Nothing changes without Guide = Master and role Bass. Guide Scale / Maqam, other roles, Pitch off: as in FOL 1b.
+- A change of the master's notes is picked up within about 16 idle calls (a short lag); a change of Master Seq / Master Pat on the next step.
+
+Before the test: work on a copy of a project, not the only one.
+
+Check on the unit
+1. Tools shows FOL 1c without "!".
+2. Seq 1: Guide Master, Master Seq = a Keys sequence with 4 chords; a GEN with Pitch on, role Bass: it follows the chords. Independence 0, 50, 100.
+3. Edit a master chord while it plays: the bass follows within a moment. Change Master Pat.
+4. Master stopped or muted: still follows. Master with Double / Half held.
+5. Guide Scale and role not Bass: plays as FOL 1b.
+6. Listen: does it sound like a bass line (roots, fifths, lead-ins)? Roi decides by ear.
+7. CPU with several GENs, as for 1b (about 4 GEN engines was the limit).
+
+Fallback: flash-fol-1b.

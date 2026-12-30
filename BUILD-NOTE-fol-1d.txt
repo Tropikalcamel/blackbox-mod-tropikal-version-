@@ -1,0 +1,38 @@
+BUILD-NOTE: FOL 1d = FOL 1b + GEN Bass under Guide = Master + Keys / MIDI sequences that follow the master's chords. Not yet tested on the unit.
+Date: 2026-12-30. Tree: E:\bbox mod\BBox-seq-follow, branch seqmod-follow (uncommitted; source state in E:\bbox mod\flash-fol-1d-source.patch). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "FOL 1d".
+Bank 2 id 0xa3eace26 (both files carry it). Bank 1 .cave 56,023 B, bank 2 273,888 B (FOL 1b: 270,400 B; FOL 1c: 273,408 B).
+Packaged on ./check.sh --fast: only the known test_prism fails (it fails on stock HEAD too).
+
+What is new against FOL 1b
+1. GEN Bass under Guide = Master: a GEN with role Bass and Pitch on plays the chords of the Master sequence (Master Seq / Master Pat, Seq 1's):
+   root, fifth, third and a lead-in to the next root as Independence goes up (0..24 root and fifth; 25..49 + lead-in; 50+ + third; 75+ + a note beside the next).
+   The master may be stopped or muted, and may have Double / Half held. A chord played in a little late still counts from its step.
+2. Keys and MIDI sequences with a melodic role (Stabs, Bass, Melody, Acid, Pad, Drone, Glitch, and Shadow .. Ghost) under Guide = Master:
+   each played note moves to the nearest note of the master's chord at that time (the lower one of two), with the chance 100 - Independence.
+   Independence 0 = every note moves, 40 = about 60 % move, 100 = every note stays as written. Rhythm, velocity and length stay.
+   It prefers a chord note your Keys scale keeps. Pitch 0 (the pad's own note) never moves. PADS mode and Drum sequences are not touched.
+   A MUT note moves first (its alternative pitch), then follows.
+
+Follow rules that work
+- Drums, Kick, Snare, Hihat, Clap, Perc (a GEN) with a Link to a leader (a drum sequence or a GEN). Tested on the unit in FOL 1b.
+- Bass on a GEN under Guide = Master (new).
+- All melodic roles on Keys / MIDI sequences under Guide = Master (new).
+No effect yet: the other melodic roles on a GEN (Stabs, Melody, Acid, Pad, Drone, Glitch, Shadow .. Ghost), Guide Maqam, Circle, Call and answer, Anchor.
+Nothing changes without Guide = Master on Seq 1's pattern. Guide Scale / Maqam, role None and the drum roles play as in FOL 1b.
+
+Before the test: work on a copy of a project, not the only one.
+
+Check on the unit
+1. Tools shows FOL 1d without "!".
+2. Seq 1: Guide Master. Master Seq = a Keys sequence with four chords (a chord a bar). A GEN with Pitch on, role Bass: it plays roots / fifths of the chords. Independence 0, 50, 100.
+3. A Keys sequence with a melody and role Melody (or Stabs, Pad ...): Independence 0 puts every note on a chord note; 40 about 60 %; 100 leaves it as written.
+4. Edit a master chord while it plays: the Keys notes follow at the next note, the GEN Bass within a moment. Change Master Pat.
+5. Master stopped or muted: still follows. Master with Double / Half held.
+6. Ratio, Step Mode on / off on the Keys sequence and on the master. Play directions (Reverse, Ping-Pong, Random) on the Keys sequence: not proven in the emulator, listen for notes on the wrong chord.
+7. A narrow Keys scale: the note ends on a chord note the scale keeps, when there is one.
+8. PADS mode, a Drum sequence, role None, Guide Scale: as before.
+9. Listen: does it sound right? Roi decides by ear.
+10. CPU with several GENs and a following Keys sequence, as for 1b (about 4 GEN engines was the limit).
+
+Fallback: flash-fol-1c (Bass only) or flash-fol-1b.

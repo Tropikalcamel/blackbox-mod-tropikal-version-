@@ -1,0 +1,48 @@
+BUILD-NOTE: FOL 1e = FOL 1d + the three-dots menu on the note editor. Not yet tested on the unit.
+Date: 2026-12-30. Tree: E:\bbox mod\BBox-seq-follow, branch seqmod-follow (uncommitted; source state in E:\bbox mod\flash-fol-1e-source.patch). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "FOL 1e".
+Bank 2 id 0x038685ed (both files carry it). Bank 1 .cave 56,023 B (unchanged), bank 2 275,712 B (FOL 1d: 273,888 B). No new SDRAM.
+Packaged on ./check.sh --fast: only the known test_prism fails (it fails on stock HEAD too).
+
+What is new against FOL 1d: the "..." menu (the rest is FOL 1d: GEN Bass under Guide = Master, Keys / MIDI sequences that follow the master's chords)
+- The note editor's header: ONE "..." button replaces GEN and Event (it has GEN's old width); the mode button (KEYS / MIDI / PADS / DRUM) gets the room that is left.
+- "..." opens a menu under it: GEN, EVENT, FOLLOW, AUTO.
+  GEN opens the GEN page as the GEN button did (CLR on a Drum sequence: the first row is CLR and opens the Clear box).
+  EVENT toggles the Event bar, as the Event button did; it is lit while the bar is on, tap it again to turn the bar off.
+  AUTO is grey and does nothing yet.
+  FOLLOW: the menu turns into a title and three rows for THIS sequence and the pattern you edit (A .. D), the Mode Matrix's values:
+    Role: (None .. Drums, 21 names, the matrix's order), Independence: 0 .. 100, Link: None / Seq 1 .. Seq 16 (never itself).
+    Role is lit when it opens. Tap a row to light it; turn ANY of the four knobs to change the lit row, one step a detent, no wrap.
+    A stored role (None .. Glitch) goes to the app like a change in the Mode Matrix (saved with the project, project marked changed);
+    Shadow .. Drums are kept in the follow block (the <follow> part of the project file, as before). Independence and Link mark the project changed.
+- BACK, or a tap beside the rows, closes the menu or FOLLOW and stays on the page (BACK does not leave Event: use EVENT in the menu).
+  Leaving the page closes it. While the menu is open no knob reaches the roll or the Event bar.
+- Stock's EDIT menu rows (Cut, Copy, Paste, Clear Seq, Double, Import, Fold items) are gone from this menu; the strip buttons Fold / Copy / Clear / Double do the same
+  (Copy again quickly = Cut, Clear twice = Undo, Double held = Import, as in FOL 1d).
+
+Follow rules that work
+- Drums, Kick, Snare, Hihat, Clap, Perc on a GEN with a Link to a leader (a drum sequence or a GEN). Tested on the unit in FOL 1b.
+- Bass on a GEN under Guide = Master (FOL 1c/1d).
+- All melodic roles on Keys / MIDI sequences under Guide = Master (FOL 1d): each note moves to the nearest note of the master's chord with the chance 100 - Independence.
+- The menu itself (new): sets Role, Independence and Link for any sequence and pattern; they are the same values the Mode Matrix shows.
+No effect yet: the other melodic roles on a GEN (Stabs, Melody, Acid, Pad, Drone, Glitch, Shadow .. Ghost), Guide Maqam, Circle, Call and answer, Anchor, AUTO.
+
+Known, left as it is: in the Event bar the PLAY readout "PLAY: ALWAYS" is clipped at the left (the value is too long for its slot). It is the same in FOL 1d (checked with a plain copy);
+it is stock's layout of that bar, not changed here.
+
+Before the test: work on a copy of a project, not the only one.
+
+Check on the unit
+1. Tools shows FOL 1e without "!". The note editor header shows [grid] [A] [KEYS ...........] [...] [grid]; no GEN and no Event button.
+2. "..." opens the four rows under it. Tap GEN: the GEN page opens; BACK returns to the roll with the header as it was. A sequence left on GEN still comes back on GEN.
+3. "..." > EVENT: the Event bar shows, the roll gets shorter; "..." again: EVENT is lit; tap it: the bar goes. BACK with the menu open closes the menu only.
+4. A tap beside the rows closes the menu. While it is open turn the knobs: the roll and the Event bar do not move.
+5. A Drum sequence: "..." first row reads CLR; it opens the Clear box (Pad n / All) as the CLR button did.
+6. FOLLOW on a Keys sequence: Role is lit; turn a knob: the role changes one name a detent, no wrap; compare with the Mode Matrix (Follow tab) for the same pattern.
+   Tap Independence, turn: 0 .. 100. Tap Link, turn: None, Seq 1 .. 16, skipping the sequence itself. Change pattern A .. D in the editor: FOLLOW shows that pattern's values.
+7. Save the project, load it again: Role / Independence / Link are as you left them (the Mode Matrix shows them too).
+8. The GEN, Event and FOLLOW rows on a sequence that is playing: playing does not stop or hiccup.
+9. AUTO is grey and does nothing.
+10. As FOL 1d: GEN Bass under Guide = Master, Keys sequences that follow the chords; CPU with several GENs.
+
+Fallback: flash-fol-1d (no menu), 1c, 1b.

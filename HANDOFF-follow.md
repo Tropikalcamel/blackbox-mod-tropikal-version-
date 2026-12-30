@@ -1,3 +1,52 @@
+# GEN Follow: handoff after FOL 1e (2026-12-30)
+
+State: FOL 1c, 1d and 1e built and tested on the unit by Roi, 2026-12-30: all working by ear, saving works (project load and save keep Role / Independence / Link). Roi is testing longer to fine tune; the numbers to tune are listed below. Branch seqmod-follow.
+Packages (all on this PC, not in git): E:\bbox mod\flash-fol-1c (bank 2 id 0xc990fa33), flash-fol-1d (0xa3eace26), flash-fol-1e (0x038685ed, the newest; BLACKBOX.bin sha256 ff76c2b1..., BBEXTRA.BIN 95559e36...). Fallbacks 1d, 1c, 1b. The source of each: flash-fol-1c-source.patch, -1d-, -1e- in E:\bbox mod (against the FOL 1b commit).
+
+Built
+- FOL 1c: the Master guide's chord table and the GEN role Bass. Guide = Master (Mode Matrix Main, Seq 1's pattern) reads the Master Seq / Master Pat sequence's notes from its pattern state (playing or not, muted or not) into a table of up to 16 chords (src/guidechord.c, src/guideplay.c, follow_block.gc). A GEN with role Bass and Pitch on plays the root, fifth, third and a lead-in to the next root as Independence goes up (guidechord.c gc_bass_note); one note a step (the lanes merge into one line); PADS output moves only the Tak lane. The table is rebuilt when the master's setting changes (at once) or its notes change (every 16th idle call looks). The master's own Ratio and its Double / Half hold are followed.
+- FOL 1d: Keys and MIDI sequences with a melodic role (Stabs, Bass, Melody, Acid, Pad, Drone, Glitch, Shadow .. Ghost) under Guide = Master: each note moves to the nearest note of the master's chord at its time (the lower one of two; a note the Keys scale keeps is preferred), with the chance 100 - Independence (Independence = share of notes that stay as written: 0 every note moves, 100 none). genlive.c gen_player_note, after MUT's roll, from stock's player hook at 0x0805d2a4; the note's time is the player's frame + 0x20. Event pitch 0 (the pad's own note), PADS mode and Drum sequences are never moved.
+- FOL 1e: the three-dots menu on the note editor (src/pianostrip2.c). "..." replaces GEN and Event in the header (GEN's old width; the mode button gets the rest); its menu (stock's own EDIT menu, relabelled) has GEN (CLR on a Drum sequence), EVENT (a toggle, lit while the bar is on), FOLLOW, AUTO (grey, inert). FOLLOW turns the menu into a title and three rows for this sequence and the pattern being edited: Role, Independence, Link (the Mode Matrix's values); tap lights a row, any of the four knobs changes it one step a detent, no wrap. A stored role (0..12) is posted to the app as stock's 0x6e setting (saved, project marked changed), roles 13..20 go in follow_block.role; Independence and Link mark the project changed. BACK, a tap beside the rows (the menu has our own touch up / down slots) and leaving the page close it; while it is open no knob reaches the roll or the Event bar.
+
+Follow rules that work
+- Drums, Kick, Snare, Hihat, Clap, Perc on a GEN with a Link (FOL 1b, unit-tested).
+- Bass on a GEN under Guide = Master (1c).
+- All melodic roles on Keys / MIDI sequences under Guide = Master (1d).
+- Role, Independence and Link set from the roll's "..." menu or the Mode Matrix (same values).
+No effect yet: the other melodic roles on a GEN (Stabs, Melody, Acid, Pad, Drone, Glitch, Shadow .. Ghost), Guide Maqam, Circle, Call and answer, Anchor, AUTO in the menu.
+
+Numbers (PC build, GCC 15.2.1; Unicorn)
+- Bank 1 cave 56,023 B (56,031 with some build ids: a constant in b2_ok), unchanged by all three builds, no new hook. Bank 2: 1c 273,408 B, 1d 273,888 B, 1e 275,712 B (270,400 at 1b). SDRAM: +0 (follow_block 868 of the 928 B reserved: gc table 72 B + 12; the menu keeps its flags in struct strip's spare pad0 / pad1).
+- Cost: a GEN step call with Bass on is about +11 % (22.7k vs 20.5k instructions, 4-chord master), stack unchanged (2,000 B step, 864 B idle). A Keys note: 367 instructions when not following, about 1.9k with a 12-note master, 6.3k with 255 notes, one 193k rebuild at the first note after the master changes; 236 B stack below the player's frame. (test_guide_play.py --cost, test_guide_keys.py --cost.)
+
+Tests (all in fast.list; the first four run on the real ARM code)
+- test_guidechord.py (chord table, roots, Bass notes over Independence 0..100), test_guide_play.py (through gen_tick), test_guide_keys.py (through stock's hook with stock's own scale snap), test_guide_lane.py (stock's load sends the arp defaults, so Seq 1 and a never-started master are in sm->last[]), test_dots.py (header, menu, touch through stock's target search, knobs, Role through the app, limits, patterns A..D, the Mode Matrix both ways, late release, save and load).
+- test_pianostrip / test_genpage / test_drumapp reach GEN and CLR through the menu now (tap "..." then the first row); no check was dropped.
+- Full check.sh at the FOL 1e commit: only the known failures (discokit, duck, macro_morph, macro_params, macro_sources, prism). confetti, munchi, relapse, savexml are not run by check.sh (they count as failed there): run by hand, all pass (savexml 36, confetti 28, munchi 33, relapse 33; savexml takes about 30 minutes).
+- Pictures: `BANK2_NEW=1 python3 preview.py "Blue LCD" --page dots` (dots_pictures.py), from a copy that has its own out/ (preview writes into preview/).
+
+Known limits
+- Bass picks up a master edit in the idle calls (every 16th looks): a short lag; the Keys path hashes at each note and has none.
+- Two notes of a chord can land on the same note (a nearest-note rule, no spreading).
+- Play directions (Reverse, Ping-Pong, Random) on a Keys sequence: the note's time is the player's own (pass start + event start); not proven in the emulator that it is the note's own step.
+- Mode Matrix edits of Link / Independence do not mark the project as changed (they only write the block's bytes); the "..." menu does.
+- Role from the menu: one post to the app with the value it ends on when a knob turn has several detents.
+- "PLAY: ALWAYS" in the Event bar is clipped at the left (the value is too long for its slot); old, stock's layout, the same in FOL 1d.
+- The master's pattern longer than 256 notes: the rest is not read; more than 16 distinct chords: the first 16.
+
+Where the tuning numbers live
+- Bass notes: src/guidechord.c gc_bass_note (Independence < 25 root / fifth; 25 .. 49 a lead-in to the next root in 50 % of the bars; 50 and up the third in 50 % and the lead-in in 70 %; 75 and up a note a half or whole step beside the next one in 40 .. 100 %) and the motif root root fifth root(third) fifth root in motif().
+- Chord grouping: gc_build's window (src/guideplay.c build(): u / 4, a quarter step) and the quarter-step lead of chord_at() (same file): a chord played in a little late counts from its step.
+- Keys notes: guide_note() in guideplay.c (nearest chord note, the lower of two; the scale-kept first pass).
+- Rhythm followers: the RANGE[] and rule() tables at the top of src/followplay.c (Roi tunes by ear).
+
+Next
+- Roi's fine tuning of the Bass and the Keys follow (the numbers above).
+- The other melodic roles on a GEN (Stabs, Melody, Pad, Drone, Glitch, Shadow .. Ghost) under the guide; Maqam; Circle; Call and answer; Anchor; AUTO in the menu.
+- CPU: about 4 GEN engines is the unit's limit (see the FOL 1b section); a per-bar gen_eval cache is still open.
+- Run the tests: `. "/e/bbox mod/shim/env.sh"`, cd back to BBox-seq-follow, ./build.sh, both patch.py lines of check.sh, then ./check.sh --fast; a full check takes a long time (run it in the background, never rebuild out/ meanwhile).
+
+---
 # GEN Follow: handoff after FOL 1a (2026-12-29)
 
 State: FOL 1a unit-tested OK by Roi 2026-12-29. Branch seqmod-follow (from 70b5a8e), commit e628e66, pushed to github.
