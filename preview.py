@@ -813,7 +813,7 @@ if __name__ == "__main__":
         g["tap"](1)
         cap("follow-stabs", "Follow, stored roles (Seq 1 Stabs)")
         e.stubs.pop(0x08093E9C, None)
-        for i, r in enumerate((13, 14, 15, 16, 17, 18, 19)):          # Shadow .. Ghost on Seq 1 .. 7
+        for i, r in enumerate((13, 14, 15, 16, 17, 18, 19, 20)):      # Shadow .. Ghost, Drums on Seq 1 .. 8
             turn(ROWS[i], r)
         g["tap"](1)
         cap("follow-newroles", "Follow, new roles")
@@ -828,7 +828,7 @@ if __name__ == "__main__":
         g["tap"](3)
         cap("indep", "Indep")
         g["tap"](1)
-        scroll(6)
+        scroll(7)
         cap("follow-scrolled", "Follow, scrolled")
         g["tap"](0)
         scroll(4)

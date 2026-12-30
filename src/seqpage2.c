@@ -93,7 +93,7 @@ typedef void (*view_fn)(uint8_t *view);
 #define P_HOLD         0x165                      /* seqmod.c */
 #define P_ROLE         0x163
 #define ROLES          13                         /* the stored roles (seqmod.c's P_ROLE list) */
-#define ROLES_ALL      20                         /* shown on Follow: ROLES + 7 new ones */
+#define ROLES_ALL      21                         /* shown on Follow: ROLES + 7 new ones + Drums */
 #define LINKS          (FOLLOW_LINK_MAX + 1)      /* None, Seq 1 .. 16 */
 #define ANCHORS        (FOLLOW_ANCHOR_MAX + 1)    /* Off, Pad 1 .. 16 */
 #define REGISTRY       (*(uint8_t *volatile *)0x2401f4fcu)   /* FUN_0808c0a8: 28 bytes an id; label + 4, names + 8, count + 0xc */
@@ -412,7 +412,7 @@ static int clampv(int v, int lo, int hi, int dflt)
 
 static const char *const role_all[ROLES_ALL] = {"None", "Stabs", "Bass", "Melody", "Perc", "Kick", "Snare", "Hihat",
                                                 "Clap", "Acid", "Pad", "Drone", "Glitch",
-                                                "Shadow", "Harmony", "Counter", "Fill", "Ostinato", "Sub", "Ghost"};
+                                                "Shadow", "Harmony", "Counter", "Fill", "Ostinato", "Sub", "Ghost", "Drums"};
 static const char *const link_names[LINKS] = {"None", "Seq 1", "Seq 2", "Seq 3", "Seq 4", "Seq 5", "Seq 6", "Seq 7",
                                               "Seq 8", "Seq 9", "Seq 10", "Seq 11", "Seq 12", "Seq 13", "Seq 14",
                                               "Seq 15", "Seq 16"};

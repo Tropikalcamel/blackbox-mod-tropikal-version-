@@ -26,7 +26,9 @@
 #define FOLLOW_SEQPAGE_AT (DYN_ORIGIN + 0x42110u)   /* seqpage.c's SEQPAGE_OFFSET: bank 2's seqpage code derives mem from its pointer */
 #define FOLLOW_MAGIC      0x464f4c32u               /* "FOL2" */
 #define FOLLOW_ROLE_MIN   13                        /* roles 13..19 are the new ones (Shadow .. Ghost) */
-#define FOLLOW_ROLE_MAX   19
+#define FOLLOW_ROLE_MAX   20                        /* 20 = Drums (FOL 1b): a GEN that plays as a kit */
+#define FOLLOW_ROLE_DRUMS 20
+#define FOLLOW_SLOTS      8                         /* leaders whose hits are kept one bar ahead (followplay.c) */
 #define FOLLOW_LINK_MAX   16
 #define FOLLOW_INDEP_MAX  100
 #define FOLLOW_GUIDE_MAX  2
@@ -34,19 +36,36 @@
 #define FOLLOW_ANCHOR_MAX 16
 #define FOLLOW_PATTERNS   4
 
+/* A leader's played hits, for its followers (followplay.c): this bar and the next one, one bit a step of the leader's own
+   steps, per lane (0 Dum / kick, 1 Tak / snare, 2 Clap). Run-time only, never saved. 64 bytes. */
+struct follow_bar {
+    uint32_t bar1;                   /* the leader's bar number + 1 it is for; 0 = none */
+    uint32_t hit[3][2];              /* lane x (low word, high word) of the step mask */
+};
+struct follow_slot {
+    uint8_t seq1;                    /* the leader: sequence 1 .. 16, 0 = free */
+    uint8_t pat;                     /* the pattern A .. D it was stored for */
+    uint8_t len;                     /* its Step Count then */
+    uint8_t _r;
+    struct follow_bar b[2];
+    uint32_t _pad;
+};
+_Static_assert(sizeof(struct follow_slot) == 64, "follow_slot is 64 bytes");
+
 struct follow_block {
     uint32_t magic;
     uint32_t lbl[3];                 /* run time, not saved: the labels of the three role rows Main reuses, as stock's registry had them */
     uint8_t  link[GEN_ALL];          /* per pattern store, 0..16 */
     uint8_t  indep[GEN_ALL];         /* 0..100 */
-    uint8_t  role[GEN_ALL];          /* 0, or 13..19 */
+    uint8_t  role[GEN_ALL];          /* 0, or 13..20 (20 = Drums) */
     uint8_t  guide[FOLLOW_PATTERNS]; /* per pattern, Seq 1's: 0..2 */
     uint8_t  call[FOLLOW_PATTERNS];  /* 0..1 */
     uint8_t  anchor[FOLLOW_PATTERNS];/* 0..16 */
     uint8_t  lbl_ok;                 /* run time: lbl[] taken */
     uint8_t  pad[3];
+    struct follow_slot slot[FOLLOW_SLOTS];   /* run time: the leaders' hits */
 };
-_Static_assert(sizeof(struct follow_block) == 272, "follow_block size");
+_Static_assert(sizeof(struct follow_block) == 272 + 64 * FOLLOW_SLOTS, "follow_block size");
 _Static_assert(FOLLOW_OFFSET % 8u == 0 && FOLLOW_OFFSET + sizeof(struct follow_block) <= FOLLOW_END,
                "follow_block stays in the range kept for it");
 _Static_assert(FOLLOW_END - FOLLOW_OFFSET == 0x3a0u, "928 B kept");

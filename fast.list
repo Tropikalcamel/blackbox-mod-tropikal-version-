@@ -13,3 +13,4 @@ test_seqfix.py
 test_gen_save.py
 test_follow_menu.py
 test_follow_save.py
+test_follow_play.py

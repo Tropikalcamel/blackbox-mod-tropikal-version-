@@ -128,8 +128,8 @@ tap(0)
 
 stored[(0, 0)] = 1
 tap(1)
-check("Follow: the 16 role ids list 20 names (Stabs second), Shadow .. Ghost at the end",
-      all(W(i, 3) == 20 and names(i)[1] == "Stabs" and names(i)[13:] == ["Shadow", "Harmony", "Counter", "Fill", "Ostinato", "Sub", "Ghost"]
+check("Follow: the 16 role ids list 21 names (Stabs second), Shadow .. Ghost and Drums at the end",
+      all(W(i, 3) == 21 and names(i)[1] == "Stabs" and names(i)[13:] == ["Shadow", "Harmony", "Counter", "Fill", "Ostinato", "Sub", "Ghost", "Drums"]
           for i in ROWS), [names(i) for i in ROWS[:1]])
 check("... the first 13 as stored, same order (indexes did not move)", names(ROWS[0])[:13] == role_names)
 check("... the type, range words, xml names and the Seq n labels (Seq 14 .. 16 too) as stock's: only names and count changed",
@@ -149,6 +149,8 @@ stored[(3, 0)] = 2
 n = turn(ROWS[3], 5)
 check("... a stored role (Kick, 5) goes up as Seq 4's P_ROLE (0x6e, cell 0x103) and the new-role byte is cleared",
       n == 1 and post_of() == (0x103, P_ROLE, 5) and fb("role", idx(3)) == 0, posted)
+check("the new last role (Drums, 20 on Seq 3): kept in the block as 20", (turn(ROWS[2], 20) == 0 or True) and fb("role", idx(2)) == 20)
+turn(ROWS[2], 0)
 check("... a typed new role (0x56, 15 on Seq 6): kept, and goes up as an edit (kind 0x56) setting P_ROLE 0",
       (stored.__setitem__((5, 0), 7) or turn(ROWS[5], 15, 0x56)) == 1 and fb("role", idx(5)) == 15 and struct.unpack_from("<H", posted[0])[0] == 0x56, posted)
 turn(ROWS[5], 0)

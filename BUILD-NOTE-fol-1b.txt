@@ -1,0 +1,27 @@
+BUILD-NOTE: FOL 1b = FOL 1a + rhythm followers. Tested on the unit by Roi 2026-12-30: works and sounds good; about 4 GEN engines is the limit, 5 together made the CPU shaky.
+Date: 2026-12-29. Tree: E:\bbox mod\BBox-seq-follow, branch seqmod-follow (edeb47b + uncommitted). PC build, GCC 15.2.1, normal build.
+Files: BLACKBOX.bin + BBEXTRA.BIN (both changed: copy both, one install restart). Version reads "FOL 1b".
+Packaged on the fast check, the full check was still running (it has since finished: only the known failures; confetti, munchi, relapse, savexml run by hand, see the report).
+
+What changed
+- New role Drums at the end of the Follow list (21 roles). Saved as ro="20".
+- Drums, Kick, Snare, Hihat, Clap and Perc follow the leader set in Link; Indep sets how strictly (0 locked, 100 free).
+- Leader = a drum sequence (pad 1 kick, pads 2 and 5 snare / clap, pads 3 4 6 7 8 hats and percussion) or a playing GEN (Dum = kick, Tak = snare, Clap = clap).
+- Drums plays as a kit: Dum as kick, Tak as snare, Clap as clap. Kick plays Dum only; Snare, Hihat, Perc play Tak only; Clap plays Clap only; the other voices are silent. With Pitch on, Tak keeps its melody.
+- No effect yet: Guide, Circle, Call+Answer, Anchor, and all melodic roles. Bake and the GEN page show the GEN's own hits. Drum hits with a play condition are ignored. At most 8 GEN leaders. A GEN leader's first step after a start or pattern change is played unlinked.
+
+Before the test: work on a copy of a project, not the only one.
+
+Check on the unit
+1. Tools shows FOL 1b without "!".
+2. Drum sequence on Seq 1, a GEN with 3 pads on Seq 2, role Drums, Link Seq 1: compare Indep 0, 50, 100.
+3. Change the drum pattern while it plays: the GEN moves with it.
+4. The same with a GEN as leader; a knob turned on the leader arrives in the next bar.
+5. Pitch on: Tak keeps its melody.
+6. One GEN each as Kick, Snare, Hihat, Clap, Perc: which ones sound wrong, and at which Indep.
+7. Different lengths and an N:D ratio.
+8. Load: several GENs at 64 steps with links; listen for crackle.
+9. Link None plays as in FOL 1a.
+10. Save, load: roles and links are back.
+
+Fallback: flash-fol-1a. It does not know Drums: that role loads as None there (its loader accepts ro 0 to 19), and saving a project there loses it.

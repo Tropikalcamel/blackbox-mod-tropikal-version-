@@ -171,17 +171,23 @@ check("a GEN-only project loaded over a full one clears the follow values it has
 
 # ---- bad values ----
 BAD = project([(0, 0, 0, '<follow lk="17" in="101" ro="5" gd="3" ca="2" an="17"/>'),
-               (1, 2, 0, '<follow lk="x" in="-1" ro="20"/>'),
+               (1, 2, 0, '<follow lk="x" in="-1" ro="21"/>'),
                (2, 3, 0, '<follow lk="4" in="999" ro="12" gd="1"/>'),
                (3, 3, 0, '<follow lk="16" in="100" ro="13"/>'),
                (0, 0, 1, '<follow gd="2" ca="1" an="16"/>')])
 check("a project with out-of-range Follow values loads", r.load(BAD) == 1)
-check("...each bad value is its default (ro 1 .. 12 and 20, lk 17, in 101, gd 3, ca 2, an 17, a letter, a minus)",
+check("...each bad value is its default (ro 1 .. 12 and 21, lk 17, in 101, gd 3, ca 2, an 17, a letter, a minus)",
       vals(0, 0) == (0, 0, 0, 0, 0, 0) and vals(1, 2) == (0, 0, 0), (vals(0, 0), vals(1, 2)))
 check("...the good ones in the same element stay (lk 4 with in 999 bad; lk 16, in 100, ro 13; gd on Seq 1's pattern B)",
       vals(2, 3) == (4, 0, 0) and vals(3, 3) == (16, 100, 13) and vals(0, 0, 1) == (0, 0, 0, 2, 1, 16), (vals(2, 3), vals(3, 3), vals(0, 0, 1)))
 check("...gd on a cell that is not Seq 1's is ignored (the pattern's own comes from Seq 1's cell)",
       r.load(project([(1, 2, 0, '<follow gd="2" ca="1" an="9"/>')])) == 1 and data() == bytes(256))
+
+# ---- role 20 (Drums, FOL 1b) ----
+check("a project with ro=\"20\" (Drums) loads it, ro=\"21\" is default", r.load(project([(0, 0, 0, '<follow ro="20"/>'), (1, 2, 0, '<follow ro="21"/>')])) == 1
+      and vals(0, 0)[2] == 20 and vals(1, 2)[2] == 0, (vals(0, 0), vals(1, 2)))
+res, xmld, _, _ = r.save(e.sym["savexml"])
+check("...and it saves ro=\"20\" again", b'<follow ro="20"/>' in cell(xmld, 0, 0), cell(xmld, 0, 0)[-120:])
 
 # ---- stock clears a cell ----
 r.load(xml)

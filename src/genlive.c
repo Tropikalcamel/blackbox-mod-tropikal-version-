@@ -35,6 +35,7 @@
 #include "drum.h"
 #include "mut.h"
 #include "tune.h"
+#include "followplay.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -268,7 +269,7 @@ static void later(seqmod_state_t *s, uint8_t *seq, uint32_t voice, uint16_t chan
 }
 
 /* which steps a lane really plays this bar, after every chance. Tak's soft ghost hits do not count: a note is held through them */
-static uint64_t lane_hits(const struct gen_out *o, const uint8_t *clap_prob, const struct gen_pset *ps, uint32_t seed, uint32_t bar, int lane, int len)
+uint64_t genlive_lane_hits(const struct gen_out *o, const uint8_t *clap_prob, const struct gen_pset *ps, uint32_t seed, uint32_t bar, int lane, int len)
 {
     const struct gen_lane_o *L = lane == 0 ? &o->dum : &o->tak;
     uint64_t m = 0;
@@ -306,11 +307,12 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
         k = 0;
     while (k < len && grid_t(k, unit, n, d) < lo)
         k++;
-    if (k >= len || grid_t(k, unit, n, d) >= hi)
-        return;                                         /* no step falls in this window */
-
     arp_state_t *a = (arp_state_t *)(mem + ARP_OFFSET);
     struct gen_out *o = (struct gen_out *)&a->gen_scratch;
+    if (k >= len || grid_t(k, unit, n, d) >= hi) {      /* no step falls in this window: a followed GEN works out its next bar (followplay.c) */
+        followplay_idle(mem, s, seq, cell, g, len, unit, n, d, base, k, o);
+        return;
+    }
     struct gen_params p;
     p.dum = (struct gen_lane_p){g->dum.density, g->dum.spread, g->dum.rotation, g->dum.perf, g->dum.seed};
     p.tak = (struct gen_lane_p){g->tak.density, g->tak.spread, g->tak.rotation, g->tak.perf, g->tak.seed};
@@ -327,6 +329,8 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
     /* PITCH 2: the pitch engine (settings on): notes from the scale, and its Wire edits to the hits in o */
     struct gen_pitch_out *po = (struct gen_pitch_out *)&a->gen_pitch;
     int pitched = gen_pitch_run(mem, cell, g, &p, bar, o, po, 0);
+    uint64_t soft = 0;                                  /* FOL 1b: a follower reshapes o to its leader's rhythm; soft = Perc hits next to the kick */
+    followplay_apply(mem, s, seq, cell, g, pitched, bar, len, unit, n, d, base, o, pitched ? po->clap_prob : 0, &soft);
 
     /* PADS output (gen.h GEN_PSET_PADS): each lane plays its own pad, chan 0x100 | pad as drum mode does (stock's note-on, 0x0805cf1a: PADS
        mode takes the pad from the channel; KEYS mode, setting 0xb8 = 1, sends every note to the Play Pad, 0xb9), the note raw (a Slicer: 36 = slice 1; not through the sequence's scale).
@@ -339,10 +343,11 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
     uint64_t hits[3];
     int total = 0;
     for (int i = 0; i < 3; i++) {
-        hits[i] = lane_hits(o, pitched ? po->clap_prob : o->clap_prob, ps, i == 1 ? g->tak.seed : g->dum.seed, bar, i, len);
+        hits[i] = genlive_lane_hits(o, pitched ? po->clap_prob : o->clap_prob, ps, i == 1 ? g->tak.seed : g->dum.seed, bar, i, len);
         for (uint64_t m = hits[i]; m; m &= m - 1u)
             total++;
     }
+    followplay_record(mem, seq, bar, len, hits);        /* a followed GEN keeps what it plays this bar for its followers */
     for (int guard = 0; k < len && guard < GEN_MAX_STEPS; k++, guard++) {
         int64_t at = grid_t(k, unit, n, d);
         if (at >= hi)
@@ -371,6 +376,8 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
             }
             if (!rolls(seed, bar, st, lane, gen_chance(ps, prob)))   /* CHANCE: the same roll, so turning it down only takes hits away */
                 continue;
+            if (lane == 1 && (soft >> st & 1u))
+                vel = vel * 65 / 100;                   /* Perc next to the kick */
             int main = lane == 2 || L->hits[st], nx = gen_next(hits[lane], st, len), melody = pitched && (!padm || lane == 1), up = -1;
             int hold = rat < 2;                         /* LENGTH; repeats stay short, and so does a ghost hit unless it is on the key of the
                                                            note before: stock cuts that one here, so the ghost hit holds on for it */
