@@ -14,3 +14,7 @@ test_gen_save.py
 test_follow_menu.py
 test_follow_save.py
 test_follow_play.py
+test_guidechord.py
+test_guide_play.py
+test_guide_keys.py
+test_dots.py

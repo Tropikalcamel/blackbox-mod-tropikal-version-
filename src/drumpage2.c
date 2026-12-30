@@ -836,7 +836,7 @@ static void show(struct drum_page *pg, uint8_t *view, int on)
         }
         bit++;
     }
-    strip_label(view + VIEW_EDIT, on ? "CLR" : "GEN");     /* GEN: ps_gen_label (pianostrip.c) */
+    (void)on;                                              /* the header button reads "..." in both (pianostrip2.c); its menu has CLR */
     pg->clr = 0;
     me[W_HIDDEN] = !on;
     pg->shown = (uint8_t)on;

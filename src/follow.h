@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include "dyn.h"
 #include "gen.h"
+#include "guidechord.h"
 
 #define FOLLOW_OFFSET     (DYN_ORIGIN + 0x437e0u)   /* 8-aligned; behind struct seqpage (0x16d0 at SEQPAGE_AT) */
 #define FOLLOW_END        (DYN_ORIGIN + 0x43b80u)   /* the reserved range ends here (LXR's cache starts there) */
@@ -64,8 +65,12 @@ struct follow_block {
     uint8_t  lbl_ok;                 /* run time: lbl[] taken */
     uint8_t  pad[3];
     struct follow_slot slot[FOLLOW_SLOTS];   /* run time: the leaders' hits */
+    struct gc_table gc;              /* run time: the Master sequence's chords (guidechord.c), built by guideplay.c; 72 B */
+    uint32_t gc_hash;                /* run time: what the master's notes were when gc was built */
+    uint8_t gc_key;                  /* run time: the master (sequence, pattern) gc is for, 0 = none */
+    uint8_t gc_wait, _gc[6];         /* run time: idle calls counted between two looks at the master's notes */
 };
-_Static_assert(sizeof(struct follow_block) == 272 + 64 * FOLLOW_SLOTS, "follow_block size");
+_Static_assert(sizeof(struct follow_block) == 272 + 64 * FOLLOW_SLOTS + 84, "follow_block size");
 _Static_assert(FOLLOW_OFFSET % 8u == 0 && FOLLOW_OFFSET + sizeof(struct follow_block) <= FOLLOW_END,
                "follow_block stays in the range kept for it");
 _Static_assert(FOLLOW_END - FOLLOW_OFFSET == 0x3a0u, "928 B kept");

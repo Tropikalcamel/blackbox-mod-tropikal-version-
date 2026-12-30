@@ -36,6 +36,7 @@
 #include "mut.h"
 #include "tune.h"
 #include "followplay.h"
+#include "guideplay.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -125,7 +126,13 @@ int gen_player_note(uint8_t *mem, const uint8_t *seq, const uint8_t *frame, int 
     if (mem)
         gen_tune_note(mem, seq, *(const uint16_t *)(const void *)(frame + 0x32));
     unsigned m = *(const uint16_t *)(const void *)(frame + 0x30 + MUT_FIELD);
-    return m ? mut_pitch(m, pitch) : pitch;
+    if (m)
+        pitch = mut_pitch(m, pitch);
+    /* FOL: a melodic Keys / MIDI sequence under a Master guide moves to the master's chord. frame + 0x20 = the note's time as the player
+       compared it (pass start + its start, 0x0805d252 .. 0x0805d262); an event pitch of 0 (frame + 0x40) is the pad's own note */
+    if (mem && *(const uint16_t *)(const void *)(frame + 0x40))
+        pitch = guide_note(mem, (seqmod_state_t *)(mem + SEQMOD_OFFSET), seq, *(const int64_t *)(const void *)(frame + 0x20), pitch);
+    return pitch;
 }
 
 /* duck_block, every block: is any GEN live (the note player's early-out must let the sequences through) */
@@ -310,6 +317,8 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
     arp_state_t *a = (arp_state_t *)(mem + ARP_OFFSET);
     struct gen_out *o = (struct gen_out *)&a->gen_scratch;
     if (k >= len || grid_t(k, unit, n, d) >= hi) {      /* no step falls in this window: a followed GEN works out its next bar (followplay.c) */
+        if (guide_idle(mem, s, cell))
+            return;
         followplay_idle(mem, s, seq, cell, g, len, unit, n, d, base, k, o);
         return;
     }
@@ -348,6 +357,9 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
             total++;
     }
     followplay_record(mem, seq, bar, len, hits);        /* a followed GEN keeps what it plays this bar for its followers */
+    int bass = pitched && guide_bass(mem, s, cell);       /* role Bass under a Master guide: its notes are the master's chord roots */
+    uint64_t line = padm ? hits[1] : hits[0] | hits[1] | hits[2];
+    struct guide_at ga = {cell, len, unit, base, n, d, bar, g->tak.seed ^ g->dum.seed};
     for (int guard = 0; k < len && guard < GEN_MAX_STEPS; k++, guard++) {
         int64_t at = grid_t(k, unit, n, d);
         if (at >= hi)
@@ -379,9 +391,23 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
             if (lane == 1 && (soft >> st & 1u))
                 vel = vel * 65 / 100;                   /* Perc next to the kick */
             int main = lane == 2 || L->hits[st], nx = gen_next(hits[lane], st, len), melody = pitched && (!padm || lane == 1), up = -1;
+            int low = bass && melody;
+            if (low) {
+                if (!padm && ((main ? 0u : (unsigned)(line >> st)) | (lane > 0 && (hits[0] >> st & 1u)) | (lane > 1 && (hits[1] >> st & 1u))) & 1u)
+                    continue;                           /* another lane has this step already */
+                nx = gen_next(line, st, len);
+            }
             int hold = rat < 2;                         /* LENGTH; repeats stay short, and so does a ghost hit unless it is on the key of the
                                                            note before: stock cuts that one here, so the ghost hit holds on for it */
-            if (melody) {
+            if (low) {
+                int m = guide_bass_midi(mem, s, &ga, line, st);
+                m += 12 * GEN_PSET_OCT(ps, lane);
+                if (padm)
+                    m = (int)g->tak_note + m - 36;      /* C = the Tak note */
+                pitch = (unsigned)(m < 0 ? 0 : m > 127 ? 127 : m);
+                if (!main)
+                    hold = 0;
+            } else if (melody) {
                 int m = main ? gen_pitch_midi(g, po, lane, st, pitched)      /* lane 0 Dum, 1 Tak, 2 Clap */
                              : gen_pitch_ghost(g, po, st, (st + nx) % len, pitched);   /* a soft ghost hit leads into Tak's next note */
                 if (!main && m != gen_pitch_midi(g, po, 1, gen_prev(hits[1], st, len), pitched))

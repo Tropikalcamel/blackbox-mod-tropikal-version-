@@ -121,25 +121,29 @@ P[P_DRUM] = 1
 g["tick"]()
 now = dict(kids())
 label = lambda: e.cstr(V + 0xB8BC + 0x65)
-check("Drum: the page is up (0, 0, 320, 182), the roll and the strip hidden, GEN's button reads CLR",
+check("Drum: the page is up (0, 0, 320, 182), the roll and the strip hidden, the header button reads \"...\" (FOL 1e)",
       now.get(PAGE) == 0 and struct.unpack("<4i", e.uc.mem_read(PAGE + 4, 16)) == (0, 0, 320, 182) and e.r8(ROLL + HID) == 1
-      and all(now[g["BTN"] + i * 0xB4] for i in range(4)) and label() == "CLR", (now.get(PAGE), label()))
+      and all(now[g["BTN"] + i * 0xB4] for i in range(4)) and label() == "...", (now.get(PAGE), label()))
 check("... it is the last child: stock's lists open over it", kids()[-1][0] == PAGE)
 g["tick"]()
 check("... one page, however many frames", [k for k, _ in kids()].count(PAGE) == 1)
+check("... and the \"...\" menu's first row reads CLR (the row's label follows a frame later)", e.cstr(V + 0xBC10 + 0x34 + 0x65) == "CLR", e.cstr(V + 0xBC10 + 0x34 + 0x65))
 GENP = g["STRIP"] + 0x2940                        # struct gen_page: magic, widget[13], view, seq, seen, kids, open
 e.w32(g["TICKS"], 39990)                       # a frame just before: the page has been on screen
 g["tick"]()
-g["tap"](0x27, 40000)
+g["tap"](0x27, 40000)                           # FOL 1e: "..." opens the menu, its first row is CLR
+g["tap"](0x28, 40010)
 g["tick"]()
 CLR = g["MENU"] + 0x1310                         # the strip's Clear box, lent
 item = lambda i: e.cstr(CLR + 0x34 + 0xA0 * i + 0x65)
 check("a tap on CLR: its box, Pad 1 and All, over the page; no GEN page, no EDIT menu", e.r8(CLR + HID) == 0 and (item(0), item(1)) == ("Pad 1", "All")
       and e.r8(GENP + 72) == 0 and e.r8(V + 0xBC10 + HID) == 1 and kids()[-1][0] == PAGE, (item(0), item(1)))
 g["tap"](0x27, 40060)
+g["tap"](0x28, 40070)
 g["tick"]()
 check("... again: shut, the button up", e.r8(CLR + HID) == 1 and e.r8(V + 0xB8BC + 0x96) == 0)
 g["tap"](0x27, 40120)
+g["tap"](0x28, 40130)
 g["tick"]()
 P[P_DRUM] = 0                                    # Drum left with the box open
 g["tick"]()
@@ -198,7 +202,8 @@ for a in (0x080AB004, 0x080AB034, 0x080C130C):
 P[P_DRUM] = 0
 g["tick"]()
 now = kids()
-check("the button reads GEN again", label() == "GEN", label())
+g["tick"]()
+check("the header button reads \"...\" and its first row GEN again", label() == "..." and e.cstr(V + 0xBC10 + 0x34 + 0x65) == "GEN", (label(), e.cstr(V + 0xBC10 + 0x34 + 0x65)))
 check("back to PADS: the page hidden, every other child as it was", dict(now)[PAGE] == 1
       and [k for k in now if k[0] != PAGE] == before and e.r8(V + 0xB8BC + HID) == edit)
 P[0xB7], P[P_DRUM] = 1, 1

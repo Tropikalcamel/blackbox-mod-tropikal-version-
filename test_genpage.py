@@ -93,7 +93,8 @@ check("the label literal points at GEN", e.cstr(label_at_literal()) == "GEN", he
 check("first frame: the page widget is a child of the roll view, hidden",
       WIDGET in kids() and e.r8(WIDGET + 0x30) == 1 and e.r8(SHOWN) == 0)
 before = [c for c in kids() if c != WIDGET and not e.r8(c + 0x30)]
-g["tap"](0x27, 30100)
+g["tap"](0x27, 30100)                                  # FOL 1e: "..." opens the menu, its first row is GEN
+g["tap"](0x28, 30110)
 check("GEN tapped: the page asks to open", e.r8(OPEN) == 1)
 check("GEN tapped: stock's EDIT menu stays shut", e.r8(V + 0xBC10 + 0x30) == 1)
 frame(30150)
@@ -404,6 +405,10 @@ check("BACK ends live playback (LIVE bit clear, data bit kept): the roll's own n
 frame(30320)
 check("next frame: the page hidden, the roll's children back",
       e.r8(SHOWN) == 0 and e.r8(WIDGET + 0x30) == 1 and all(e.r8(c + 0x30) == 0 for c in before))
+rectw = lambda w: struct.unpack("<4i", bytes(e.uc.mem_read(w + 4, 16)))
+check("BACK from GEN: the header is the \"...\" header again (FOL 1e): EDIT 216 / 62 wide reading \"...\", Event hidden, the mode button 137 wide, nothing left lit",
+      rectw(V + 0xB8BC) == (216, 182, 62, 38) and rectw(V + 0xE230) == (78, 182, 137, 38) and e.r8(V + 0xB81C + 0x30) == 1
+      and bytes(e.uc.mem_read(V + 0xB8BC + 0x65, 3)) == b"..." and e.r8(V + 0xB8BC + 0x96) == 0 and e.r8(V + 0xBC10 + 0x30) == 1)
 check("BACK with the page shut goes to stock", key(0x07, 30400) == [0x07])
 knob(0, 5, 30450)
 check("knobs with the page shut go to stock (value unchanged)", e.r16(CELL0) == min(dens0 + 250, 1000))
@@ -411,11 +416,13 @@ check("knobs with the page shut go to stock (value unchanged)", e.r16(CELL0) == 
 seq(0x50)
 frame(30500)
 g["tap"](0x27, 30600)
+g["tap"](0x28, 30610)
 check("not a sequence cell: GEN does not open (stock's EDIT)", e.r8(OPEN) == 0)
 seq(0x00)
 frame(30700)
 # the page left open while the roll is left: THAT sequence comes back on GEN (Roi 2026-12-22: several GENs at once)
 g["tap"](0x27, 30800)
+g["tap"](0x28, 30801)
 frame(30802)
 # ---- PITCH 3: the PIT / PIT2 tabs and the 3-pads hint, through the page's own touch and knob code ----
 PS_ = lambda: bytes(e.uc.mem_read(PS0, 16))

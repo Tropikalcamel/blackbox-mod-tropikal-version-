@@ -382,12 +382,14 @@ for sub in range(4):
     e.uc.mem_write(u + 0x18, struct.pack("<5I", hands, 0, 0, 0, e.r32(store(0, 0, sub) + 0x28) & 0xFFFFFFFF))
 full, lens = raw(), (get(store(0, 0), P_LEN), get(store(0, 0), P_LEN2))
 eng.clear()
-button(0x27)
+button(0x27)                                       # FOL 1e: "..." opens the menu, its first row is CLR
+button(0x28)
 tick()
 check("CLR: the box is open", shut() == 0)
 touch(150, 150)
 check("a tap beside it shuts it and does nothing else", shut() == 1 and raw() == full)
-button(0x27)
+button(0x27)                                       # FOL 1e: "..." opens the menu, its first row is CLR
+button(0x28)
 tick()
 button(0x7E9)
 tick()
@@ -397,12 +399,14 @@ check("Pad 1: only pad 1's notes go, the engine is told, the box is shut, the le
 e.uc.mem_write(REF, struct.pack("<IHH", 0x080CFBA4, 0x100, 0))
 r.call(0x080988D4, APP, REF)                       # stock's UNDO on the SEQS page
 check("UNDO on the SEQS page brings them back", notes() == b4, notes())
-button(0x27)
+button(0x27)                                       # FOL 1e: "..." opens the menu, its first row is CLR
+button(0x28)
 tick()
 button(0x7EA)
 tick()
 check("All: the pattern is empty, pads 9 to 16 too", raw() == [], raw())
-button(0x27)
+button(0x27)                                       # FOL 1e: "..." opens the menu, its first row is CLR
+button(0x28)
 tick()
 button(0x7EA)                                      # nothing left to clear
 r.call(0x080988D4, APP, REF)

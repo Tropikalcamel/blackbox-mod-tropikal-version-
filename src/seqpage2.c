@@ -413,6 +413,10 @@ static int clampv(int v, int lo, int hi, int dflt)
 static const char *const role_all[ROLES_ALL] = {"None", "Stabs", "Bass", "Melody", "Perc", "Kick", "Snare", "Hihat",
                                                 "Clap", "Acid", "Pad", "Drone", "Glitch",
                                                 "Shadow", "Harmony", "Counter", "Fill", "Ostinato", "Sub", "Ghost", "Drums"};
+const char *sp_role_name(unsigned r)                 /* pianostrip2.c's FOLLOW rows */
+{
+    return r < ROLES_ALL ? role_all[r] : "?";
+}
 static const char *const link_names[LINKS] = {"None", "Seq 1", "Seq 2", "Seq 3", "Seq 4", "Seq 5", "Seq 6", "Seq 7",
                                               "Seq 8", "Seq 9", "Seq 10", "Seq 11", "Seq 12", "Seq 13", "Seq 14",
                                               "Seq 15", "Seq 16"};

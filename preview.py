@@ -4,6 +4,7 @@
     python3 preview.py [theme] --compare-fonts [--with FONT.txt ...]   every font in host/fonts beside stock's
 
 Writes preview/matrix-*.png (2x size): the Mode Matrix on Main, its A - D pop-up open, and Follow on pattern C.
+--page dots writes preview/dots-*.png: the note editor's "..." menu (Keys, then a Drum sequence), see dots_pictures.py.
 --page keys writes preview/keys-*.png instead: the Keys screen with its strip (SEQ 0l), a scale turned on knob 3, the INFO strip, the
   arp strip with its type list and its GTE and SPD numbers (and GTE's on the piano, drawn in the unit's two passes), the chord box,
   stock's pad overlay over it, SEQ mode, and the piano (the first Keys page) with the strip and its arp box.
@@ -47,14 +48,14 @@ def _boot_init(self, image, *a, **k):
 emu.Emu.__init__ = _boot_init
 
 PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
-if PAGE not in ("keys", "roll", "gen", "drum", "mut", "matrix", "follow"):
+if PAGE not in ("keys", "roll", "gen", "drum", "mut", "matrix", "follow", "dots"):
     sys.exit("--page keys | roll | gen | drum | mut")
 
 
 def setup(test, cut):
     """a test's own setup of a page (stock's real view, ours on it), run up to its first check of what a tap does"""
     src = open(test, encoding="utf-8").read()
-    if PAGE in ("drum", "mut"):                  # the mode list's hooks are in the sequencer build only
+    if PAGE in ("drum", "mut", "dots"):          # the mode list's hooks are in the sequencer build only
         src = src.replace("+seqfix+fx2+", "+seqfix+seqmod+fx2+")
     gl = {"__name__": "preview"}
     with contextlib.redirect_stdout(io.StringIO()):
@@ -71,7 +72,7 @@ if PAGE == "keys":
     img = open(g["IMG"], "rb").read()
     e.call(0x080AB614, GUI + 0x280 + 0x3C, count=50_000_000)     # the root's title bar, built by its own constructor
     TITLE_TEXT = "Keys"
-elif PAGE in ("roll", "gen", "drum", "mut"):
+elif PAGE in ("roll", "gen", "drum", "mut", "dots"):
     # stock's piano roll view with the strip on it, as test_pianostrip.py builds it (constructor, first frame)
     g = setup("test_pianostrip.py", 'check("a later frame does not build again"')
     e, VIEW, GUI = g["e"], g["V"], 0x24100000
@@ -280,7 +281,7 @@ if __name__ == "__main__":
         sys.exit(0)
     use_font(font)
     tag = theme.replace(" ", "").lower() + ("" if font == "stock" else "-" + font)
-    if PAGE == "drum":
+    if PAGE in ("drum", "dots"):
         # The drum view (drumpage2.c, bank 2: run with BANK2_NEW=1) on sequence 1. Real: the roll view, its header, its
         # mode button and list (stock's refresh and pop-up, through our hooks), the registry with the 4th name, the
         # drawing. Stand-ins: the app's stores (PARAMS, by cell), the pads' names, the pattern's notes.
@@ -330,6 +331,9 @@ if __name__ == "__main__":
             e.call(struct.unpack_from("<I", img, 0x080F168C - 0x08040000)[0], VIEW, g["MSG"], count=50_000_000)
         refresh()
         frame(30000)
+        if PAGE == "dots":                                    # the three-dots menu (FOL 1e): its pictures are dots_pictures.py's
+            exec(open(os.environ.get("DOTS", "dots_pictures.py")).read())
+            sys.exit(0)
         shot(f"preview/drum-1-pads-{tag}.png", theme)
         g["tap"](0xE6, 30100)                                 # the mode button: stock's list, with DRUM
         frame(30200)
