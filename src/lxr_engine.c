@@ -660,18 +660,27 @@ void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const st
     uint8_t fm2_wav = p->fm2_wav <= 5u ? p->fm2_wav : 0u;
     uint8_t clk = p->clk_num & 15u;
     uint8_t fmask = flt_mask(p->flt);
-    float fm_hz = 20.0f + p->fm_frq * p->fm_frq * 4000.0f;
+    /* LXR 1k4: comment only, for a new bank 2 id */
+    /* FM FRQ as the LXR: the modulator is a MIDI note 0..127 (8 Hz .. 12.5 kHz, MidiNoteFrequencies), fine byte = +-half a semitone,
+       so the whole knob is one smooth note scale. The stock trigger (osc_setBaseNote) adds the played note, as on the LXR. */
+    float fm_n = p->fm_frq * 127.0f;
+    int fm_c = (int)(fm_n + 0.5f);
+    int fm_f = 64 + (int)((fm_n - (float)fm_c) * 127.0f);
+    if (fm_f < 0) fm_f = 0;
+    if (fm_f > 127) fm_f = 127;
+    uint16_t fm_mf = (uint16_t)(((unsigned)fm_c << 8) | (unsigned)fm_f);
     uint8_t pdec = (uint8_t)(p->p_dec * 127.0f);
     /* Smooth saturation curve: 0% -> true bypass (shape=0), 100% -> warm saturation without 254x fuzz blowup */
     float drv = p->drive <= 0.001f ? 0.0078125f : (0.0078125f + p->drive * p->drive * 0.85f);
-    /* Transient pitch/speed factor [0.25 .. 1.75] (1.0x at 50%; 0.0 froze phase on sample 0!) */
-    float clk_spd = 0.25f + p->snap * 1.5f;
+    /* Transient speed as the LXR (MidiParser: 1 + v/33.9 - 0.75, v 0..127): 0.25x .. 3.99x, linear in the knob; never 0 (0.0 froze phase on sample 0) */
+    float clk_spd = 0.25f + p->snap * (127.0f / 33.9f);
 
     if (kind == 1u) {
         DrumVoice *v = &st->voice[q].drum;
         v->osc.waveform = wav;
         v->modOsc.waveform = fm_wav;
-        v->modOsc.freq = fm_hz;
+        v->modOsc.midiFreq = fm_mf;
+        osc_recalcFreq(&v->modOsc);
         v->fmModAmount = p->fm_amt;
         v->egPitchModAmount = p->p_amt;
         DecayEg_setDecay(&v->oscPitchEg, pdec);
@@ -710,7 +719,8 @@ void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const st
         CymbalVoice *v = &st->voice[q].cymbal;
         v->osc.waveform = wav;
         v->modOsc.waveform = fm_wav;
-        v->modOsc.freq = fm_hz;
+        v->modOsc.midiFreq = fm_mf;
+        osc_recalcFreq(&v->modOsc);
         v->modOsc2.waveform = fm2_wav;
         v->fmModAmount1 = p->fm_amt;
         v->fmModAmount2 = p->mod;
@@ -727,7 +737,8 @@ void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const st
         HiHatVoice *v = &st->voice[q].hihat;
         v->osc.waveform = wav;
         v->modOsc.waveform = fm_wav;
-        v->modOsc.freq = fm_hz;
+        v->modOsc.midiFreq = fm_mf;
+        osc_recalcFreq(&v->modOsc);
         v->modOsc2.waveform = fm2_wav;
         v->fmModAmount1 = p->fm_amt;
         v->fmModAmount2 = p->mod;

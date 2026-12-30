@@ -674,7 +674,7 @@ if WRITES:
     next_boot(b"")
     uc.mem_write(TRIES_N, struct.pack("<I", 2))
     poll()
-    check("LXR 1j2 - a reset in the middle of the write: 'p' at the next boot", early == (False, ord("p")) and readout().startswith("!+2p "),
+    check("LXR 1j2 - a reset in the middle of the write: 'p' at the next boot", early == (False, ord("p")) and readout().startswith("!+2p"),
           (early, readout()))
     fresh(bank=b"", claim=True)
     again = poll()

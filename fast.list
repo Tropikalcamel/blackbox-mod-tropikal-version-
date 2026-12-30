@@ -34,3 +34,5 @@ test_rackseq.py              # rack and sequences: Keys recording, notes stay on
 test_synkit.py               # the Synth Kit by touch: load page, long tap and the six types, < > and play, menu, kit files, Keys, project file
 test_synkitsnd.py            # its sound: slots, Choke, cost, per-slot values; the LXR filter types without the second filter
 test_instr.py                # instrument files by touch: a pad or slot saved, loaded and compared setting by setting; refusals; multisamples
+# LXR 1k3: the bank 2 write and the watchdog, and the reason on Tools
+test_b2fix.py

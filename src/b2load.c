@@ -59,6 +59,13 @@ __attribute__((used)) const uint8_t b2load_writes = B2LOAD_WRITE;
 #define CARD_FOUND  (*(const volatile uint8_t *)(0x240021a4u + 0x15u))  /* stock's own "the root opened" (FUN_08042c90) */
 #define WDG_DISK    (*(volatile uint32_t *)0x2400a584u)                 /* this task's stamp ... */
 #define WDG_NOW     (*(const volatile uint32_t *)0x2400a58cu)           /* ... and the counter it copies */
+#define WWDG_CR     (*(volatile uint32_t *)0x50003000u)                 /* LXR 1k4: the window watchdog, fed by the loader through an erase */
+#define WDG_GUI     (*(volatile uint32_t *)0x2400a588u)                 /* LXR 1k3: the other monitored task's stamp (fault.c: stamp B) */
+#define FAULT_REC   ((volatile uint32_t *)0x38800f78u)                  /* fault.c's records: [0] magic, [1] PC. Read only to say why a write died */
+#define WDG_REC     ((volatile uint32_t *)0x38800fb8u)
+#define BOOT_RSR    (*(const volatile uint32_t *)0x38800fdcu)           /* fault.c's BOOT_REC[1]: RCC_RSR as this boot found it */
+#define FAULT_MAGIC 0x31544c46u
+#define WDG_MAGIC   0x31474457u
 
 #define FLASH_KEYR2 (*(volatile uint32_t *)0x52002104u)
 #define FLASH_CR2   (*(volatile uint32_t *)0x5200210cu)
@@ -83,9 +90,18 @@ __attribute__((used)) const uint8_t b2load_writes = B2LOAD_WRITE;
 #define SPINS_ERASE 400000000u
 #define SPINS_WORD  20000000u
 
+/* LXR 1k3: BOTH stamps. The supervisor (0x08046994) feeds the window watchdog only while both monitored tasks have stamped
+   within 3,749 blocks (10 s); the other one is the screen side's, which is waiting for this task's file command all through
+   the verify, three erases and 10,536 flash words. Only called from the loader's own bounded work. */
 static void stamp(void)
 {
     WDG_DISK = WDG_NOW;
+    WDG_GUI = WDG_NOW;
+}
+
+static void ph(uint32_t c)
+{
+    bkp_put(B2_PHASE, c);                                /* how far the write got, for the next boot's readout */
 }
 
 struct src {
@@ -122,6 +138,7 @@ static unsigned file_verdict(void)
     if (!src_open(&s))
         return B2_FILE_NONE;
     unsigned verdict = B2_FILE_WRONG;
+    stamp();
     if (src_word(&s, w) && header_ok(w)) {
         uint32_t len = w[2], want = w[3], sum = w[4] + w[5] + w[6] + w[7], at = 32u;
         for (; at < len && src_word(&s, w); at += 32u) {
@@ -170,11 +187,23 @@ static int flash_erase(unsigned sector)
 {
     if (sector >= B2_LIMIT / B2_SECTOR || !flash_wait(SPINS_WORD))
         return 0;
+    /* LXR 1k4: NOTHING ELSE RUNS WHILE THE SECTOR IS ERASED. 1k3 on the unit: "!+2pw0", the window watchdog with no record in the
+       first erase = the core held. A read of a bank under erase holds the core until the erase ends (0.87 s), the dog gives up
+       after ~0.3 s, and some task or interrupt reads bank 2 in there (what, was not found). With interrupts masked no tick
+       switches task and no interrupt runs, so only this loop does, and it feeds the dog itself (WWDG_CR = 0xff: counter reload,
+       window 0x7f never refuses). Nothing in here reads bank 2, calls the scheduler or runs from bank 2. The audio and the
+       screen stop for the erase; that is the price, once, at an install. The phase letter went out before the mask. */
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
     FLASH_CR2 = CR_PSIZE64 | CR_SER | (sector << 8);
     FLASH_CR2 = CR_PSIZE64 | CR_SER | (sector << 8) | CR_START;
     barrier();
-    int ok = flash_wait(SPINS_ERASE);
+    uint32_t spins = SPINS_ERASE;
+    while ((FLASH_SR2 & SR_BUSY) && spins--)
+        WWDG_CR = 0xffu;
+    int ok = flash_wait(0);                              /* busy after the spins = 0, or an error flag */
     FLASH_CR2 = CR_PSIZE64;
+    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
     return ok;
 }
 
@@ -276,16 +305,20 @@ int b2_program(void)
     uint32_t first[8], w[8];
     uint32_t err = 'u';
     int opened = src_open(&s);
+    stamp();
+    ph('v');
     int ok = opened && src_word(&s, first) && header_ok(first) && owned() && flash_unlock();
     uint32_t len = first[2];
     if (ok)
         dcache_inv(len);                                 /* drop cached old bank 2 lines before erase/program */
     for (unsigned sector = 0; ok && sector * B2_SECTOR < len; sector++) {
+        ph('0' + sector);
         ok = flash_erase(sector);
         if (!ok)
             err = 'r';
         stamp();
     }
+    ph('P');
     for (uint32_t at = 32u; ok && at < len; at += 32u) {
         ok = src_word(&s, w) && flash_word(at, w);
         if (!ok)
@@ -294,6 +327,7 @@ int b2_program(void)
             stamp();
     }
     if (ok) {
+        ph('H');
         ok = flash_word(0, first);                       /* the header last: it is what makes the payload valid */
         if (!ok)
             err = 'W';
@@ -373,6 +407,34 @@ static void restart(void)
  * is not a live read (b2_present runs while the app is built and the splash is up) but one an earlier boot died
  * in, and the loader goes ahead as before, to rewrite what that read could not get through.
  */
+/*
+ * LXR 1k3: why did the last write die? Called once a boot, before the next attempt wipes the records. B2_DIAG still 'p' means
+ * a reset came in the middle of b2_program. fault.c has already written down what it knows: a fault record, a watchdog record
+ * (PC in both), and RCC_RSR as this boot found it. One letter and a PC go to B2_WHY, kept until the next attempt: a power cycle
+ * in between overwrites RSR, not this. F fault, W watchdog with its record, w the dog without one (the core was frozen, as in a
+ * read of flash that is being erased), B power / brown-out, S software reset, ? anything else.
+ */
+static void why_latch(void)
+{
+    if (*B2_DIAG != 'p' || *B2_WHY)
+        return;
+    uint32_t c = '?', pc = 0, rsr = BOOT_RSR;
+    if (FAULT_REC[0] == FAULT_MAGIC) {
+        c = 'F';
+        pc = FAULT_REC[1];
+    } else if (WDG_REC[0] == WDG_MAGIC) {
+        c = 'W';
+        pc = WDG_REC[1];
+    } else if (rsr & (1u << 28)) {
+        c = 'w';
+    } else if (rsr & ((1u << 21) | (1u << 23))) {
+        c = 'B';
+    } else if (rsr & (1u << 24)) {
+        c = 'S';
+    }
+    bkp_put(B2_WHY, c << 24 | (pc & 0xffffu));
+}
+
 typedef uint32_t (*ticks_fn)(void);
 #define fw_ticks     ((ticks_fn)FN(0x08088d20))          /* xTaskGetTickCount: 1 ms */
 #define B2_GRACE_MS  10000u
@@ -387,6 +449,7 @@ void b2_load_poll(void)
     b2_flag(B2_LOOKED);
     unsigned verdict = file_verdict();
     b2_flag((uint8_t)(verdict << B2_FILE_SHIFT));
+    why_latch();
 #if B2LOAD_WRITE
     if (live) {
         owned();                 /* paired means it is the mod's beyond doubt: a unit whose payload was put there
@@ -399,6 +462,14 @@ void b2_load_poll(void)
         unsigned n = tries();
         if (n < B2_MAX_TRIES) {
             tries_set(n + 1u);                           /* before the write, so one that kills the boot still counts */
+            /* LXR 1k3: nobody may read bank 2 from here to the end of the write - a read of a bank that is being erased holds the
+               whole core for the rest of the erase (0.87 s), longer than the window watchdog's ~0.3 s. b2_present (cpu.c) keeps
+               away once B2_LOOKED is up on an unpaired bank; this lets one that was already inside its read come out. */
+            for (uint32_t spin = 0; spin < 4000000u && *B2_MARK == B2_MARK_NAMING; spin++)
+                ;
+            bkp_put(B2_WHY, 0);                          /* the records from here on are this write's */
+            bkp_put(FAULT_REC, 0);
+            bkp_put(WDG_REC, 0);
             bkp_put(B2_DIAG, 'p');                       /* LXR 1j2: still up at the next boot = the unit reset in here */
             int written = b2_program();
             if (written)
@@ -432,6 +503,14 @@ char *b2_load_code(char *p, unsigned chk)
     uint32_t d = *B2_DIAG;
     if ((n || d == 'e' || d == 'E') && d >= 'A' && d <= 'z')
         *p++ = (char)d;
+    uint32_t w = *B2_WHY;
+    if (d == 'p' && w) {         /* LXR 1k3: after the 'p': why (F W w B S ?), the phase it got to, and the PC of F / W */
+        *p++ = (char)(w >> 24);
+        *p++ = (char)*B2_PHASE;
+        if ((w >> 24) == 'F' || (w >> 24) == 'W')
+            for (int sh = 12; sh >= 0; sh -= 4)
+                *p++ = "0123456789ABCDEF"[(w >> sh) & 15u];
+    }
     uint32_t m = *B2_MARK;
     if ((m & 0xffu) == '2')
         *p++ = (char)(m >> 8);

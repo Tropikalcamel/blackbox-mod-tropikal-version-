@@ -53,6 +53,12 @@
 #define B2_MARK_CLAIMING 0x4d4c4332u         /* "2CLM": the loader is reading it, to decide whether it may erase it */
 #define B2_MAX_TRIES     2u
 _Static_assert(0x388003d4u + 4u <= 0x38800400u, "the bank 2 words run into comp.c's state at 0x38800400");
+#define B2_WHY           ((volatile uint32_t *)0x388003d8u)   /* LXR 1k3: why the last write died, latched at the next boot while B2_DIAG is 'p':
+   reason letter << 24 | low 16 bits of the PC (b2load.c's why_latch). 0 = none. Reason: F fault record, W watchdog record, w the dog
+   with no record (the core was frozen), B power / brown-out, S software reset, ? other. */
+#define B2_PHASE         ((volatile uint32_t *)0x388003dcu)   /* LXR 1k3: how far the last write got: v file check, 0-5 sector being erased, P words, H header */
+_Static_assert(0x388003dcu + 4u <= 0x38800400u, "the bank 2 words run into comp.c's state at 0x38800400");
+
 
 void bkp_enable(void);           /* od.c: backup SRAM clock on, backup-domain writes allowed */
 void bkp_put(volatile uint32_t *at, uint32_t value);   /* cpu.c: write + DCCMVAC + dsb/isb */
