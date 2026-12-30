@@ -358,7 +358,8 @@ void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r
 #include "dyn.h"
 #include "macro.h"
 #include "lxr_engine.h"
-void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem);
+#include "synkit.h"
+void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem, int typed);
 
 #define FN(addr) ((addr) | 1u)
 typedef int (*b2_setting_fn)(const void *store, unsigned param);
@@ -545,6 +546,20 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
     if (voice == 0u || voice > LXR_NUM_VOICES)
         return;
     struct env2_state *e2 = (struct env2_state *)(mb + ENV2_OFFSET);
+    if (sk_is(mb, q)) {
+        unsigned kn = *(const uint32_t *)(cmd + 0x0c), kv = *(const uint32_t *)(cmd + 0x10);
+        if (op == 0x18u || op == 0x8bu)
+            kn = 60u;                                   /* the pad: slot 1 */
+        if (op == 0x8bu || kv == 0u)
+            kv = 100u;
+        if (!is_off)
+            *(volatile uint16_t *)(0x2405ff70u + 14u) |= (uint16_t)(1u << q);
+        sk_note(mb, lst, q, kn, kv > 127u ? 127u : kv, is_off);
+        if (!is_off)
+            lxr_note_mod_b2(lst, q, (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u), 60u, (uint8_t)(kv > 127u ? 127u : kv));
+        cmd[0] = 0u;
+        return;
+    }
     if (is_off) {
         if (e2->magic == ENV2_MAGIC)
             env2_voice_release_b2(e2, q, 0);
@@ -596,9 +611,15 @@ void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, u
         if (v >= 1u && v <= LXR_NUM_VOICES) {
             const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
             lxr_block_update_b2(mb, lst, q, pad, store, (uint32_t)ni);
-            lxr_sync_pad_b2(mb, lst, q, store, 0);
-            lxr_render_voice(lst, q, v, li, ri, ni);
-            filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb);
+            if (sk_is(mb, q)) {
+                sk_render(mb, lst, q, store, li, ri, ni);
+                filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb, 1);    /* the pad's Fidelity */
+            } else {
+                lxr_sync_pad_b2(mb, lst, q, store, 0);
+                lxr_render_voice(lst, q, v, li, ri, ni);
+                filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb,
+                               lxr_get_param_b2(mb, lst, q, P_LXR_FLT) != (int)LXR_FLT_BB);
+            }
         }
     }
     if (p->type == INS_OFF)

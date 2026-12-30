@@ -13,6 +13,7 @@
 #include "dyn.h"
 #include "env2.h"
 #include "lxr_engine.h"
+#include "synkit.h"
 #include "lxr/lxr_ctx.h"
 
 #define FN(addr) ((addr) | 1u)
@@ -42,10 +43,10 @@ typedef int   (*lxr_xml_qint_fn)(void *attr, int *out);
 
 #define LXR_TYPE_INT     1
 #define LXR_TYPE_PCT     8
-#define LXR_TYPE_BIPOLAR 9
+#define LXR_TYPE_SIGNED  12     /* Pitch's: "+0.30", steps of 10, holds at 0. Type 9 (+-100 %) has its range built in: the needle ran wrong past 1000 */
 
-_Static_assert(sizeof(struct lxr_state) <= DYN_LXR_BYTES, "struct lxr_state exceeds DYN_LXR_BYTES (16 KB)");
-_Static_assert(sizeof(struct lxr_cfg_cache) <= 0x280u, "struct lxr_cfg_cache exceeds 0x280 bytes");
+_Static_assert(sizeof(struct lxr_state) <= DYN_LXR_PADS_BYTES, "struct lxr_state exceeds DYN_LXR_PADS_BYTES (16 KB)");
+_Static_assert(sizeof(struct lxr_cfg_cache) <= DYN_LXR_CFG_BYTES, "struct lxr_cfg_cache exceeds its area");
 
 float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
 
@@ -53,22 +54,23 @@ static const uint16_t lxr_ids[P_LXR_COUNT] = {
     P_LXR_WAVE, P_LXR_FM_AMT, P_LXR_FM_FRQ, P_LXR_FM_WAV,
     P_LXR_P_AMT, P_LXR_P_DEC, P_LXR_CLICK, P_LXR_DRIVE,
     P_LXR_PWM, P_LXR_CLK_NUM, P_LXR_SNAP, P_LXR_FLT, P_LXR_MOD, P_LXR_DECIM,
-    P_LXR_COARSE, P_LXR_RPT, P_LXR_FM2_WAV, P_LXR_NOI_FRQ, P_LXR_OSC_NOI
+    P_LXR_COARSE, P_LXR_RPT, P_LXR_FM2_WAV, P_LXR_NOI_FRQ, P_LXR_OSC_NOI,
+    P_LXR_P_SLP, P_LXR_FLT_DRV
 };
 
-static const int16_t lxr_def[P_LXR_COUNT] = {
+const int16_t lxr_def[P_LXR_COUNT] = {
     0, 0, 300, 0, 300, 250, 200, 0, 500, 2, 500, 6, 0, 0,
-    48, 0, 0, 96, 500
+    48, 0, 0, 96, 500, 500, 320
 };
 
-static const int16_t lxr_min[P_LXR_COUNT] = {
+const int16_t lxr_min[P_LXR_COUNT] = {
     0, 0, 0, 0, -1000, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0
+    0, 0, 0, 0, 0, 0, 0
 };
 
-static const int16_t lxr_max[P_LXR_COUNT] = {
-    5, 1000, 1000, 5, 1000, 1000, 1000, 1000, 1000, 15, 1000, 6, 1000, 1000,
-    127, 7, 5, 127, 1000
+const int16_t lxr_max[P_LXR_COUNT] = {
+    5, 1000, 1000, 5, 2000, 1000, 1000, 1000, 1000, 15, 1000, 6, 1000, 1000,
+    127, 7, 5, 127, 1000, 1000, 1000
 };
 
 int lxr_param_idx(unsigned pid)
@@ -85,7 +87,7 @@ void lxr_register(void *table)
 {
     static const char *const lxr_models[7] = {"Off", "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat"};
     static const char *const lxr_waves[6]  = {"Sine", "Tri", "Saw", "Rect", "Noise", "PWM"};
-    static const char *const lxr_flts[7]   = {"LP", "HP", "BP", "Notch", "Peak", "LP2", "Off"};
+    static const char *const lxr_flts[7]   = {"LP", "HP", "BP", "Notch", "Peak", "LP2", "BB"};
     static const char *const lxr_clks[16]  = {
         "Snap", "Offset", "Clk 1", "Clk 2", "Clk 3", "Clk 4", "Clk 5", "Clk 6",
         "Clk 7", "Clk 8", "Clk 9", "Clk 10", "Clk 11", "Clk 12", "Clk 13", "Clk 14"
@@ -95,14 +97,14 @@ void lxr_register(void *table)
     fw_reg_num(table,  P_LXR_FM_AMT,  LXR_TYPE_PCT,     "FM AMT:",  0, 1000, "lxrfmamt");
     fw_reg_num(table,  P_LXR_FM_FRQ,  LXR_TYPE_PCT,     "FM FRQ:",  0, 1000, "lxrfmfrq");
     fw_reg_list(table, P_LXR_FM_WAV,  "FM WAV:",  lxr_waves,  6, "lxrfmwav");
-    fw_reg_num(table,  P_LXR_P_AMT,   LXR_TYPE_BIPOLAR, "P.AMT:",  -1000, 1000, "lxrpamt");
+    fw_reg_num(table,  P_LXR_P_AMT,   LXR_TYPE_SIGNED,  "P.AMT:",  -1000, 2000, "lxrpamt");
     fw_reg_num(table,  P_LXR_P_DEC,   LXR_TYPE_PCT,     "P.DEC:",   0, 1000, "lxrpdec");
     fw_reg_num(table,  P_LXR_CLICK,   LXR_TYPE_PCT,     "CLICK:",   0, 1000, "lxrclick");
     fw_reg_num(table,  P_LXR_DRIVE,   LXR_TYPE_PCT,     "DRIVE:",   0, 1000, "lxrdrive");
     fw_reg_num(table,  P_LXR_PWM,     LXR_TYPE_PCT,     "PWM:",     0, 1000, "lxrpwm");
     fw_reg_list(table, P_LXR_CLK_NUM, "CLK#:",    lxr_clks,   16,   "lxrclknum");
     fw_reg_num(table,  P_LXR_SNAP,    LXR_TYPE_PCT,     "CLK SPD:", 0, 1000, "lxrsnap");
-    fw_reg_list(table, P_LXR_FLT,     "FLT:",     lxr_flts,   7, "lxrflt");
+    fw_reg_list(table, P_LXR_FLT,     "FLT TYP:", lxr_flts,   7, "lxrflt");
     fw_reg_num(table,  P_LXR_MOD,     LXR_TYPE_PCT,     "MOD:",     0, 1000, "lxrmod");
     fw_reg_num(table,  P_LXR_DECIM,   LXR_TYPE_PCT,     "DECIM:",   0, 1000, "lxrdecim");
     fw_reg_num(table,  P_LXR_COARSE,  LXR_TYPE_INT,     "COARSE:",  0, 127,  "lxrcoarse");
@@ -111,6 +113,8 @@ void lxr_register(void *table)
     fw_reg_num(table,  P_LXR_NOI_FRQ, LXR_TYPE_INT,     "NOI FRQ:", 0, 127,  "lxrnoifrq");
     fw_reg_num(table,  P_LXR_OSC_NOI, LXR_TYPE_PCT,     "OSC/NOI:", 0, 1000, "lxroscnoi");
     fw_reg_num(table,  P_LXR_FM2_FRQ, LXR_TYPE_PCT,     "FM2 FRQ:", 0, 1000, "lxrfm2frq");
+    fw_reg_num(table,  P_LXR_P_SLP,   LXR_TYPE_PCT,     "P.SLP:",   0, 1000, "lxrpslp");
+    fw_reg_num(table,  P_LXR_FLT_DRV, LXR_TYPE_PCT,     "FLT DRV:", 0, 1000, "lxrfltdrv");
 }
 
 void lxr_reset_pad_b2(struct lxr_state *st, unsigned q)
@@ -144,6 +148,8 @@ int lxr_get_param_b2(uint8_t *mem, struct lxr_state *st, unsigned q, unsigned pi
     int idx = lxr_param_idx(pid);
     if (idx < 0)
         return 0;
+    if (sk_is(mem, q))                                  /* the Synth Kit: its selected slot */
+        return SK(mem)->slot[SK(mem)->sel & 7u].k[idx];
     if (mem) {
         const struct lxr_cfg_cache *cfg = (const struct lxr_cfg_cache *)(mem + DYN_LXR_CFG_OFFSET);
         if (cfg->magic == LXR_MAGIC && (cfg->valid_mask & (1u << q)))
@@ -163,6 +169,13 @@ void lxr_set_param_b2(uint8_t *mem, struct lxr_state *st, unsigned q, unsigned p
             return;
         if (val < 0) val = 0;
         if (val > LXR_NUM_VOICES) val = LXR_NUM_VOICES;
+        if (sk_is(mem, q)) {
+            if (val) {
+                sk_model(mem, SK(mem)->sel, (unsigned)val);
+                return;
+            }
+            sk_drop(mem);                               /* the pad gets another mode */
+        }
         DYN_LXR_VOICE(mem)[q] = (uint8_t)val;
         if (val != 0) {
             DYN_WANT(mem, DYN_LXR);
@@ -175,6 +188,11 @@ void lxr_set_param_b2(uint8_t *mem, struct lxr_state *st, unsigned q, unsigned p
         return;
     if (val < lxr_min[idx]) val = lxr_min[idx];
     if (val > lxr_max[idx]) val = lxr_max[idx];
+    if (sk_is(mem, q)) {
+        SK(mem)->slot[SK(mem)->sel & 7u].k[idx] = (int16_t)val;
+        *(volatile uint8_t *)(0x24020088u + 0x8cc4u) = 1u;          /* the project has changes */
+        return;
+    }
     if (st) {
         if (st->magic != LXR_MAGIC)
             lxr_init(st);
@@ -210,7 +228,7 @@ static uint8_t flt_mask(uint8_t flt)
         5u, /* 3: Notch (FILTER_NOTCH) */
         6u, /* 4: Peak  (FILTER_PEAK) */
         7u, /* 5: LP2   (FILTER_NAIVE_2_POLE) */
-        8u, /* 6: Off   (FILTER_OFF) */
+        8u, /* 6: BB    (FILTER_OFF: filt_lxr_block does it, filter_dsp.c) */
     };
     return flt < 7u ? map[flt] : 8u;
 }
@@ -387,6 +405,12 @@ float lxr_mod_src_b2(uint8_t *mem, unsigned q, uint16_t src)
     const struct lxr_state *st = (const struct lxr_state *)ptr;
     if (st->magic != LXR_MAGIC)
         return 0.0f;
+    if (sk_is(mem, q) && (src == 1u || src == 0x0du || src == 0x0eu)) {     /* the Synth Kit: the slot being rendered */
+        st = sk_voices((struct lxr_state *)ptr);
+        q = SK(mem)->cur & 7u;
+        if (st->magic != LXR_MAGIC)
+            return 0.0f;
+    }
     if (src == 1u) {
         unsigned kind = st->voice_type[q];
         if (kind == 0u)
@@ -421,15 +445,37 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
         return;
     }
     st->active_mask = (uint16_t)(st->active_mask | (1u << q));
+    if (sk_is(mem, q))
+        return;                                         /* sk_render sets its slots' voices */
+    if (!store) {
+        lxr_sync_core(mem, st, q, q, voice, st->pad_p[q], 0, 0);
+        return;
+    }
+    /* Stock Pad Level (0x04, millibels -96000..+12000; 0 = 0 dB). Real Blackbox Page 0 (Main) param IDs:
+     *   0x3c = Attack, 0x3e = Decay, 0x3f = Sustain, 0x40 = Release
+     *   0x5c = Pitch (-24000..+24000 milli-semitones)
+     *   0xc8 = Filter Cutoff (-1000..+1000, 0 = wide open), 0x11 = Resonance (0..1000) */
+    struct lxr_main m = { fw_setting(store, 0x04u), fw_setting(store, 0x5cu), fw_setting(store, 0xc8u), fw_setting(store, 0x11u),
+                          fw_setting(store, 0x3cu), fw_setting(store, 0x3eu), fw_setting(store, 0x3fu), fw_setting(store, 0x40u) };
+    lxr_sync_core(mem, st, q, q, voice, st->pad_p[q], store, &m);
+}
+
+/* Voice i of st from its LXR knobs (pp) and its Main page (m); store and q = the pad, for the modulation slots. */
+void lxr_sync_core(uint8_t *mem, struct lxr_state *st, unsigned i, unsigned q, unsigned voice, const int16_t *pp, const void *store,
+                   const struct lxr_main *m)
+{
+    if (st->magic != LXR_MAGIC)
+        lxr_init(st);
     unsigned kind = lxr_kind(voice);
-    lxr_ensure_voice(st, q, voice);
-    const int16_t *pp = st->pad_p[q];
+    lxr_ensure_voice(st, i, voice);
     struct lxr_params lp;
     lp.wave    = (uint8_t)(pp[0] < 0 ? 0 : pp[0] > 5 ? 5 : pp[0]);
     lp.fm_amt  = clamp_unit(pp[1]);
     lp.fm_frq  = clamp_unit(pp[2]);
     lp.fm_wav  = (uint8_t)(pp[3] < 0 ? 0 : pp[3] > 5 ? 5 : pp[3]);
-    lp.p_amt   = (float)(pp[4] < -1000 ? -1000 : pp[4] > 1000 ? 1000 : pp[4]) * 0.001f;
+    lp.p_amt   = (float)(pp[4] < -1000 ? -1000 : pp[4] > 2000 ? 2000 : pp[4]) * 0.001f;
+    if (lp.p_amt > 1.0f)                                /* 1.00..2.00: 1 to 32, the LXR's own top (PITCH_AMOUNT_FACTOR); below as ever */
+        lp.p_amt = lxr_exp2(5.0f * (lp.p_amt - 1.0f));
     lp.p_dec   = clamp_unit(pp[5]);
     lp.click   = clamp_unit(pp[6]);
     lp.drive   = clamp_unit(pp[7]);
@@ -444,6 +490,8 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
     lp.fm2_wav = (uint8_t)(pp[16] < 0 ? 0 : pp[16] > 5 ? 5 : pp[16]);
     lp.noi_frq = (uint8_t)(pp[17] < 0 ? 0 : pp[17] > 127 ? 127 : pp[17]);
     lp.osc_noi = clamp_unit(pp[18]);
+    lp.p_slp   = clamp_unit(pp[19]);
+    lp.flt_drv = clamp_unit(pp[20]);
     if (store) {
         /* Force Poly Mode (0xa0) to Mono (0) on LXR pads (never touch 0x95 Output!) */
         if (fw_setting(store, 0xa0u) != 0)
@@ -454,21 +502,17 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
         lp.fm_frq = clamp_unit_f(lp.fm_frq + env2_mod_sum_b2(mem, store, q, P_LXR_FM_FRQ));
         lp.drive  = clamp_unit_f(lp.drive  + env2_mod_sum_b2(mem, store, q, P_LXR_DRIVE));
     }
-    lxr_apply_params(st, q, voice, &lp);
+    lxr_apply_params(st, i, voice, &lp);
 
-    if (!store)
+    if (!store || !m)
         return;
-    /* Stock Pad Level (0x04, millibels -96000..+12000; 0 = 0 dB) + Env 2 / LFO / Macro mod */
-    float lvl_db = (float)fw_setting(store, 0x04u) * 0.001f + env2_mod_sum_b2(mem, store, q, 0x04u) * 48.0f;
-    st->voice_gain[q] = lxr_db_to_lin(lvl_db);
-    /* Real Blackbox Page 0 (Main) param IDs:
-     *   0x3c = Attack, 0x3e = Decay, 0x3f = Sustain, 0x40 = Release
-     *   0x5c = Pitch (-24000..+24000 milli-semitones)
-     *   0xc8 = Filter Cutoff (-1000..+1000, 0 = wide open), 0x11 = Resonance (0..1000) */
-    int raw_atk = fw_setting(store, 0x3cu);
-    int raw_dec = fw_setting(store, 0x3eu);
-    int raw_sus = fw_setting(store, 0x3fu);
-    int raw_rel = fw_setting(store, 0x40u);
+    /* Level + Env 2 / LFO / Macro mod */
+    float lvl_db = (float)m->level * 0.001f + env2_mod_sum_b2(mem, store, q, 0x04u) * 48.0f;
+    st->voice_gain[i] = lxr_db_to_lin(lvl_db);
+    int raw_atk = m->atk;
+    int raw_dec = m->dec;
+    int raw_sus = m->sus;
+    int raw_rel = m->rel;
     if (raw_atk < 0) raw_atk = 0;
     if (raw_atk > 1000) raw_atk = 1000;
     if (raw_dec < 0) raw_dec = 0;
@@ -484,7 +528,7 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
     uint8_t dec = (uint8_t)dec_i;
     uint8_t slp = (uint8_t)((raw_sus * 127) / 1000);
 
-    int pitch_ms = fw_setting(store, 0x5cu) + (int)(env2_mod_sum_b2(mem, store, q, 0x5cu) * 24000.0f);
+    int pitch_ms = m->pitch + (int)(env2_mod_sum_b2(mem, store, q, 0x5cu) * 24000.0f);
     if (pitch_ms < -48000) pitch_ms = -48000;
     if (pitch_ms > 48000)  pitch_ms = 48000;
     int semi = (int)lp.coarse + pitch_ms / 1000;
@@ -496,7 +540,7 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
     if (semi > 127) semi = 127;
     uint16_t mf = (uint16_t)(((unsigned)semi << 8) | (unsigned)fine);
 
-    float flt_f = (float)fw_setting(store, 0xc8u) + env2_mod_sum_b2(mem, store, q, 0xc8u) * 1000.0f;
+    float flt_f = (float)m->cut + env2_mod_sum_b2(mem, store, q, 0xc8u) * 1000.0f;
     if (flt_f < -1000.0f) flt_f = -1000.0f;
     if (flt_f > 1000.0f)  flt_f = 1000.0f;
     uint8_t ftype = flt_mask(lp.flt);
@@ -517,20 +561,20 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
     float cut = 0.003f * lxr_exp2(8.38f * norm);
     if (cut > 1.0f) cut = 1.0f;
 
-    float reso_f = clamp_unit(fw_setting(store, 0x11u)) + env2_mod_sum_b2(mem, store, q, 0x11u);
+    float reso_f = clamp_unit(m->res) + env2_mod_sum_b2(mem, store, q, 0x11u);
     if (reso_f < 0.0f) reso_f = 0.0f;
     if (reso_f > 1.0f) reso_f = 1.0f;
     float reso = reso_f * 0.95f;
 
-    SlopeEg2 *eg = (kind == 1u) ? &st->voice[q].drum.oscVolEg :
-                   (kind == 4u) ? &st->voice[q].snare.oscVolEg :
-                   (kind == 5u) ? &st->voice[q].cymbal.oscVolEg : &st->voice[q].hihat.oscVolEg;
+    SlopeEg2 *eg = (kind == 1u) ? &st->voice[i].drum.oscVolEg :
+                   (kind == 4u) ? &st->voice[i].snare.oscVolEg :
+                   (kind == 5u) ? &st->voice[i].cymbal.oscVolEg : &st->voice[i].hihat.oscVolEg;
     slopeEg2_setAttack(eg, atk, 0);
     slopeEg2_setDecay(eg, dec, 0);
     slopeEg2_setSlope(eg, slp);
 
     if (kind == 1u) {
-        DrumVoice *dv = &st->voice[q].drum;
+        DrumVoice *dv = &st->voice[i].drum;
         dv->osc.midiFreq = mf;
         osc_recalcFreq(&dv->osc);
 #if ENABLE_DRUM_SVF
@@ -539,7 +583,7 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
         SVF_setReso(&dv->filter, reso);
 #endif
     } else if (kind == 4u) {
-        SnareVoice *sv = &st->voice[q].snare;
+        SnareVoice *sv = &st->voice[i].snare;
         sv->osc.midiFreq = mf;
         osc_recalcFreq(&sv->osc);
 #if !USE_PEAK
@@ -548,14 +592,14 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
         SVF_setReso(&sv->filter, reso);
 #endif
     } else if (kind == 5u) {
-        CymbalVoice *cv = &st->voice[q].cymbal;
+        CymbalVoice *cv = &st->voice[i].cymbal;
         cv->osc.midiFreq = mf;
         osc_recalcFreq(&cv->osc);
         cv->filterType = ftype;
         SVF_directSetFilterValue(&cv->filter, cut);
         SVF_setReso(&cv->filter, reso);
     } else {
-        HiHatVoice *hv = &st->voice[q].hihat;
+        HiHatVoice *hv = &st->voice[i].hihat;
         hv->osc.midiFreq = mf;
         osc_recalcFreq(&hv->osc);
         hv->decayClosed = hv->oscVolEg.decay;
@@ -590,6 +634,15 @@ void lxr_post_trigger(struct lxr_state *st, unsigned q, uint8_t note, uint8_t ve
     st->trig_seq[q]++;
 }
 
+/* 0.5 is no slope at all, as every sound had before the knob: the kit's 0..127 has no such middle */
+static void pitch_slope(DecayEg *eg, float v)
+{
+    if (v > 0.499f && v < 0.501f)
+        eg->slope = 0.0f;
+    else
+        DecayEg_setSlope(eg, (uint8_t)(v * 127.0f + 0.5f));
+}
+
 void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const struct lxr_params *p)
 {
     if (!st || !p || q >= 16u) return;
@@ -622,6 +675,7 @@ void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const st
         v->fmModAmount = p->fm_amt;
         v->egPitchModAmount = p->p_amt;
         DecayEg_setDecay(&v->oscPitchEg, pdec);
+        pitch_slope(&v->oscPitchEg, p->p_slp);
         v->transGen.volume = p->click;
         v->transGen.pitch = clk_spd;
         transient_setWaveform(&v->transGen, clk);
@@ -629,6 +683,7 @@ void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const st
         v->pwm = pwm_v;
 #if ENABLE_DRUM_SVF
         v->filterType = fmask;
+        SVF_setDrive(&v->filter, p->flt_drv);
 #endif
 #if ENABLE_MIX_OSC
         v->mixOscs = (p->mod > 0.5f) ? 1u : 0u;
@@ -641,12 +696,14 @@ void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const st
         osc_recalcFreq(&v->noiseOsc);
         v->egPitchModAmount = p->p_amt;
         DecayEg_setDecay(&v->oscPitchEg, pdec);
+        pitch_slope(&v->oscPitchEg, p->p_slp);
         v->transGen.volume = p->click;
         v->transGen.pitch = clk_spd;
         transient_setWaveform(&v->transGen, clk);
         setDistortionShape(&v->distortion, drv);
         v->pwm = pwm_v;
         v->filterType = fmask;
+        SVF_setDrive(&v->filter, p->flt_drv);
         v->mix = p->osc_noi;
         v->oscVolEg.repeat = p->rpt & 7u;
     } else if (kind == 5u) {
@@ -664,6 +721,7 @@ void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const st
         setDistortionShape(&v->distortion, drv);
         v->pwm = pwm_v;
         v->filterType = fmask;
+        SVF_setDrive(&v->filter, p->flt_drv);
         v->oscVolEg.repeat = p->rpt & 7u;
     } else {
         HiHatVoice *v = &st->voice[q].hihat;
@@ -680,6 +738,7 @@ void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const st
         setDistortionShape(&v->distortion, drv);
         v->pwm = pwm_v;
         v->filterType = fmask;
+        SVF_setDrive(&v->filter, p->flt_drv);
     }
 }
 
@@ -740,15 +799,16 @@ void lxr_save_xml_b2(void *prn, uint8_t *mem, struct lxr_state *st)
     if (!prn || !mem)
         return;
     rack_save_xml(prn, mem);                             /* the drum rack's slots, <rack> (rack.h) */
+    sk_save_xml(prn, mem);                               /* the Synth Kit, <synkit> (synkit.h) */
     int any = 0;
     for (unsigned q = 0; q < 16u; q++)
-        if (DYN_LXR_VOICE(mem)[q] != 0u) { any = 1; break; }
+        if (DYN_LXR_VOICE(mem)[q] != 0u && !sk_is(mem, q)) { any = 1; break; }
     if (!any)
         return;
     fw_xml_open(prn, "lxr", 0);
     for (unsigned q = 0; q < 16u; q++) {
         unsigned v = DYN_LXR_VOICE(mem)[q];
-        if (v == 0u)
+        if (v == 0u || sk_is(mem, q))
             continue;
         fw_xml_open(prn, "lpad", 0);
         fw_xml_print(prn, " p=\"%d\" v=\"%d\"", (int)q, (int)v);
@@ -774,6 +834,7 @@ void lxr_load_xml_b2(void *doc, uint8_t *mem)
         return;
     void *sess = fw_xml_first(d, "session");
     rack_load_xml(sess, mem);
+    sk_load_xml(sess, mem);
     if (!sess)
         return;
     void *lxr = fw_xml_first(sess, "lxr");
@@ -785,7 +846,7 @@ void lxr_load_xml_b2(void *doc, uint8_t *mem)
     cfg->magic = LXR_MAGIC;
     static const char *const kname[P_LXR_COUNT] = {
         "k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13",
-        "k14", "k15", "k16", "k17", "k18"
+        "k14", "k15", "k16", "k17", "k18", "k19", "k20"
     };
     int any = 0;
     for (void *lp = fw_xml_first(lxr, "lpad"); lp; lp = fw_xml_next(lp, "lpad")) {
@@ -901,12 +962,17 @@ int lxr_pad_tile_b2(uint8_t *mem, const void *ref, uint8_t *out)
     if (row >= 4u || col >= 4u)
         return 0;
     unsigned v = DYN_LXR_VOICE(mem)[row * 4u + col];
+    /* The pad screen (screens 0x18..0x1d) shows the name and the play button only for a pad with a sample: 0xffff = none. It only
+       compares the id; the waveform page would use it, so it keeps 0xffff there. */
+    uint8_t screen = *(const volatile uint8_t *)(0x24020088u + 0x8ca4u);
+    if ((v || kit_of(mem, row * 4u + col)) && screen >= 0x18u && screen <= 0x1du && *(const uint32_t *)(const void *)(out + 0x48) == 0xffffu)
+        *(uint32_t *)(void *)(out + 0x48) = 0xfffeu;
     if (v == 0u || v > LXR_NUM_VOICES)
         return 0;
     static const char *const tile_names[6] = {
         "LXR Drum 1", "LXR Drum 2", "LXR Drum 3", "LXR Snare", "LXR Cymbal", "LXR HiHat"
     };
-    const char *s = tile_names[v - 1u];
+    const char *s = sk_is(mem, row * 4u + col) ? "Synth Kit" : tile_names[v - 1u];
     unsigned i = 0;
     while (s[i] && i < 63u) {
         out[i] = (uint8_t)s[i];

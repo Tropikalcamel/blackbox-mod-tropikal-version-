@@ -656,10 +656,11 @@ void filt_read(const struct machine *m, uint8_t *mem, float rate, const float *s
 
 float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
 
-/* Blackbox 24 dB SVF + Res drive + Fidelity for LXR synth pads (called from insert_process_b2 after lxr_render_voice). */
-void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem)
+/* Blackbox 24 dB SVF + Res drive + Fidelity for LXR sounds. knob -1 .. 1 (0 = no filter), res 0 .. 1; pad = 0: without Fidelity
+ * (one slot of the Synth Kit, synkit.c: Fidelity is the pad's and comes after the slots are mixed). */
+void filt_lxr_core(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, uint8_t *mem, float knob, float res)
 {
-    if (!obj || !l || n <= 0 || !pad || !store)
+    if (!obj || !l || n <= 0)
         return;
     struct fstate *st = (struct fstate *)(obj + 4);
     struct ostate *o = (struct ostate *)(obj + 0x60);
@@ -671,11 +672,8 @@ void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad,
         st->next = -1.0e9f;
         st->magic = MAGIC;
     }
-    unsigned interp = pad_interp(pad, mem);
+    unsigned interp = pad ? pad_interp(pad, mem) : 0u;
     int crunching = interp >= FIRST_MACHINE && interp < INTERPS;
-    uint32_t id = *(const uint32_t *)(pad + 0x18);
-    unsigned q = (((id >> 8) & 3u) * 4u + (id & 3u)) & 15u;
-    float knob = ((float)fw_setting(store, 0xc8u) + env2_mod_sum_b2(mem, store, q, 0xc8u) * 1000.0f) * 0.001f;
     if (knob < -1.0f) knob = -1.0f;
     if (knob > 1.0f)  knob = 1.0f;
     if (knob == 0.0f && !st->on && !crunching)
@@ -711,7 +709,6 @@ void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad,
     float g = 0.0f, rv = 0.0f, drive = 0.0f;
     if (mode) {
         float hz = fw_cutoff_hz(knob < 0.0f ? knob + 1.0f : knob);
-        float res = (float)fw_setting(store, 0x11u) * 0.001f + env2_mod_sum_b2(mem, store, q, 0x11u);
         if (res < 0.0f) res = 0.0f;
         if (res > 1.0f) res = 1.0f;
         float qv = fw_res_q(res);
@@ -769,4 +766,20 @@ void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad,
             ch[c][i] += t * t * (3.0f - 2.0f * t) * (dry[c][i] - ch[c][i]);
         }
     }
+}
+
+/* An LXR pad's own: FILTER and RES from its store. typed = 1: the LXR filter has a type of its own and does the filtering, so
+ * this one stays out of it (LXR 1g; both followed FILTER before, and the type could hardly be heard). */
+void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem, int typed)
+{
+    if (!pad || !store)
+        return;
+    uint32_t id = *(const uint32_t *)(pad + 0x18);
+    unsigned q = (((id >> 8) & 3u) * 4u + (id & 3u)) & 15u;
+    float knob = 0.0f, res = 0.0f;
+    if (!typed) {
+        knob = ((float)fw_setting(store, 0xc8u) + env2_mod_sum_b2(mem, store, q, 0xc8u) * 1000.0f) * 0.001f;
+        res = (float)fw_setting(store, 0x11u) * 0.001f + env2_mod_sum_b2(mem, store, q, 0x11u);
+    }
+    filt_lxr_core(obj, l, r, n, pad, mem, knob, res);
 }

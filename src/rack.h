@@ -5,7 +5,7 @@
  * keeps the files in the project and a stock Blackbox opens the pad as a plain multisample. What is ours, in rack.c (bank 2):
  *   - the note only picks the slot (the white keys C2..C3; the pad itself plays slot 1; other notes are silent), never the pitch;
  *   - level, pitch, filter, resonance, Env 1, Env 2 and Choke per slot. Position (Pos page), LFO, FX, Conf are the pad's;
- *   - the Waveform screen shows eight slot buttons: a press plays and selects, a double tap opens the browser;
+ *   - the Waveform screen shows eight slot buttons: a press plays and selects, a hold over 500 ms opens the browser;
  *   - Load All fills the slots with the first eight .wav files (in name order) that are not longer than 10 s.
  * A kit is a text file, \KITS\<name>.kit: the slots' settings and where their samples lie (the samples are not copied).
  * Saved: files and Pos as stock saves them; the slot settings in <rack> in preset.xml (savexml.c), which stock ignores.
@@ -52,8 +52,8 @@ struct rack_state {
     uint8_t job_slot, skipped, scan, bad;
     uint16_t job_item, fresh;        /* fresh: the slot tables were just read again */
     uint32_t job_at, list_n;
-    uint32_t tap_at;                 /* the last press on a slot button */
-    uint8_t tap_slot, tap_twice, playing, ui_wave;
+    uint32_t tap_at;                 /* when the slot button now held went down, 0 = none */
+    uint8_t tap_slot, _tap_free, playing, ui_wave;
     uint32_t ui_view, ui_pview;      /* the views the buttons were added to */
     int32_t wave_rect[4];
     uint32_t say_until;              /* the line of text over the waveform */
@@ -82,6 +82,10 @@ struct rack_state {
     char kit_name[32];                     /* the last kit saved or loaded: offered as the name */
     char kit_ask[32];                      /* a name that exists: saving it again replaces the file */
     char kit_buf[600];
+    uint8_t kit_synth;                     /* the kit job is the Synth Kit's */
+    uint8_t play_q;                        /* the pad `playing` is on */
+    uint8_t load_synth;                    /* the load page: load_cell's choice is Synth Kit, not Drum */
+    uint8_t _r2;
 };
 #define RACK_BYTES   0x1000u
 _Static_assert(sizeof(struct rack_state) <= RACK_BYTES - 16u, "rack_state exceeds its part of the permanent block");
@@ -90,6 +94,10 @@ _Static_assert(sizeof(struct rack_state) <= RACK_BYTES - 16u, "rack_state exceed
 /* All of it lives in bank 2: call only when b2_live(). mem = master_block() (0 = do nothing). */
 struct rack_state *rack_get(uint8_t *mem);
 int rack_is(uint8_t *mem, unsigned q);                              /* pad q (0..15) is the rack */
+/* The Synth Kit (synkit.h) shares the rack's screens: eight slots on the white keys. */
+enum { KIT_NONE, KIT_SAMPLE, KIT_SYNTH };
+int kit_of(uint8_t *mem, unsigned q);                               /* what pad q holds */
+const char *kit_name(uint8_t *mem, unsigned q, unsigned slot);      /* "3 HATC" */
 
 /* audio task */
 void *rack_zone_b2(uint8_t *mem, const uint32_t *table, uint32_t pad_id, int note, uint8_t *pad, uint8_t *voice, int *mine);
@@ -112,16 +120,16 @@ void rack_poll(uint8_t *mem);
 int rack_mode_b2(uint8_t *mem, uint8_t *app, void *ref, int pos);   /* a new mode for a pad: 1 = handled (Drum) */
 void rack_load_tick(uint8_t *mem, uint8_t *view);                   /* the empty pad's load page: Drum next to 1x and Multi */
 int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg);   /* 1 = handled */
-int rack_value(uint8_t *mem, unsigned id, int *out);                /* a slot setting of the selected slot */
-int rack_edit(uint8_t *mem, unsigned id, int value);
-void rack_pages(uint8_t *mem, uint32_t *list, int page, int env2, const void *cell);
+int rack_value(uint8_t *mem, unsigned q, unsigned id, int *out);    /* a slot setting of the selected slot of the kit on pad q */
+int rack_edit(uint8_t *mem, unsigned q, unsigned id, int value);
+void rack_pages(uint8_t *mem, unsigned q, uint32_t *list, int page, int env2, const void *cell);
 void rack_wave_tick(uint8_t *mem, uint8_t *view);
 void rack_wave_draw(uint8_t *mem, uint8_t *view, void *ctx);
 int rack_wave_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg);
-void rack_pad_tick(uint8_t *mem, uint8_t *view, int show);          /* the pad screen's slot selector */
-int rack_pad_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg); /* 1 = a selector button (refresh the page) */
-const char *rack_choke_name(uint8_t *mem);
-void rack_choke_step(uint8_t *mem);
+void rack_pad_tick(uint8_t *mem, unsigned q, uint8_t *view, int show);          /* the pad screen's slot selector */
+int rack_pad_msg(uint8_t *mem, unsigned q, uint8_t *view, const uint16_t *msg); /* 1 = a selector button (refresh the page) */
+const char *rack_choke_name(uint8_t *mem, unsigned q);
+void rack_choke_step(uint8_t *mem, unsigned q);
 void rack_kit_pick(uint8_t *mem, uint8_t *app, const char *path);   /* the browser's Load, opened by the menu's Load */
 /* disk task */
 void rack_disk_b2(uint8_t *mem);                                    /* a kit file's reads and writes */

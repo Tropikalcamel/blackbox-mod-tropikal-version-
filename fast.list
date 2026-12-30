@@ -31,3 +31,5 @@ test_rack.py                 # the drum rack: slots, Load All, screens, Choke, p
 test_rackflow.py             # the drum rack by touch: load page, slots seen on both layers, browser, sample stays
 test_rackkit.py              # its "..." menu by touch: kit files saved and loaded, Copy, Clear
 test_rackseq.py              # rack and sequences: Keys recording, notes stay on their slots, the roll shows slots 1 to 8
+test_synkit.py               # the Synth Kit by touch: load page, long tap and the six types, < > and play, menu, kit files, Keys, project file
+test_synkitsnd.py            # its sound: slots, Choke, cost, per-slot values; the LXR filter types without the second filter

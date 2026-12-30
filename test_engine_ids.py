@@ -193,7 +193,7 @@ for i in range(500):
     e.call("lxr_param_idx", i)
     if r0() < 0x80000000:
         lxr.append(i)
-check("lxr_param_idx knows FM2 Wave (0xe0), Snap (0xec) and the rest: 20 ids", len(lxr) == 21 and {0xE0, 0xEC} <= set(lxr), hexes(lxr))
+check("lxr_param_idx knows FM2 Wave (0xe0), Snap (0xec) and the rest: 22 ids", len(lxr) == 23 and {0xE0, 0xEC} <= set(lxr), hexes(lxr))
 print("     (the synth's own ids an engine or pad handler would act on:",
       ", ".join(f"{i:#x} {'/'.join(n for n in acts if i in acts[n])}" for i in sorted(lxr) if any(i in a for a in acts.values())) + ")")
 check("no store has a synth id, so a project load does not post them", not set(lxr) & (ours[SAMPLE] | ours[EMPTY]),

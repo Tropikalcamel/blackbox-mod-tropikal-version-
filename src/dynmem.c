@@ -278,6 +278,8 @@ void dyn_poll(uint8_t *mem)
         uint8_t *p = fw_heap_alloc(bytes);   /* straight-line code when it fits: no call, no wait */
         if (p) {
             *(volatile uint32_t *)p = 0;     /* no magic: its owner starts it clean */
+            if (i == DYN_LXR)
+                *(volatile uint32_t *)(p + 2u * DYN_LXR_PADS_BYTES) = 0;     /* nor the Synth Kit's voices (synkit.c run_of) */
             *slotp = (uint32_t)p;
         }
     }

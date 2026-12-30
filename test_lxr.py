@@ -162,23 +162,23 @@ UI_LXR_P2 = ENV2_OFF + 0x1C + 16 * 12 + 16 * 32 * 20 + 5 * 0x2C0
 UI_LXR_TAB = UI_LXR_P2 + 2   # 1 = page 3 shows the LXR tab, 0 = FX
 e.uc.mem_write(UI_LXR_TAB, bytes([1]))
 
-# Pad 0 is Snare (v=4): Page 1 = 6 (WAVE..RPT), Page 2 = 6 (P.AMT, P.DEC, CLICK..DRIVE)
+# Pad 0 is Snare (v=4): Page 1 = 7, Page 2 = 8
 e.uc.mem_write(UI_LXR_P2, bytes([0]))
 e.call("env2_pages_b2", MEM, CELL, LIST, 3)
-check("PadView LXR Snare Page 1 has 6 knobs (WAVE=2, NOI FRQ=96, OSC/NOI=500, RPT=0)",
-      len(added) == 6 and added[0] == (P_LXR_WAVE, 2) and added[3] == (P_LXR_NOI_FRQ, 96) and
+check("PadView LXR Snare Page 1 has 7 knobs (WAVE=2, NOI FRQ=96, OSC/NOI=500, RPT=0, FLT TYP=BB)",
+      len(added) == 7 and added[6] == (0xED, 6) and added[0] == (P_LXR_WAVE, 2) and added[3] == (P_LXR_NOI_FRQ, 96) and
       added[4] == (P_LXR_OSC_NOI, 500) and added[5] == (P_LXR_RPT, 0), added)
 e.uc.mem_write(UI_LXR_P2, bytes([1]))
 e.call("env2_pages_b2", MEM, CELL, LIST, 3)
-check("PadView LXR Snare Page 2 has 6 knobs (P.AMT, P.DEC, CLICK..DRIVE)",
-      len(added) == 6 and added[2] == (P_LXR_CLICK, 200) and added[5][0] == 0x19A, added)
+check("PadView LXR Snare Page 2 has 8 knobs (P.AMT, P.DEC, P.SLP, CLICK..DRIVE, FLT DRV)",
+      len(added) == 8 and added[2] == (0x9E, 500) and added[3] == (P_LXR_CLICK, 200) and added[6][0] == 0x19A and added[7] == (0xC7, 320), added)
 
-# Drum 1 (v=1): 7 + 6; Cymbal (v=5): 8 + 6; HiHat (v=6): 8 + 5
+# Drum 1 (v=1): 8 + 8; Cymbal (v=5): 8 + 8; HiHat (v=6): 8 + 7
 call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_VOICE, 1)
 e.uc.mem_write(UI_LXR_P2, bytes([1]))
 e.call("env2_pages_b2", MEM, CELL, LIST, 3)
-check("PadView LXR Drum 1 Page 2 has 6 knobs (P.AMT, P.DEC, CLICK..DRIVE)",
-      len(added) == 6 and added[0][0] == 0x186 and added[1][0] == 0x188 and added[5][0] == 0x19A, added)
+check("PadView LXR Drum 1 Page 2 has 8 knobs (P.AMT, P.DEC, P.SLP, CLICK..DRIVE, FLT DRV)",
+      len(added) == 8 and added[0][0] == 0x186 and added[1][0] == 0x188 and added[2][0] == 0x9E and added[6][0] == 0x19A and added[7][0] == 0xC7, added)
 
 call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_VOICE, 5)
 e.uc.mem_write(UI_LXR_P2, bytes([0]))
@@ -186,15 +186,15 @@ e.call("env2_pages_b2", MEM, CELL, LIST, 3)
 cym_p1 = list(added)
 e.uc.mem_write(UI_LXR_P2, bytes([1]))
 e.call("env2_pages_b2", MEM, CELL, LIST, 3)
-check("PadView LXR Cymbal has 8+6 knobs (FM2 FRQ on P1, FM2 WAV + RPT on P2)",
+check("PadView LXR Cymbal has 8+8 knobs (FM2 FRQ on P1, FM2 WAV + RPT .. FLT TYP, FLT DRV on P2)",
       len(cym_p1) == 8 and cym_p1[7][0] == P_LXR_FM2_FRQ and
-      len(added) == 6 and added[0][0] == P_LXR_FM2_WAV and added[1][0] == P_LXR_RPT, (cym_p1, added))
+      len(added) == 8 and added[0][0] == P_LXR_FM2_WAV and added[1][0] == P_LXR_RPT and [a[0] for a in added[6:]] == [0xED, 0xC7], (cym_p1, added))
 
 call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_VOICE, 6)
 e.uc.mem_write(UI_LXR_P2, bytes([1]))
 e.call("env2_pages_b2", MEM, CELL, LIST, 3)
-check("PadView LXR HiHat Page 2 has 5 knobs (FM2 WAV, CLICK..DRIVE, no RPT)",
-      len(added) == 5 and added[0][0] == P_LXR_FM2_WAV and added[4][0] == 0x19A, added)
+check("PadView LXR HiHat Page 2 has 7 knobs (FM2 WAV, CLICK..DRIVE, FLT TYP, FLT DRV, no RPT)",
+      len(added) == 7 and added[0][0] == P_LXR_FM2_WAV and added[4][0] == 0x19A, added)
 
 # 4. Real LXR-02 DSP rendering for all 6 voices with stock fresh Page 0 defaults
 stock_main = {0x3C: 0, 0x3E: 0, 0x3F: 1000, 0x40: 200, 0xC8: 0, 0x11: 0}
@@ -449,6 +449,7 @@ def run_bb_flt(flt_val):
         e.w32(STACK, FPAD)
         e.w32(STACK + 4, CELL)
         e.w32(STACK + 8, MEM)
+        e.w32(STACK + 12, 0)   # typed = 0: the LXR filter is off (BB)
         e.call("filt_lxr_block", FOBJ, LBUF, RBUF, 256, count=5_000_000)
     out = struct.unpack("<256f", e.uc.mem_read(LBUF, 256 * 4))
     rms = math.sqrt(sum(x * x for x in out) / len(out))

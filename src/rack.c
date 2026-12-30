@@ -9,6 +9,7 @@
 #include "env2.h"
 #include "glide.h"
 #include "tune.h"
+#include "synkit.h"
 
 #define FN(addr) ((addr) | 1u)
 typedef int  (*r_setting_fn)(const void *store, unsigned param);
@@ -128,7 +129,7 @@ typedef int  (*r_xml_int_fn)(void *attr, int *out);
 #define LEN_UNKNOWN 0x10000000u      /* stock's answer (0x0806370a) for a file that is opened but not read yet */
 #define FILE_WAIT   8000u            /* ms for one file to open */
 #define GONE_WAIT   1000u            /* ms after which a file counts as the new one, though the old one was not seen closing */
-#define DOUBLE_TAP  350u
+#define LONG_TAP    500u                /* ms a slot is held to open Load (Roi, LXR 1f): a tap only plays it */
 #define SAY_MS      4000u
 
 #define ID_SLOT     0x7e0u           /* the slot buttons' ids, eight of them */
@@ -167,7 +168,7 @@ unsigned rack_slot(int note)
 /* A sequence stores and plays each note with its pad, 0x100 | 0 .. 15 (0x0804f816, 0x0805d056). */
 int rack_event_b2(uint8_t *mem, unsigned chan)
 {
-    return (chan & ~15u) == 0x100u && rack_is(mem, chan & 15u);
+    return (chan & ~15u) == 0x100u && kit_of(mem, chan & 15u);
 }
 
 static uint32_t eng_pad(unsigned q) { return (q >> 2) << 8 | (q & 3u); }
@@ -210,6 +211,27 @@ struct rack_state *rack_get(uint8_t *mem)
 int rack_is(uint8_t *mem, unsigned q)
 {
     return mem && RACK(mem)->magic == RACK_MAGIC && RACK(mem)->pad == q;
+}
+
+int kit_of(uint8_t *mem, unsigned q)
+{
+    return rack_is(mem, q) ? KIT_SAMPLE : q < 16u && sk_is(mem, q) ? KIT_SYNTH : KIT_NONE;
+}
+
+const char *kit_name(uint8_t *mem, unsigned q, unsigned slot)
+{
+    return kit_of(mem, q) == KIT_SYNTH ? sk_name(mem, slot) : RACK(mem)->name[slot & 7u];
+}
+
+/* the selected slot of the kit on pad q, and that slot's settings */
+static unsigned kit_sel(uint8_t *mem, unsigned q)
+{
+    return (kit_of(mem, q) == KIT_SYNTH ? SK(mem)->sel : RACK(mem)->sel) & 7u;
+}
+
+static struct rack_slot *kit_slot(uint8_t *mem, unsigned q)
+{
+    return kit_of(mem, q) == KIT_SYNTH ? &SK(mem)->slot[SK(mem)->sel & 7u].s : &RACK(mem)->slot[RACK(mem)->sel & 7u];
 }
 
 /* ---- audio task ---- */
@@ -644,7 +666,7 @@ int rack_keep_b2(uint8_t *mem, uint32_t pad_id)
 int rack_keys_b2(uint8_t *mem, const uint8_t *app)
 {
     int q = q_of(app + 0x10u);
-    return q >= 0 && rack_is(mem, (unsigned)q);
+    return q >= 0 && kit_of(mem, (unsigned)q);
 }
 
 /* Stand-in for Load All's file by file loads: the rack does them itself (rack_poll). 1 = leave this one out. */
@@ -742,13 +764,20 @@ static void job_step(struct rack_state *r)
 }
 
 /* what the kit job (below) is waiting for */
-enum { KIT_IDLE, KIT_NAME, KIT_WRITE, KIT_BROWSE, KIT_HEAD, KIT_LINE, KIT_CHECK, KIT_FILE };
+enum { KIT_IDLE, KIT_ASK, KIT_WRITE, KIT_BROWSE, KIT_HEAD, KIT_LINE, KIT_CHECK, KIT_FILE };
 static void kit_step(struct rack_state *r);
 
 /* Every GUI frame (dynmem.c dyn_poll) */
 void rack_poll(uint8_t *mem)
 {
     struct rack_state *r = rack_get(mem);
+    sk_poll(mem);
+    if (r && r->kit != KIT_IDLE && r->kit_synth) {
+        if (SK(mem)->pad == RACK_NONE)
+            r->kit = KIT_IDLE;
+        else
+            kit_step(r);
+    }
     if (!r || r->pad == RACK_NONE)
         return;
     const uint8_t *c = cell_of(r->pad);
@@ -768,7 +797,7 @@ void rack_poll(uint8_t *mem)
         r->fresh = 60;                                  /* the slots' files: read a moment later */
     }
     r->bad = 0;
-    if (r->kit != KIT_IDLE)
+    if (r->kit != KIT_IDLE && !r->kit_synth)
         kit_step(r);
     if (r->job != RACK_IDLE)
         job_step(r);
@@ -842,6 +871,11 @@ static int same(const char *a, const char *b)
     return *a == *b;
 }
 
+static unsigned load_pad(const struct rack_state *r)             /* where the chosen kind of kit already is */
+{
+    return r->load_synth ? SK((uint8_t *)r - RACK_OFFSET)->pad : r->pad;
+}
+
 static int load_drum(const struct rack_state *r, const uint8_t *view)
 {
     return r->load_cell && r->load_cell == *(const uint16_t *)(view + LP_CELL) + 1u;
@@ -852,14 +886,15 @@ void rack_load_tick(uint8_t *mem, uint8_t *view)
     struct rack_state *r = rack_get(mem);
     if (!r || !r->load_cell)
         return;
-    if (!load_drum(r, view) || view[LP_BUSY] || r->pad != RACK_NONE) {
+    const char *t = r->load_synth ? "SynKit" : "Drum";
+    if (!load_drum(r, view) || view[LP_BUSY] || load_pad(r) != RACK_NONE) {
         if (load_drum(r, view) && !view[LP_BUSY])
             fw_btn_text(view + LP_CHOICE, "1x");
         r->load_cell = 0;                                /* another pad, a recording, or the rack exists now */
         return;
     }
-    if (!same((const char *)view + LP_CHOICE + LP_TEXT, "Drum"))
-        fw_btn_text(view + LP_CHOICE, "Drum");           /* stock's refresh writes 1x */
+    if (!same((const char *)view + LP_CHOICE + LP_TEXT, t))
+        fw_btn_text(view + LP_CHOICE, t);           /* stock's refresh writes 1x */
 }
 
 int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
@@ -874,7 +909,17 @@ int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
         const char *const *n = fw_names(P_1X_MULTI);
         if (view[LP_LIST + 0x30u] || !n)
             return 1;                                    /* it closed */
-        const char *three[3] = { n[0], n[1], r->load_name };
+        struct sk_state *s = sk_get(mem);
+        const char *four[4] = { n[0], n[1], r->load_name, s->load_name };
+        copy(s->load_name, "Synth Kit", sizeof s->load_name);
+        if (s->pad != RACK_NONE && s->pad != (unsigned)q) {
+            unsigned p = s->pad + 1u, i = 10;
+            copy(s->load_name, "Synth pad ", sizeof s->load_name);
+            if (p >= 10u)
+                s->load_name[i++] = '1';
+            s->load_name[i++] = (char)('0' + p % 10u);
+            s->load_name[i] = 0;
+        }
         copy(r->load_name, "Drum", sizeof r->load_name);
         if (r->pad != RACK_NONE && r->pad != (unsigned)q) {          /* one rack per project: say where it is */
             unsigned p = r->pad + 1u, i = 9;
@@ -884,15 +929,16 @@ int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
             r->load_name[i++] = (char)('0' + p % 10u);
             r->load_name[i] = 0;
         }
-        fw_list_fill(view + LP_LIST, three, 3);
-        fw_list_lit(view + LP_LIST, load_drum(r, view) ? 2 : view[LP_MULTI] ? 1 : 0);
+        fw_list_fill(view + LP_LIST, four, 4);
+        fw_list_lit(view + LP_LIST, load_drum(r, view) ? 2 + r->load_synth : view[LP_MULTI] ? 1 : 0);
         return 1;
     }
     if ((msg[0] == 0x3cu || msg[0] == 0x3du) && arg[4] == P_1X_MULTI) {
         r->load_cell = 0;
-        if (arg[3] != 2u)
+        if (arg[3] != 2u && arg[3] != 3u)
             return 0;
-        if (r->pad == RACK_NONE)
+        r->load_synth = arg[3] == 3u;
+        if (load_pad(r) == RACK_NONE)
             r->load_cell = (uint16_t)(*(const uint16_t *)(view + LP_CELL) + 1u);
         uint32_t m[6] = { arg[0], arg[1], arg[2], 0, arg[4], arg[5] };
         fw_view_msg(view, m);                            /* 1x for stock: it knows two choices */
@@ -901,6 +947,12 @@ int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     if (msg[0] == 2u && arg[3] == 0x5eu && load_drum(r, view)) {
         struct ref f = ref_of((unsigned)q);
         r->load_cell = 0;
+        if (r->load_synth) {
+            sk_make(mem, (unsigned)q);
+            fw_screen(APP, SCREEN_WAVE, 0, 0);
+            refresh((unsigned)q);
+            return 1;
+        }
         if (rack_mode_b2(mem, APP, &f, POS_RACK)) {
             if (APP_SCREEN != SCREEN_WAVE)               /* stock's fw_prep goes there itself, before the pad is a rack ... */
                 fw_screen(APP, SCREEN_WAVE, 0, 0);
@@ -930,9 +982,9 @@ static int16_t *half_of(struct rack_slot *s, unsigned id)
     return 0;
 }
 
-int rack_value(uint8_t *mem, unsigned id, int *out)
+int rack_value(uint8_t *mem, unsigned q, unsigned id, int *out)
 {
-    struct rack_slot *s = &RACK(mem)->slot[id == P_CUT || id == P_RES ? 0u : RACK(mem)->sel & 7u];
+    struct rack_slot *s = (id == P_CUT || id == P_RES) && rack_is(mem, q) ? &RACK(mem)->slot[0] : kit_slot(mem, q);
     int16_t *h = half_of(s, id);
     if (id == P_LEVEL)
         *out = s->level;
@@ -947,14 +999,16 @@ int rack_value(uint8_t *mem, unsigned id, int *out)
 
 static int limit(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-int rack_edit(uint8_t *mem, unsigned id, int v)
+int rack_edit(uint8_t *mem, unsigned q, unsigned id, int v)
 {
-    struct rack_slot *s = &RACK(mem)->slot[RACK(mem)->sel & 7u];
+    struct rack_slot *s = kit_slot(mem, q);
     int16_t *h = half_of(s, id);
     if (id == P_LEVEL)
         s->level = limit(v, -96000, 12000);
     else if (id == P_PITCH)
         s->pitch = limit(v, -24000, 24000);
+    else if ((id == P_CUT || id == P_RES) && kit_of(mem, q) == KIT_SYNTH)       /* the slot's own (Roi, LXR 1g) */
+        *h = (int16_t)limit(v, id == P_CUT ? -1000 : 0, 1000);
     else if (id == P_CUT || id == P_RES)                /* the whole rack: every slot is saved with it */
         for (unsigned i = 0; i < RACK_SLOTS; i++)
             *half_of(&RACK(mem)->slot[i], id) = (int16_t)limit(v, id == P_CUT ? -1000 : 0, 1000);
@@ -967,7 +1021,7 @@ int rack_edit(uint8_t *mem, unsigned id, int v)
 }
 
 /* The pad screen's knob list. Main: the slot's eight; Pos: the pad's own five (stock leaves it empty for a multisample). */
-void rack_pages(uint8_t *mem, uint32_t *list, int page, int env2, const void *cell)
+void rack_pages(uint8_t *mem, unsigned q, uint32_t *list, int page, int env2, const void *cell)
 {
     static const uint16_t main1[8] = { P_LEVEL, P_CUT, P_PITCH, P_RES, 0x3c, 0x3e, 0x3f, 0x40 };
     static const uint16_t main2[4] = { P_ENV2_ATK, P_ENV2_DEC, P_ENV2_SUS, P_ENV2_REL };
@@ -977,7 +1031,7 @@ void rack_pages(uint8_t *mem, uint32_t *list, int page, int env2, const void *ce
         for (unsigned k = 0; k < 8u; k++) {
             unsigned id = env2 && k >= 4u ? main2[k - 4u] : main1[k];
             int v = 0;
-            rack_value(mem, id, &v);
+            rack_value(mem, q, id, &v);
             fw_list_add(list, id, v);
         }
     } else if (page == 1) {
@@ -987,15 +1041,15 @@ void rack_pages(uint8_t *mem, uint32_t *list, int page, int env2, const void *ce
     }
 }
 
-const char *rack_choke_name(uint8_t *mem)
+const char *rack_choke_name(uint8_t *mem, unsigned q)
 {
     static const char *const n[RACK_CHOKES + 1] = { "Choke: Off", "Choke: 1", "Choke: 2", "Choke: 3", "Choke: 4" };
-    return n[limit(RACK(mem)->slot[RACK(mem)->sel & 7u].choke, 0, RACK_CHOKES)];
+    return n[limit(kit_slot(mem, q)->choke, 0, RACK_CHOKES)];
 }
 
-void rack_choke_step(uint8_t *mem)
+void rack_choke_step(uint8_t *mem, unsigned q)
 {
-    struct rack_slot *s = &RACK(mem)->slot[RACK(mem)->sel & 7u];
+    struct rack_slot *s = kit_slot(mem, q);
     s->choke = (int16_t)(s->choke >= RACK_CHOKES ? 0 : s->choke + 1);
     APP_DIRTY = 1;
 }
@@ -1018,21 +1072,32 @@ static void slot_select(struct rack_state *r, unsigned i)
     refresh(r->pad);
 }
 
+static void kit_select(uint8_t *mem, unsigned q, unsigned i)
+{
+    if (kit_of(mem, q) == KIT_SAMPLE) {
+        slot_select(RACK(mem), i);
+    } else if (SK(mem)->sel != i) {
+        sk_select(mem, i);
+        refresh(q);
+    }
+}
+
 /* A slot heard from the screen. The last argument must be 0: with anything else the engine only announces the note, for
  * recording, and the pad never plays it (0x0804f744; LXR 1a to 1c passed the velocity there). */
 static void slot_stop(struct rack_state *r)
 {
     if (r->playing < RACK_SLOTS)
-        fw_note_off(ENG, eng_pad(r->pad), rack_note(r->playing), 0, 0);
+        fw_note_off(ENG, eng_pad(r->play_q), rack_note(r->playing), 0, 0);
     r->playing = RACK_NONE;
 }
 
 #define ID_PLAY 3u                      /* the screens' own play button: stock plays the pad at note 0, which is slot 1 */
 
-static void slot_play(struct rack_state *r, unsigned i)
+static void slot_play(struct rack_state *r, unsigned q, unsigned i)
 {
     slot_stop(r);
-    fw_note_on(ENG, eng_pad(r->pad), rack_note(i), 100, 0);
+    r->play_q = (uint8_t)q;
+    fw_note_on(ENG, eng_pad(q), rack_note(i), 100, 0);
     r->playing = (uint8_t)i;
 }
 
@@ -1041,9 +1106,11 @@ static void slot_play(struct rack_state *r, unsigned i)
  *   BBKIT 1 sample
  *   slot 1 <level> <pitch> <cutoff> <res> <att> <dec> <sus> <rel> <att2> <dec2> <sus2> <rel2> <choke> \KIT\KICK.wav
  *
+ * The Synth Kit's: "BBKIT 1 synth", and after <choke> the model (1..6, 0 = empty) and its LXR knobs in <lpad>'s order.
+ *
  * One line a slot, the units of <rslot>; "-" = no sample. Lines are read and written a buffer at a time, so a long path costs
  * nothing. The GUI task makes and reads the lines, the disk task (rack_disk_b2) does every file access. The kind in the first
- * line is for the LXR rack's kits, which come later: another kind is refused, not misread. */
+ * line: another kind is refused, not misread. */
 enum { REQ_NONE, REQ_NEW, REQ_REPLACE, REQ_ADD, REQ_READ, REQ_FIND };
 enum { RET_OK, RET_BAD, RET_EXISTS };
 #define SCREEN_KEYBOARD 16
@@ -1053,7 +1120,7 @@ enum { RET_OK, RET_BAD, RET_EXISTS };
 #define fw_project_dir ((r_dir_fn)FN(0x080915a0u))
 #define PROJECTS      ((uint8_t *)0x2401f508u)
 #define WAVE_TO_BROWSER 0x47e8u                         /* both are parts of stock's one screen object */
-static const char kit_head[] = "BBKIT 1 sample\n";
+static const char kit_head[] = "BBKIT 1 sample\n", synth_head[] = "BBKIT 1 synth\n";
 
 static unsigned put(char *to, unsigned n, unsigned size, const char *t)
 {
@@ -1089,9 +1156,12 @@ static void full_path(char *out, const char *path)
     }
 }
 
+static uint8_t *mem_of(const struct rack_state *r) { return (uint8_t *)r - RACK_OFFSET; }
+
 static unsigned slot_line(const struct rack_state *r, unsigned i, char *to, unsigned size)
 {
-    const struct rack_slot *s = &r->slot[i];
+    const struct sk_slot *y = &SK(mem_of(r))->slot[i];
+    const struct rack_slot *s = r->kit_synth ? &y->s : &r->slot[i];
     int v[13] = { s->level, s->pitch, s->cut, s->res, s->e1[0], s->e1[1], s->e1[2], s->e1[3],
                   s->e2[0], s->e2[1], s->e2[2], s->e2[3], s->choke };
     char path[256];
@@ -1099,6 +1169,12 @@ static unsigned slot_line(const struct rack_state *r, unsigned i, char *to, unsi
     n = put_int(to, n, size, (int)i + 1);
     for (unsigned k = 0; k < 13u; k++)
         n = put_int(to, n, size, v[k]);
+    if (r->kit_synth) {
+        n = put_int(to, n, size, y->model);
+        for (unsigned k = 0; k < P_LXR_COUNT; k++)
+            n = put_int(to, n, size, y->k[k]);
+        return put(to, n, size, "\n");
+    }
     n = put(to, n, size, " ");
     if (r->asset[i] < ASSETS)
         full_path(path, fw_cstr(ASSET(r->asset[i]) + 0x10));
@@ -1184,7 +1260,7 @@ static void kit_ask_name(struct rack_state *r, uint8_t *view)
     r->kit_view = (uint32_t)view;
     r->kit_seen = 0;
     r->job_at = fw_ticks();
-    r->kit = KIT_NAME;
+    r->kit = KIT_ASK;
     fw_kbd_text(kbd, r->kit_name[0] ? r->kit_name : "KIT 1");
     fw_post(view, m);
 }
@@ -1222,7 +1298,7 @@ void rack_kit_pick(uint8_t *mem, uint8_t *app, const char *path)
         copy(file, path ? path : "", sizeof file);      /* it may lie in the browser's own folder text */
         browser_back(r);
         r->kit = KIT_IDLE;
-        if (n > 4u && file[n - 4u] == '.' && (file[n - 3u] | 32) == 'k' && r->pad != RACK_NONE && r->job == RACK_IDLE) {
+        if (n > 4u && file[n - 4u] == '.' && (file[n - 3u] | 32) == 'k' && (r->kit_synth ? SK(mem)->pad : r->pad) != RACK_NONE && r->job == RACK_IDLE) {
             copy(r->dir, file, sizeof r->dir);
             r->kit_at = 0;
             r->kit_skip = 0;
@@ -1255,7 +1331,7 @@ static unsigned line_end(struct rack_state *r)
 
 static void kit_step(struct rack_state *r)
 {
-    if (r->kit == KIT_NAME) {
+    if (r->kit == KIT_ASK) {
         if (APP_SCREEN == SCREEN_KEYBOARD) {
             r->kit_seen = 1;
             return;
@@ -1282,7 +1358,7 @@ static void kit_step(struct rack_state *r)
         }
         copy(r->kit_name, name, sizeof r->kit_name);
         put(r->dir, put(r->dir, put(r->dir, 0, sizeof r->dir, "\\KITS\\"), sizeof r->dir, r->kit_name), sizeof r->dir, ".kit");
-        r->kit_n = put(r->kit_buf, 0, sizeof r->kit_buf, kit_head);
+        r->kit_n = put(r->kit_buf, 0, sizeof r->kit_buf, r->kit_synth ? synth_head : kit_head);
         r->kit_slot = 0;
         r->kit_at = 0;
         r->kit = KIT_WRITE;
@@ -1356,13 +1432,25 @@ static void kit_step(struct rack_state *r)
     unsigned len = line_end(r);
     if (r->kit == KIT_HEAD) {
         char want[sizeof kit_head];
-        copy(want, kit_head, sizeof kit_head - 1u);     /* without the newline */
+        if (r->kit_synth)
+            copy(want, synth_head, sizeof synth_head - 1u);
+        else
+            copy(want, kit_head, sizeof kit_head - 1u); /* without the newline */
         if (!len || !same(r->kit_buf, want)) {
-            kit_end(r, "Not a sample kit");
+            kit_end(r, r->kit_synth ? "Not a synth kit" : "Not a sample kit");
             return;
         }
         kit_named(r, r->dir);
         slot_stop(r);
+        if (r->kit_synth) {
+            sk_clear(mem_of(r));
+            APP_DIRTY = 1;
+            r->kit_ask[0] = 0;
+            r->kit = KIT_LINE;
+            r->kit_at += len;
+            request(r, REQ_READ);
+            return;
+        }
         for (unsigned i = 0; i < RACK_SLOTS; i++) {
             slot_remove(r, i);
             slot_default(&r->slot[i]);
@@ -1377,6 +1465,12 @@ static void kit_step(struct rack_state *r)
     }
     if (!len) {                                         /* the end */
         r->kit = KIT_IDLE;
+        if (r->kit_synth) {
+            sk_select(mem_of(r), SK(mem_of(r))->sel);
+            refresh(SK(mem_of(r))->pad);
+            say(r, "Kit loaded");
+            return;
+        }
         slots_scan(r);
         refresh(r->pad);
         if (r->kit_skip)
@@ -1391,7 +1485,8 @@ static void kit_step(struct rack_state *r)
         p += 4;
         int i = take_int(&p, 0, 9) - 1;
         if (i >= 0 && i < (int)RACK_SLOTS) {
-            struct rack_slot *t = &r->slot[i];
+            struct sk_slot *y = &SK(mem_of(r))->slot[i];
+            struct rack_slot *t = r->kit_synth ? &y->s : &r->slot[i];
             t->level = take_int(&p, -96000, 12000);
             t->pitch = take_int(&p, -24000, 24000);
             t->cut = (int16_t)take_int(&p, -1000, 1000);
@@ -1401,6 +1496,15 @@ static void kit_step(struct rack_state *r)
             for (unsigned k = 0; k < 4u; k++)
                 t->e2[k] = (int16_t)take_int(&p, 0, 1000);
             t->choke = (int16_t)take_int(&p, 0, RACK_CHOKES);
+            if (r->kit_synth) {
+                int model = take_int(&p, 0, 7) % 7;             /* 7 and up: a type this version does not have */
+                for (unsigned k = 0; k < P_LXR_COUNT && *p == ' '; k++)     /* a knob the file does not have keeps its default */
+                    y->k[k] = (int16_t)take_int(&p, lxr_min[k], lxr_max[k]);
+                __asm__ volatile("dmb" ::: "memory");
+                y->model = (uint8_t)model;
+                request(r, REQ_READ);
+                return;
+            }
             while (*p == ' ')
                 p++;
             if (*p && !(p[0] == '-' && !p[1])) {
@@ -1482,15 +1586,21 @@ void rack_disk_b2(uint8_t *mem)
 enum { MENU_DOTS, MENU_SAVE, MENU_LOAD, MENU_COPY, MENU_CLEAR };
 
 /* 1 = a press on a slot was Copy's second tap */
-static int copy_to(struct rack_state *r, unsigned to)
+static int copy_to(uint8_t *mem, struct rack_state *r, unsigned q, unsigned to)
 {
     if (r->menu_armed != MENU_COPY)
         return 0;
-    unsigned from = r->sel & 7u;
+    unsigned from = kit_sel(mem, q);
     r->menu_armed = 0;
     r->say_until = 0;
     if (to == from)
         return 1;
+    if (kit_of(mem, q) == KIT_SYNTH) {
+        sk_copy(mem, to, from);
+        APP_DIRTY = 1;
+        kit_select(mem, q, to);
+        return 1;
+    }
     char path[256];
     full_path(path, fw_cstr(ASSET(r->asset[from]) + 0x10));
     r->slot[to] = r->slot[from];
@@ -1506,9 +1616,15 @@ static int copy_to(struct rack_state *r, unsigned to)
     return 1;
 }
 
-static void menu_tap(uint8_t *mem, struct rack_state *r, uint8_t *view, unsigned k)
+static int slot_empty(uint8_t *mem, unsigned q, unsigned i)
 {
-    unsigned armed = r->menu_armed, i = r->sel & 7u;
+    return kit_of(mem, q) == KIT_SYNTH ? !SK(mem)->slot[i].model : RACK(mem)->asset[i] >= ASSETS;
+}
+
+static void menu_tap(uint8_t *mem, struct rack_state *r, unsigned q, uint8_t *view, unsigned k)
+{
+    unsigned armed = r->menu_armed, i = kit_sel(mem, q);
+    int synth = kit_of(mem, q) == KIT_SYNTH;
     if (k == MENU_DOTS) {
         menu_show(r, !r->menu_on);
         return;
@@ -1519,20 +1635,26 @@ static void menu_tap(uint8_t *mem, struct rack_state *r, uint8_t *view, unsigned
         return;
     }
     slot_stop(r);
+    if (k == MENU_SAVE || k == MENU_LOAD)
+        r->kit_synth = (uint8_t)synth;
     if (k == MENU_SAVE) {
-        for (i = 0; i < RACK_SLOTS && r->sid[i] == RACK_NOID; i++)
+        for (i = 0; i < RACK_SLOTS && (synth ? !SK(mem)->slot[i].model : r->sid[i] == RACK_NOID); i++)
             ;
         if (i == RACK_SLOTS)
-            say(r, "No samples to save");
+            say(r, synth ? "No sounds to save" : "No samples to save");
         else
             kit_ask_name(r, view);
     } else if (k == MENU_LOAD) {
         kit_browse(mem, r, view);
-    } else if (r->asset[i] >= ASSETS) {
+    } else if (slot_empty(mem, q, i)) {
         say(r, "This slot is empty");
     } else if (armed != k) {
         r->menu_armed = (uint8_t)k;
         say(r, k == MENU_COPY ? "Tap the slot to copy to" : "Clear again to empty it");
+    } else if (k == MENU_CLEAR && synth) {
+        sk_model(mem, i, 0);
+        r->say_until = 0;
+        refresh(q);
     } else if (k == MENU_CLEAR) {
         slot_remove(r, i);
         slot_default(&r->slot[i]);
@@ -1557,10 +1679,28 @@ static void title_width(uint8_t *view, int32_t w)
     ((r_void_fn)(*(uint32_t **)b)[0x3c / 4])(b);        /* centres its text again, as 0x080a3dec does */
 }
 
+/* The six drum types of a Synth Kit slot (a hold on it), in stock's own list on this page (it is the Mode list otherwise) */
+static void types_close(uint8_t *mem, uint8_t *view)
+{
+    if (SK(mem)->types)
+        fw_hide(view + VIEW_POPUP, 1);
+    SK(mem)->types = 0;
+}
+
+static void types_open(uint8_t *mem, uint8_t *view)
+{
+    static const char *const t[6] = { "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat" };
+    unsigned m = SK(mem)->slot[SK(mem)->sel & 7u].model;
+    fw_list_fill(view + VIEW_POPUP, t, 6);
+    fw_list_lit(view + VIEW_POPUP, m ? (int)m - 1 : -1);
+    fw_hide(view + VIEW_POPUP, 0);
+    SK(mem)->types = 1;
+}
+
 void rack_wave_tick(uint8_t *mem, uint8_t *view)
 {
     struct rack_state *r = rack_get(mem);
-    if (!r)
+    if (!r || !sk_get(mem))
         return;
     if (r->say_until) {
         view[VIEW_WAVE + WAVE_DIRTY] = 1;
@@ -1568,7 +1708,7 @@ void rack_wave_tick(uint8_t *mem, uint8_t *view)
             r->say_until = 0;
     }
     struct ref f = { REF_TAG, *(uint16_t *)(view + VIEW_PAD), 0 };
-    int q = q_of(&f), on = q >= 0 && r->pad == (unsigned)q;
+    int q = q_of(&f), on = q >= 0 ? kit_of(mem, (unsigned)q) : KIT_NONE;
     if (on && r->ui_view != (uint32_t)view) {
         /* A new child goes to the back of the view's list. The waveform is taken out and put back behind the buttons, so
          * they lie on the waveform and under the Mode list and the other pop-ups. */
@@ -1605,6 +1745,7 @@ void rack_wave_tick(uint8_t *mem, uint8_t *view)
     if (r->ui_view != (uint32_t)view)
         return;
     if (r->ui_wave != on) {
+        types_close(mem, view);
         r->ui_wave = (uint8_t)on;
         for (unsigned i = 0; i < RACK_SLOTS; i++)
             fw_hide(r->btn[i], !on);
@@ -1624,9 +1765,14 @@ void rack_wave_tick(uint8_t *mem, uint8_t *view)
         if (!view[wave_knobs[k] + 0x30u])
             fw_hide(view + wave_knobs[k], 1);
     for (unsigned i = 0; i < RACK_SLOTS; i++) {
-        fw_btn_text(r->btn[i], r->name[i][0] ? r->name[i] : "-");
-        fw_btn_lit(r->btn[i], i == r->sel);
+        const char *t = kit_name(mem, (unsigned)q, i);
+        fw_btn_text(r->btn[i], t[0] ? t : "-");
+        fw_btn_lit(r->btn[i], i == kit_sel(mem, (unsigned)q));
     }
+    if (on == KIT_SYNTH && !same((const char *)view + VIEW_TITLE + LP_TEXT, "Synth Kit"))
+        fw_btn_text(view + VIEW_TITLE, "Synth Kit");
+    if (SK(mem)->types && view[VIEW_POPUP + 0x30u])
+        SK(mem)->types = 0;                             /* closed by a tap elsewhere */
     title_width(view, 137);
     int list = !view[VIEW_POPUP + 0x30u];               /* the Mode list is up: it needs the menu's place */
     if (r->menu_armed && !r->say_until)
@@ -1668,45 +1814,61 @@ void rack_wave_draw(uint8_t *mem, uint8_t *view, void *ctx)
 int rack_wave_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     struct rack_state *r = rack_get(mem);
-    if (!r || (msg[0] != 1u && msg[0] != 2u))
+    if (!r)
+        return 0;
+    struct ref at = { REF_TAG, *(const uint16_t *)(view + VIEW_PAD), 0 };
+    int on = q_of(&at);
+    unsigned q = (unsigned)on & 15u;
+    int kind = on >= 0 ? kit_of(mem, q) : KIT_NONE;
+    if (kind == KIT_SYNTH && SK(mem)->types && (msg[0] == 0x3cu || msg[0] == 0x3du)) {      /* a drum type was picked */
+        unsigned pick = ((const uint32_t *)(const void *)msg)[3];
+        types_close(mem, view);
+        if (pick < 6u) {
+            sk_model(mem, SK(mem)->sel, pick + 1u);
+            refresh(q);
+        }
+        return 1;
+    }
+    if (msg[0] != 1u && msg[0] != 2u)
         return 0;
     unsigned i = msg[6] - ID_SLOT;
-    if (msg[6] == ID_PLAY && r->ui_wave && r->ui_view == (uint32_t)view && r->pad != RACK_NONE) {
+    if (msg[6] == ID_PLAY && r->ui_wave && r->ui_view == (uint32_t)view && kind) {
         if (msg[0] == 1u)
-            slot_play(r, r->sel);
+            slot_play(r, q, kit_sel(mem, q));
         else
             slot_stop(r);
         return 1;
     }
     if (msg[6] - ID_MENU < 5u) {
-        if (msg[0] == 2u && r->pad != RACK_NONE)
-            menu_tap(mem, r, view, msg[6] - ID_MENU);
+        if (msg[0] == 2u && kind)
+            menu_tap(mem, r, q, view, msg[6] - ID_MENU);
         return 1;
     }
     if (i >= RACK_SLOTS)
         return 0;
-    if (r->pad == RACK_NONE)
+    if (!kind)
         return 1;
-    if (msg[0] == 1u && copy_to(r, i)) {
+    if (msg[0] == 1u && copy_to(mem, r, q, i)) {
         r->tap_at = 0;
         r->tap_slot = RACK_NONE;
-        r->tap_twice = 0;
         return 1;
     }
     uint32_t now = fw_ticks();
     if (msg[0] == 1u) {
-        r->tap_twice = r->tap_slot == i && r->tap_at && now - r->tap_at < DOUBLE_TAP;
         r->tap_slot = (uint8_t)i;
         r->tap_at = now;
-        slot_select(r, i);
-        slot_play(r, i);
+        types_close(mem, view);
+        kit_select(mem, q, i);
+        slot_play(r, q, i);
         return 1;
     }
     slot_stop(r);
-    if (r->tap_twice && r->job == RACK_IDLE) {          /* as the screen's own Load button */
+    int held = r->tap_slot == i && r->tap_at && now - r->tap_at >= LONG_TAP;
+    r->tap_at = 0;
+    if (held && kind == KIT_SYNTH) {
+        types_open(mem, view);
+    } else if (held && r->job == RACK_IDLE) {           /* as the screen's own Load button */
         uint32_t m[6] = { 0x11u, MSG_TAG, *(const uint16_t *)(view + VIEW_PAD), 0, 0, 0 };
-        r->tap_twice = 0;
-        r->tap_at = 0;
         fw_post(view, m);
     }
     return 1;
@@ -1716,7 +1878,7 @@ int rack_wave_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 
 #define VIEW_NAME     0xad0u
 
-void rack_pad_tick(uint8_t *mem, uint8_t *view, int show)
+void rack_pad_tick(uint8_t *mem, unsigned q, uint8_t *view, int show)
 {
     struct rack_state *r = rack_get(mem);
     if (!r)
@@ -1739,21 +1901,21 @@ void rack_pad_tick(uint8_t *mem, uint8_t *view, int show)
     for (unsigned k = 0; k < 2u; k++)
         fw_hide(r->btn[RACK_SLOTS + k], !show);
     if (show)
-        fw_btn_text(view + VIEW_NAME, r->name[r->sel & 7u]);
+        fw_btn_text(view + VIEW_NAME, kit_name(mem, q, kit_sel(mem, q)));
 }
 
-int rack_pad_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
+int rack_pad_msg(uint8_t *mem, unsigned q, uint8_t *view, const uint16_t *msg)
 {
     struct rack_state *r = rack_get(mem);
     (void)view;
     if (!r || (msg[0] != 1u && msg[0] != 2u) || (msg[6] != ID_PREV && msg[6] != ID_NEXT && msg[6] != ID_PLAY))
         return 0;
-    if (r->pad == RACK_NONE)
+    if (!kit_of(mem, q))
         return 1;
     if (msg[0] == 1u) {                                 /* the slot, heard while the button is held; an arrow steps first */
         if (msg[6] != ID_PLAY)
-            slot_select(r, (r->sel + (msg[6] == ID_NEXT ? 1u : 7u)) & 7u);
-        slot_play(r, r->sel);
+            kit_select(mem, q, (kit_sel(mem, q) + (msg[6] == ID_NEXT ? 1u : 7u)) & 7u);
+        slot_play(r, q, kit_sel(mem, q));
     } else {
         slot_stop(r);
     }

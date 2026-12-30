@@ -59,9 +59,11 @@ Offsets are DYN_ORIGIN + x. The two lines use **no overlapping areas**.
 |---|---:|---|---|
 | 0x37780 | 4 | LXR | address of the LXR heap block (dyn_state tail) |
 | 0x37790 | 16 | LXR | LXR voice per pad (dyn_state tail) |
-| 0x43b80 .. 0x43e00 | 640 | LXR | LXR settings cache (sequence page tail) |
+| 0x43b80 .. 0x43e00 | 640 | LXR up to 1f; free from LXR 1g on | was the LXR settings cache (sequence page tail) |
 | 0x4df10 .. 0x4e010 | 256 | LXR | Synth button, waveform cache (Env 2 tail) |
 | **0x4e010 .. 0x4f010** | **4,096** | **LXR (claimed 2026-12-29)** | drum rack (rack.h), 2,448 used. Moves DYN_END to 0x4f010 on LXR; GEN keeps 0x4e010 and must not use this area |
+| **0x4f010 .. 0x4f410** | **1,024** | **LXR (claimed 2026-12-29, LXR 1g)** | Synth Kit slots (synkit.h), 728 used |
+| **0x4f410 .. 0x4f810** | **1,024** | **LXR (claimed 2026-12-29, LXR 1g)** | LXR settings cache, moved from 0x43b80 because of two more knobs. DYN_END on LXR is now 0x4f810; GEN must not use this area |
 | LFO block tail | 0x100 + 0x874 | GEN | drum lanes, GEN patterns B-D |
 | repeat tail | 1,152 | GEN | Evolve state |
 | pianostrip tail | 0x138 + 0x48 | GEN | GEN page, MUT screen |

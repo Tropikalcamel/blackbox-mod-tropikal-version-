@@ -3,6 +3,7 @@
  * Self-contained in Bank 2 (calls only stock fw_setting 0x08093e9c).
  */
 #include "env2.h"
+#include "synkit.h"
 #include "rack.h"
 #include <stdint.h>
 
@@ -70,7 +71,7 @@ float lxr_mod_src_b2(uint8_t *mem, unsigned q, uint16_t src);
 static float read_mod_src(struct env2_state *s, unsigned q, uint16_t src)
 {
     if (src == 2u)                               /* ENV2 */
-        return s->v[q][0].level;
+        return s->v[q][sk_is((uint8_t *)s - ENV2_OFFSET, q) ? SK((uint8_t *)s - ENV2_OFFSET)->cur & 7u : 0u].level;
     uint8_t *mem = (uint8_t *)s - ENV2_OFFSET;
     if (src == 5u || src == 6u) {                /* LFO2 / LFO3 */
         return *(const float *)(mem + LFO_OFFSET + 24u + (q * 2u + (src - 5u)) * 28u + 4u);
@@ -188,6 +189,8 @@ void env2_block_tick_b2(struct env2_state *s, uint8_t *engine, uint32_t now)
 /* the pad's settings, or on the drum rack those of the voice's slot (rack.h) */
 static const struct env2_cfg *voice_cfg(struct env2_state *s, unsigned p, const struct env2_voice *v, struct env2_cfg *own)
 {
+    if (sk_env2((uint8_t *)s - ENV2_OFFSET, p, (unsigned)(v - s->v[p]), own))
+        return own;
     return rack_env2((uint8_t *)s - ENV2_OFFSET, p, (const uint8_t *)(uintptr_t)v->_hdr, own) ? own : &s->cfg[p];
 }
 

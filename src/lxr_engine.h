@@ -19,14 +19,14 @@
 #define P_LXR_FM_AMT   0x178u  /* 0..1000 */
 #define P_LXR_FM_FRQ   0x17bu  /* 0..1000 */
 #define P_LXR_FM_WAV   0x184u  /* 0..5: Sine, Tri, Saw, Rect, Noise, PWM */
-#define P_LXR_P_AMT    0x186u  /* -1000..1000 */
+#define P_LXR_P_AMT    0x186u  /* -1000..2000; above 1000 it goes on to 32 times, as the LXR (LXR 1h) */
 #define P_LXR_P_DEC    0x188u  /* 0..1000 */
 #define P_LXR_CLICK    0x194u  /* 0..1000 */
 #define P_LXR_DRIVE    0x19au  /* 0..1000 */
 #define P_LXR_PWM      0x13cu  /* 0..1000 */
 #define P_LXR_CLK_NUM  0xebu   /* 0..15 */
 #define P_LXR_SNAP     0xecu   /* 0..1000 */
-#define P_LXR_FLT      0xedu   /* 0..6: LP, HP, BP, Notch, Peak, LP2, Off */
+#define P_LXR_FLT      0xedu   /* 0..6: LP, HP, BP, Notch, Peak, LP2, BB */
 #define P_LXR_MOD      0xeeu   /* 0..1000: Drum Mod/Mix / Cym&HH FM2 Amt */
 #define P_LXR_DECIM    0xdeu   /* 0..1000: Drum Decimate (aliased by P_LXR_FM2_FRQ on Cym/HH) */
 #define P_LXR_COARSE   0xd1u   /* 0..127: OSC coarse tune (default 48) */
@@ -35,12 +35,15 @@
 #define P_LXR_NOI_FRQ  0x19cu  /* 0..127: Snare noise coarse tune (default 96) */
 #define P_LXR_OSC_NOI  0x1b5u  /* 0..1000: Snare Osc/Noise mix (default 500) */
 #define P_LXR_FM2_FRQ  0x1e5u  /* 0..1000: Cymbal/HiHat FM2 Freq (aliases slot 13) */
-#define P_LXR_COUNT    19u
+#define P_LXR_P_SLP    0x9eu   /* 0..1000: pitch envelope slope, Drum and Snare (500 = straight, as before LXR 1g) */
+#define P_LXR_FLT_DRV  0xc7u   /* 0..1000: what goes into the LXR filter (the original's filter drive) */
+#define P_LXR_COUNT    21u
+#define LXR_FLT_BB     6u      /* P_LXR_FLT's last entry: the LXR filter is off and the Blackbox 24 dB filter does it */
 
 struct lxr_params {
     uint8_t wave, fm_wav, fm2_wav, clk_num, flt, coarse, rpt, noi_frq;
     float fm_amt, fm_frq, p_amt, p_dec, click, drive;
-    float pwm, snap, mod, decim, osc_noi;
+    float pwm, snap, mod, decim, osc_noi, p_slp, flt_drv;
 };
 
 /* Bank 1 / Bank 2 shared header of struct lxr_state (must match src/lxr/lxr_ctx.h) */
@@ -51,7 +54,7 @@ struct lxr_head {
     int16_t pad_p[16][P_LXR_COUNT];
 };
 
-/* Persistent reload cache in DYN_LXR_CFG_OFFSET (0x280 B in seqpage's unused tail, never freed) */
+/* Persistent reload cache in DYN_LXR_CFG_OFFSET (never freed) */
 struct lxr_cfg_cache {
     uint32_t magic;
     uint16_t valid_mask;

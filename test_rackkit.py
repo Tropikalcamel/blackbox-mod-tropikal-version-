@@ -67,7 +67,7 @@ def _mkdir():
 
 e.stub(0x08087558, _mkdir)
 
-GUARD = uc.mem_read(RACK + 0xF6C, 0x94)
+GUARD = uc.mem_read(RACK + 0xF70, 0x90)
 STEP = frames
 
 
@@ -323,6 +323,6 @@ uc.mem_write(RACK + 4, b"\xff")
 frame(n=4)
 hid = [e.r8(RACK + MENU + 0xA0 * k + 0x30) for k in range(5)]
 check("a pad that is not the rack: no menu left, the name box is wide again", hid == [1] * 5 and TITLE()[2] == 185, (hid, TITLE()))
-check("the rack's memory: nothing after it was written", uc.mem_read(RACK + 0xF6C, 0x94) == GUARD)
+check("the rack's memory: nothing after it was written", uc.mem_read(RACK + 0xF70, 0x90) == GUARD)
 print(f"{fails} failed" if fails else "all passed")
 sys.exit(1 if fails else 0)

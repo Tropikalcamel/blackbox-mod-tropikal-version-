@@ -361,7 +361,7 @@ def finger(i, up=True, down=True):
 
 e.call(0x080A5B90, WV, count=400_000_000)
 uc.mem_write(RACK + A["sel"], b"\0")
-GUARD = bytes(uc.mem_read(RACK + 0xF6C, 0x94))
+GUARD = bytes(uc.mem_read(RACK + 0xF70, 0x90))
 wopen(0x11)
 KN = (0x670, 0xC30, 0x950, 0xF10)
 check("another pad's Waveform screen has no slot buttons", e.r32(RACK + BTN) == 0 or all(hidden(btn(i)) for i in range(8)))
@@ -401,16 +401,23 @@ opens = lambda: [p for p in posts if p[0] == WV and p[1] == 0x11]
 check("letting go ends the note, a single tap opens nothing", notes[1:] == [("off", PADQ, 40)] and not opens(), (notes, opens()))
 ms[0] += 100
 finger(2)
-check("a second tap within 0.35 s opens the browser for this pad", len(opens()) == 1 and opens()[0][2] == CELL, posts[-4:])
-posts.clear()
-ms[0] += 1000
-finger(2)
+check("a second quick tap opens nothing either (LXR 1f: Roi taps to hear)", not opens(), posts[-4:])
+finger(2, up=False)
+ms[0] += 499
+finger(2, down=False)
+check("a hold of 499 ms opens nothing", not opens(), posts[-4:])
+finger(2, up=False)
 ms[0] += 500
-finger(2)
-check("two slow taps do not", not opens())
-ms[0] += 100
+check("nothing opens while the finger is still down", not opens(), posts[-4:])
+finger(2, down=False)
+check("a hold of 500 ms opens the browser for this pad, on letting go", len(opens()) == 1 and opens()[0][2] == CELL, posts[-4:])
+posts.clear()
+finger(2, up=False)
+ms[0] += 600
+finger(3, down=False)
+check("let go on another slot: nothing opens", not opens(), posts[-4:])
 finger(3)
-check("two quick taps on different slots do not", not opens() and st("sel") == 3)
+check("a quick tap selects slot 4", not opens() and st("sel") == 3)
 e.call(0x0809A778, APP, ref(CELL))
 check("the picture is the selected slot's sample", e.r32(r0()) == sids()[3], (e.r32(r0()), sids()))
 wopen(0x11)
@@ -644,7 +651,7 @@ frames(40)
 # ---- leaving ----
 app_set(CELL, 0x8B, 0)
 check("another mode: no rack, its samples are gone", st("pad") == NONE and not any(s != NOID for s in sids()), (st("pad"), sids()))
-check("the buttons' room was enough (nothing after them was written)", bytes(uc.mem_read(RACK + 0xF6C, 0x94)) == GUARD)
+check("the buttons' room was enough (nothing after them was written)", bytes(uc.mem_read(RACK + 0xF70, 0x90)) == GUARD)
 
 # ---- the Mode list: every entry on the screen (LXR 1a had nine: it opened scrolled to the third column, no Slicer) ----
 wopen(0x12)
@@ -704,8 +711,8 @@ lpage(ECELL)
 check("the load page starts with 1x and its list closed", text(CHOICE + 0x65) == "1x" and e.r8(EL + 0x30) == 1, text(CHOICE + 0x65))
 lmsg(0xE6)
 three = entries()
-check("the list next to Load: stock's two and Drum, 1x lit", e.r8(EL + 0x30) == 0 and len(three) == 3 and three[2] == "Drum"
-      and [e.r8(EL + 0x34 + 0xA0 * i + 0x96) for i in range(3)] == [1, 0, 0], (three, e.r8(EL + 0x30)))
+check("the list next to Load: stock's two, Drum and Synth Kit, 1x lit", e.r8(EL + 0x30) == 0 and len(three) == 4 and three[2:] == ["Drum", "Synth Kit"]
+      and [e.r8(EL + 0x34 + 0xA0 * i + 0x96) for i in range(4)] == [1, 0, 0, 0], (three, e.r8(EL + 0x30)))
 lpress(EL + 0x34 + 0xA0 * 2)
 check("a tap on Drum: the button says Drum, the pad is not touched yet",
       text(CHOICE + 0x65) == "Drum" and st("pad") == NONE and setting(ECELL, 0xEA) == 0, (text(CHOICE + 0x65), st("pad")))
@@ -748,6 +755,6 @@ uc.mem_write(EL + 0x30, b"\1")
 lmsg(0xE6)
 lpress(EL + 0x34)
 check("1x picked after Drum: 1x again, Load is stock's", e.r32(RACK + BTN + 0xA0 * 10) & 0xFFFF == 0)
-check("the rack's memory: nothing after it was written", bytes(uc.mem_read(RACK + 0xF6C, 0x94)) == GUARD)
+check("the rack's memory: nothing after it was written", bytes(uc.mem_read(RACK + 0xF70, 0x90)) == GUARD)
 print(f"{fails} failed" if fails else "all passed")
 sys.exit(1 if fails else 0)

@@ -157,7 +157,7 @@ id,status,LXR,GEN,note
 0x09b,stock,,,
 0x09c,stock,,,
 0x09d,stock,,,
-0x09e,candidate,,,not registered; four stock handlers ignore it; app side NOT traced
+0x09e,lxr,lxrpslp,,LXR 1g (claimed 2026-12-29; not on the PC yet)
 0x09f,stock,,,
 0x0a0,stock,,,
 0x0a1,stock,,,
@@ -198,7 +198,7 @@ id,status,LXR,GEN,note
 0x0c4,stock,,,
 0x0c5,never,,,stock acts on it: engine
 0x0c6,never,,,stock acts on it: engine
-0x0c7,candidate,,,not registered; four stock handlers ignore it; app side NOT traced
+0x0c7,lxr,lxrfltdrv,,LXR 1g (claimed 2026-12-29; not on the PC yet)
 0x0c8,stock,,,
 0x0c9,stock,,,
 0x0ca,stock,,,

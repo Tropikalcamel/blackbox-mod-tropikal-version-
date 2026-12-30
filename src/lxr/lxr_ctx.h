@@ -33,7 +33,7 @@ struct lxr_state {
     uint32_t magic;
     uint16_t active_mask;      /* bit q: pad q has LXR voice active and not muted */
     uint16_t _pad0;
-    int16_t pad_p[16][19];     /* per-pad 19 LXR knobs (0 pad-store entries!) */
+    int16_t pad_p[16][21];     /* per-pad P_LXR_COUNT LXR knobs (0 pad-store entries!) */
     union lxr_voice_u voice[16];
     uint8_t           voice_type[16]; /* 0=uninit, 1=Drum, 4=Snare, 5=Cymbal, 6=HiHat */
     int16_t tmp[LXR_SUBBLOCK];

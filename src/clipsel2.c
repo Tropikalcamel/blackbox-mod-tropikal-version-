@@ -7,7 +7,7 @@
  * without bank 2 the stand-in does what stock does there. The engine side (setup, the spawns, the block, the resets)
  * stays in bank 1: it runs while a preset loads at boot, before b2_live() can say yes.
  */
-#include "rack.h"
+#include "synkit.h"
 #include <stdint.h>
 #include "stretch.h"
 #include "dyn.h"
@@ -633,7 +633,9 @@ static void lxr_refresh_knobs(uint8_t *mem, struct lxr_state *lst, uint8_t *view
 void sel_view_tick_b2(struct str_bank *bk, uint8_t *mem, struct lxr_state *lst, uint8_t *view, uint8_t *flags)
 {
     unsigned q = (unsigned)view_q(view) & 15u;
-    if (mem && DYN_LXR_VOICE(mem)[q] != 0u)
+    if (mem && sk_is(mem, q))
+        ;                                               /* the Synth Kit: eight slots, no knobs (rack_wave_tick) */
+    else if (mem && DYN_LXR_VOICE(mem)[q] != 0u)
         lxr_refresh_knobs(mem, lst, view, 0);
     else if (clip_mode(view))
         take_tempo(bk, view);
@@ -645,7 +647,7 @@ void sel_view_tick_b2(struct str_bank *bk, uint8_t *mem, struct lxr_state *lst, 
 void sel_view_draw_b2(uint8_t *mem, struct lxr_state *lst, uint8_t *view, void *ctx)
 {
     unsigned q = (unsigned)view_q(view) & 15u;
-    int is_lxr = (mem && DYN_LXR_VOICE(mem)[q] != 0u);
+    int is_lxr = (mem && DYN_LXR_VOICE(mem)[q] != 0u && !sk_is(mem, q));
     if (is_lxr) {
         static const uint16_t koffs[4] = {VIEW_KNOB_TL, VIEW_KNOB_TR, VIEW_KNOB_BL, VIEW_KNOB_BR};
         for (int i = 0; i < 4; i++) {

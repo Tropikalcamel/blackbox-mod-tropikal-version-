@@ -464,17 +464,46 @@ check("FX tab, Phaser: every knob edits its parameter, also after 0x66, 0x14e an
       not errs and moved == set(shown().values()), (errs[:4], [hex(m) for m in moved]))
 
 tap_tab(LXR)
-check("LXR tab: the grid up, Drum 1's seven knobs", grid_up() and len(shown()) == 7, shown())
+check("LXR tab: the grid up, Drum 1's eight knobs", grid_up() and len(shown()) == 8, shown())
 errs, moved = knob_page(lxr=True)
 check("LXR tab: every knob edits the LXR state, also after 0x66, 0x14e and a second turn",
       not errs and moved == set(shown().values()), (errs[:4], [hex(m) for m in moved]))
 tap(249, 201)                                                         # "..."
 tap(280, 169)                                                         # Page 2
 ids2 = shown()
-check("LXR tab, Page 2 by its own buttons: six other knobs", len(ids2) == 6 and not set(ids2.values()) & moved, ids2)
+check("LXR tab, Page 2 by its own buttons: eight other knobs", len(ids2) == 8 and not set(ids2.values()) & moved, ids2)
 errs, moved = knob_page(lxr=True)
 check("LXR tab, Page 2: every knob edits the LXR state", not errs and moved == set(ids2.values()),
       (errs[:4], [hex(m) for m in moved]))
+P_AMT = 0x186
+
+
+def pamt(value, counts=0):
+    """P.AMT set to value, then perhaps one turn -> (stored, the text under the knob, needle, its range)"""
+    app_set(cell_now[0], P_AMT, value)
+    pump()
+    note(0x66, cell_now[0])
+    message(VIEW, 0x14E)
+    tick()
+    message(knob(0), 0x169)
+    if counts:
+        clock[0] += 1000
+        e.w32(word(0x080A9670), clock[0])
+        posts.clear()
+        note(0x32, cell_now[0], 0, counts)
+        pump()
+        tick()
+    k = knob(0)
+    text = [t.decode() for t in bytes(uc.mem_read(k + 0xA0, 0x100)).split(b"\0") if t[:1] in (b"+", b"-")]
+    return stored(P_AMT), text[:1], e.r32(k + 0x84), e.r32(k + 0x88)
+
+
+got = [pamt(v) for v in (-1000, 0, 300, 1000, 1500, 2000)]
+check("P.AMT: to 1.00 what it was, on to 2.00; the needle grows all the way (stock's +-100 % knob stops at 1000)",
+      [g[0] for g in got] == [-1000, 0, 300, 1000, 1500, 2000] and [g[1] for g in got] == [["-1.00"], ["+0.00"], ["+0.30"], ["+1.00"], ["+1.50"], ["+2.00"]]
+      and all(a[2] < b[2] < b[3] for a, b in zip(got, got[1:])), got)
+ends = [pamt(1900, 30000)[0], pamt(-900, -30000)[0], pamt(1000, 300)[0] > 1000]
+check("P.AMT: the knob turns past 1.00 and stops at the ends", ends == [2000, -1000, True], ends)
 tap(200, 169)                                                         # Page 1 again
 tap(249, 201)
 

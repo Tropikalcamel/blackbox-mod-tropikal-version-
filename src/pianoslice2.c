@@ -75,7 +75,7 @@ static int roll_pad(const uint8_t *view)
 int rack_roll(uint8_t *mem, const uint8_t *view)
 {
     int q = roll_pad(view);
-    return q >= 0 && rack_is(mem, (unsigned)q) ? q : -1;
+    return q >= 0 && kit_of(mem, (unsigned)q) ? q : -1;
 }
 
 void slice_keys_b2(uint8_t *mem, uint8_t *roll, uint32_t ctx)

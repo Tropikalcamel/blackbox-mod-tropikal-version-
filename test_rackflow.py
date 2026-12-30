@@ -1,4 +1,4 @@
-"""The drum rack as it is used (2026-12-29): empty pad, 1x > Drum, Load, the eight slots, double tap, browser, Load, sample in the slot.
+"""The drum rack as it is used (2026-12-29): empty pad, 1x > Drum, Load, the eight slots, long tap, browser, Load, sample in the slot.
 Runs the built image: the GUI's own root object, its message queue, real touches and its two layers (a fixed one below, a moving one
 above that covers it), so a page that opens somewhere else, or a button hidden under the waveform, fails here.
 Then a single file over a full rack, and the rack on Keys. LXR 1b on the unit: the slots were there, but the waveform's background lay over them. test_rack.py drew both layers as one.
@@ -79,6 +79,12 @@ def touch(x, y):
     frame(n=4)
 
 
+def hold(x, y, t=600):
+    """a long tap: the finger rests t ms, frame by frame, as the panel reports it"""
+    frame((x, y), t // 16 + 1)
+    frame(n=4)
+
+
 def seen():
     """what the eye gets: the moving layer, and the fixed one where it is colour 0 (the only see-through one)"""
     low, top = bytes(uc.mem_read(FIXED, W * H)), bytes(uc.mem_read(MOVING, W * H))
@@ -124,7 +130,11 @@ check("... and still two seconds later", slot_colours() == [5] + [1] * 7 and st(
 touch(120, 80)
 check("one press selects slot 2 and stays", page() == WAVE and st("sel") == 1 and slot_colours()[:2] == [1, 5], (hex(page()), slot_colours()))
 touch(120, 80)
-check("the second press opens the browser", page() == BROWSER and e.r8(APP + 0x8CA4) == 8, (hex(page()), e.r8(APP + 0x8CA4)))
+check("a second quick press does NOT open the browser (LXR 1f: long tap, not double tap)", page() == WAVE and st("sel") == 1, (hex(page()), st("sel")))
+hold(120, 80, 300)
+check("nor does a hold of about 0.35 s", page() == WAVE, hex(page()))
+hold(120, 80)
+check("a hold over 500 ms opens the browser", page() == BROWSER and e.r8(APP + 0x8CA4) == 8, (hex(page()), e.r8(APP + 0x8CA4)))
 BR = ROOT + BROWSER
 uc.mem_write(BR + 0xACA, b"\\KIT\0")
 files[:] = ["KICK.wav", "SNARE.wav"]
@@ -145,8 +155,8 @@ check("the sample stays", names()[1] == "2 KICK" and st("job") == 0, (names(), s
 # LXR 1c on the unit: one sample loaded over a full rack emptied the other slots and was silent. The browser's own preview empties
 # the pad it was opened for a moment after the cursor stops (0x080a1612 / 0x080a11d8), and leaving it reloads the pad.
 def browser(slot, l):
-    for _ in range(2):
-        touch((40, 120, 200, 280)[slot % 4], (80, 30)[slot // 4])
+    hold((40, 120, 200, 280)[slot % 4], (80, 30)[slot // 4])
+    check(f"the browser is open for slot {slot + 1}", page() == BROWSER and st("sel") == slot, (hex(page()), st("sel")))
     uc.mem_write(BR + 0xACA, b"\\KIT\0")
     files[:] = l
     e.w32(0x2401F7F4, len(l))

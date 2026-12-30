@@ -450,7 +450,7 @@ static uint8_t *rack_keys(const struct keystrip *k, const uint8_t *view)
     if (!view || piano(view))
         return 0;
     unsigned c = keys_cell(view), row = c >> 4, col = c & 15u;
-    return row < 4u && col < 4u && rack_is(mem, row * 4u + col) ? mem : 0;
+    return row < 4u && col < 4u && kit_of(mem, row * 4u + col) ? mem : 0;
 }
 
 /* the slot a square stands for, -1 = none */
@@ -595,8 +595,8 @@ void kc_draw_b2(const struct keystrip *k, const uint8_t *cell, const uint8_t *ct
     int colour = cell[CELL_LIT] && fw_note_held(note) ? COL_TEXT_LIT : COL_TEXT;
     int slot = rack_square(k, cell);
     if (slot >= 0) {                              /* its name, and the key it is on */
-        const struct rack_state *r = RACK((uint8_t *)k - KEYS_OFFSET);
-        s[put(s, 0, r->name[slot])] = 0;
+        unsigned c = keys_cell(k->view);
+        s[put(s, 0, kit_name((uint8_t *)k - KEYS_OFFSET, (c >> 4) * 4u + (c & 15u), (unsigned)slot))] = 0;
         int m = put(tag, 0, note_names[note % 12]);
         tag[m++] = (char)('0' + note / 12 - 1);
         tag[m] = 0;

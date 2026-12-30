@@ -81,7 +81,7 @@ int chop_set_b2(struct str_bank *b, uint8_t *mem, struct lxr_state *lst, uint8_t
         lxr_set_param_b2(mem, lst, (unsigned)q, (unsigned)id, value);
         return 1;
     }
-    if (q >= 0 && rack_is(mem, (unsigned)q) && rack_edit(mem, (unsigned)id, value))
+    if (q >= 0 && kit_of(mem, (unsigned)q) && rack_edit(mem, (unsigned)q, (unsigned)id, value))
         return 1;                                /* a rack slot's own setting, never the pad's */
     if (id == P_MODE) {
         if (value == POS_RACK && q >= 0)
