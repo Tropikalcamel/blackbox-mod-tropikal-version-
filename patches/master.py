@@ -58,6 +58,7 @@ PATCHES = [
     (0x080F1558, word(0x080BF891), word(sym["lxr_load_tick"] | 1)),
     (0x080F1588, word(0x080BEEB9), word(sym["lxr_load_msg"] | 1)),
     hook(0x080A3006, 0x08046070, "lxr_pad_empty"),
+    hook(0x0809FA0C, 0x08046070, "lxr_pad_empty"),      # a pad picked in the grid icon's list: a synth pad is not empty
     *[hook(at, 0x0809AD74, "lxr_pad_tile") for at in (0x080A5526, 0x080B3F3E, 0x080B4934, 0x080B5B88, 0x080B89BC)],
     # Tools Main page: Master FX takes Comp Thresh's row (Thresh is on the Compressor knob page now)
     # ... and sits ABOVE Compressor, the order the audio runs in: Master FX, Compressor (its page has the clipper)

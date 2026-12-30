@@ -1059,6 +1059,7 @@ void rack_choke_step(uint8_t *mem, unsigned q)
 #define VIEW_WAVE     0x38u
 #define VIEW_PAD      0x29cu
 #define VIEW_POPUP    0x23fcu        /* the Mode list */
+#define VIEW_PICKER   0x3b20u        /* the 16 pads behind the grid icon */
 #define WAVE_DIRTY    0x32u
 static const uint16_t wave_knobs[4] = { 0x670, 0xc30, 0x950, 0xf10 };
 
@@ -1774,7 +1775,11 @@ void rack_wave_tick(uint8_t *mem, uint8_t *view)
     if (SK(mem)->types && view[VIEW_POPUP + 0x30u])
         SK(mem)->types = 0;                             /* closed by a tap elsewhere */
     title_width(view, 137);
-    int list = !view[VIEW_POPUP + 0x30u];               /* the Mode list is up: it needs the menu's place */
+    int pads = !view[VIEW_PICKER + 0x30u];              /* the pad picker is up: pads 1 to 8 are where the slots are */
+    int list = pads || !view[VIEW_POPUP + 0x30u];       /* the Mode list is up: it needs the menu's place */
+    for (unsigned i = 0; i < RACK_SLOTS; i++)
+        if (r->btn[i][0x30] != pads)
+            fw_hide(r->btn[i], pads);
     if (r->menu_armed && !r->say_until)
         r->menu_armed = 0;                              /* the question is gone, so is the second tap */
     for (unsigned k = 0; k < 5u; k++) {
@@ -1792,8 +1797,9 @@ void rack_wave_draw(uint8_t *mem, uint8_t *view, void *ctx)
 {
     struct rack_state *r = rack_get(mem);
     const uint8_t *c = ctx;                             /* { fixed layer, moving layer, canvas } */
-    if (!r || !c || !c[1] || !r->ui_wave || r->ui_view != (uint32_t)view || !view[VIEW_POPUP + 0x30u] || view[VIEW_WAVE + 0x30u])
-        return;                                         /* not over the Mode list */
+    if (!r || !c || !c[1] || !r->ui_wave || r->ui_view != (uint32_t)view || !view[VIEW_POPUP + 0x30u] || !view[VIEW_PICKER + 0x30u] ||
+        view[VIEW_WAVE + 0x30u])
+        return;                                         /* not over the Mode list or the pad picker */
     void *canvas = *(void *const *)(c + 4);
     struct { uint8_t fixed, moving, pad[2]; void *canvas; } top = { 1, 0, {0, 0}, canvas };
     for (unsigned i = 0; i < RACK_SLOTS; i++) {

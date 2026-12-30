@@ -73,6 +73,43 @@ check("they can be SEEN, slot 1 lit", slot_colours() == [5] + [1] * 7, slot_colo
 frame(n=40)
 check("... and still two seconds later", slot_colours() == [5] + [1] * 7 and sk()["pad"] == SQ, (slot_colours(), sk()))
 
+# ---- the pad picker (the grid icon): pads 1 to 8 are where the slots are (LXR 1h drew the slots over them, and they took the taps) ----
+def hidden_slots():
+    return [e.r8(RACK + BTN + 0xA0 * i + 0x30) for i in range(8)]
+
+
+PICKER = ROOT + WAVE + 0x3B20 + 0x30
+touch(20, 200)
+picture("s3b-picker")
+px = seen()
+check("the grid icon opens the pad picker, the slots make room", e.r8(PICKER) == 0 and hidden_slots() == [1] * 8, (e.r8(PICKER), hidden_slots()))
+check("... and nothing of them is drawn right of it", len({px[(H - y) * W + x] for y in range(4, 108) for x in range(168, 316)}) <= 2,
+      {px[(H - y) * W + x] for y in range(4, 108) for x in range(168, 316)})
+touch(20, 200)
+check("the icon again: the slots are back as they were", e.r8(PICKER) == 1 and hidden_slots() == [0] * 8 and slot_colours() == [5] + [1] * 7, slot_colours())
+touch(20, 200)
+notes.clear()
+touch(84, 96)                                                # pad 7, the sample rack
+frame(n=4)
+picture("s3c-pad7")
+check("a tap on pad 7 goes to pad 7, no slot is played or picked", e.r16(APP + 0x14) == 0x12 and not set(on()) & set(WHITE) and sk()["sel"] == 0, (hex(e.r16(APP + 0x14)), on(), sk()))
+check("the sample rack's slots are there", page() == WAVE and hidden_slots() == [0] * 8, (hex(page()), hidden_slots()))
+touch(20, 200)
+picture("s3d-picker7")
+check("on the sample rack the slots make room too", e.r8(PICKER) == 0 and hidden_slots() == [1] * 8, hidden_slots())
+touch(118, 96)                                               # pad 8, the Synth Kit
+frame(n=4)
+check("back on the Synth Kit", e.r16(APP + 0x14) == SCELL and page() == WAVE and hidden_slots() == [0] * 8 and labels()[0] == "1 DRM1", (hex(e.r16(APP + 0x14)), labels()))
+
+touch(20, 200)
+touch(118, 60)                                               # pad 4, empty: still the load page, as stock
+frame(n=4)
+check("an empty pad picked there still opens its load page", e.r16(APP + 0x14) == 0x03 and page() != WAVE, (hex(e.r16(APP + 0x14)), hex(page())))
+touch(20, 200)
+touch(118, 96)
+frame(n=4)
+check("and from the load page back to the Synth Kit", e.r16(APP + 0x14) == SCELL and page() == WAVE and labels()[0] == "1 DRM1", (hex(e.r16(APP + 0x14)), hex(page()), labels()))
+
 # ---- tap, long tap, the list of types ----
 notes.clear()
 for xy in SL:

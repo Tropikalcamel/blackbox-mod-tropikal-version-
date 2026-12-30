@@ -180,7 +180,7 @@ int lxr_load_msg(uint8_t *view, const uint16_t *msg)
     return ((int (*)(void *, const void *))FN(0x080beeb8))(view, msg);
 }
 
-/* Replaces fw_empty(pad + 0x18) at 0x080a3006 (INFO on Pads screen): LXR pad is not empty -> Waveform */
+/* Replaces fw_empty(pad + 0x18) at 0x080a3006 (INFO on Pads screen) and 0x0809fa0c (the pad picker): LXR pad is not empty -> Waveform */
 int lxr_pad_empty(const uint8_t *str)
 {
     int emp = ((int (*)(const void *))FN(0x08046070))(str);

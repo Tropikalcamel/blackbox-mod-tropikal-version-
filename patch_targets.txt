@@ -150,6 +150,7 @@ normal 0x080a1be6 bl chop_set
 normal 0x080a23cc bl ps_key
 normal 0x080a2fd6 bl insert_info_thunk
 normal 0x080a3006 bl lxr_pad_empty
+normal 0x0809fa0c bl lxr_pad_empty
 normal 0x080a3064 bl master_info_thunk
 normal 0x080a3094 bl master_tools_info
 normal 0x080a30a0 bl master_tools_info
@@ -437,6 +438,7 @@ seqmod 0x080a1be6 bl chop_set
 seqmod 0x080a23cc bl ps_key
 seqmod 0x080a2fd6 bl insert_info_thunk
 seqmod 0x080a3006 bl lxr_pad_empty
+seqmod 0x0809fa0c bl lxr_pad_empty
 seqmod 0x080a3064 bl master_info_thunk
 seqmod 0x080a3094 bl master_tools_info
 seqmod 0x080a30a0 bl master_tools_info
