@@ -96,8 +96,8 @@ while c and len(kids) < 200:
     c = e.r32(c + 32) & 0xFFFFFFFF
 check("the buttons are the view's children, under everything stock put there (the end of the list)",
       kids[-4:] == [BTN + i * 0xB4 for i in range(4)], [hex(k) for k in kids[-6:]])
-check("both menus at the front (over the roll, header and panels), hidden",
-      kids[:2] == [MENU + 0x1310, MENU] and e.r8(MENU + 0x30) == 1 and e.r8(MENU + 0x1310 + 0x30) == 1,
+check("REP's pop-up (mutui.h rep_pop) and both menus at the front (over the roll, header and panels), hidden",
+      kids[:3] == [STRIP + 0x2B40 + 0x7C, MENU + 0x1310, MENU] and e.r8(kids[0] + 0x30) == 1 and e.r8(MENU + 0x30) == 1 and e.r8(MENU + 0x1310 + 0x30) == 1,
       [hex(k) for k in kids[:3]])
 check("Fold menu: 3 items, Clear menu: 2", e.r32(MENU + 0x12F4) == 3 and e.r32(MENU + 0x1310 + 0x12F4) == 2)
 check("the boxes: 88 wide, centred over the roll above the strip (Fold 116, 51 .. 163; Clear 116, 69 .. 145)",

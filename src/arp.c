@@ -322,19 +322,8 @@ static void sound(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, u
         g = 1;
     uint16_t chan = nt->chan, vel = nt->vel;
     ratchet_play(seq, clock, a3, a5, voice, chan, vel, t, g);
-    for (unsigned j = 1, i = 0; j < hits && apart > 0; j++) {
-        while (i < RATCHET_HITS && s->hit[i].seq)
-            i++;
-        if (i == RATCHET_HITS)
-            break;
-        s->hit[i].voice = voice;
-        s->hit[i].t = t + (int64_t)j * apart;
-        s->hit[i].gate = g;
-        s->hit[i].chan = chan;
-        s->hit[i].vel = vel;
-        s->hit[i].seq = seq;
-        s->hits_used++;
-    }
+    for (unsigned j = 1; j < hits && apart > 0; j++)
+        rep_put(s, seq, voice, chan, vel, t + (int64_t)j * apart, g);
 }
 
 /* ---- SEQ 0n.3: replace while recording with the live arp ----

@@ -35,7 +35,7 @@ EB = BLOCK + 0x56800 + 0x3E110 + 0xD20            # euclidpage.h EUC_OFFSET: the
 EP = BLOCK + 0x56800 + 0x3C800 + 0x160            # EUC_PG_OFFSET: the page, in the repeat block
 TBL, PAGE, PEND, WANT = EB + 8, EP, EB + 648, EB + 712
 SEQ, SEQ2, CLOCK, WIN = 0x24066000, 0x24068000, 0x24073000, 0x24074000
-P_N, P_D, P_DRUM = 0x166, 0x16B, 0x17A
+P_N, P_D, P_DRUM, P_DIR = 0x166, 0x16B, 0x17A, 0x18B
 UNIT = 240
 BAR = 3840
 fails = 0
@@ -285,6 +285,66 @@ for prob in (0, 50, 100):
     check(f"PROB {prob}: {len(w)} of 320 pulses sound, as the reference; the roll is the pulse's own (same every time)", ok, (len(w), len(want)))
     w2 = run(SEQ, [(i, i + BAR) for i in range(0, 20 * BAR, BAR)])
     check(f"PROB {prob}: playing the same span again gives the same notes", w2 == w, (len(w), len(w2)))
+
+# ---- Direction: each ring over its own length, on the same grid (the reference written out as a list of pulses) ----
+def positions(P, dir_, count):
+    if dir_ == 1:
+        one = [0] + list(range(P - 1, 0, -1))
+    elif dir_ == 2:
+        one = list(range(P)) + list(range(P - 2, 0, -1))
+    else:
+        one = list(range(P))
+    return [one[i % len(one)] for i in range(count)]
+
+
+def heard(lanes, bars=8):
+    out = {i: [] for i in range(len(lanes))}
+    for (t, voice, chan, vel, gate) in run(SEQ, [(i, i + BAR) for i in range(0, bars * BAR, BAR)]):
+        out[chan & 15].append(t // UNIT)
+    return out
+
+
+def direction(v, slot=0):
+    e.call(e.sym["seqmod_msg"], SEQ, P_DIR, v, slot)
+
+
+for dir_, name in ((0, "Forward"), (1, "Reverse"), (2, "Ping-Pong"), (0, "Forward again")):
+    setup_one(LANES)
+    ratio(SEQ, 1, 1)
+    direction(dir_)
+    e.w32(PAGE + 0x74, 0x10102)                        # the page shows this pattern
+    h = heard(LANES)
+    want = {i: [k for k, p in enumerate(positions(l["pulses"], dir_, 128)) if ehit(l, p)] for i, l in enumerate(LANES)}
+    check(f"{name}: lanes of 16, 12, 7 and 32 pulses each turn over their own length", h == want, [(h[i][:6], want[i][:6]) for i in range(4)])
+    check(f"{name}: the page is told the Direction", e.uc.mem_read(PAGE + 0x51, 1)[0] == dir_, e.uc.mem_read(PAGE + 0x51, 1)[0])
+setup_one(LANES, k0=5)
+ratio(SEQ, 1, 1)
+direction(1)
+h = heard(LANES)
+check("Reverse from a Reset at pulse 5: the circle starts there", h[0] == [k for k in range(128) if ehit(LANES[0], -(k - 5))], h[0][:6])
+setup_one(LANES)
+ratio(SEQ, 1, 1)
+direction(3)
+h, h2 = heard(LANES, 32), heard(LANES, 32)
+full = {i: [k for k in range(512) if ehit(l, k)] for i, l in enumerate(LANES)}
+check("Random: about as many hits as Forward, at other places, the same on every start",
+      h == h2 and all(h[i] != full[i] and 0.7 < len(h[i]) / len(full[i]) < 1.3 for i in range(4)), [(len(h[i]), len(full[i])) for i in range(4)])
+rand8 = heard(LANES)
+direction(0)
+e.call(e.sym["seqmod_msg"], SEQ, 0x165, 4, 0)              # P_HOLD: Random held on the SEQS page
+check("Forward with Random held on the SEQS page: plays as Random", heard(LANES) == rand8)
+e.call(e.sym["seqmod_msg"], SEQ, 0x165, 0, 0)
+check("... let go: Forward again, in phase", heard(LANES) == {i: [k for k in range(128) if ehit(l, k)] for i, l in enumerate(LANES)})
+direction(3)
+run(SEQ, [(i, i + BAR) for i in range(0, 32 * BAR, BAR)])
+one = got(SEQ)
+check("Random, the span cut at 40 random places: the same notes", run(SEQ, cuts(rnd, 32 * BAR, 400)) == one)
+setup_one(LANES)
+ratio(SEQ, 1, 1)
+direction(0)
+direction(1, slot=1)
+check("Direction set on another pattern does not turn this one", heard(LANES) == {i: [k for k in range(128) if ehit(l, k)] for i, l in enumerate(LANES)})
+direction(0, slot=1)
 
 # ---- mute, tick 0, empty / silent lanes ----
 setup_one(LANES)

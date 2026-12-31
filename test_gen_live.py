@@ -180,6 +180,9 @@ def expected(k, meter, length, bar, n, d, base, duty=1.0):
     """bake()'s reading of gen_eval's output plus gen_tick's roll: [(tick, pitch, vel, gate ticks, ratchet)] sorted"""
     e.uc.mem_write(PARAMS, pack_params(k, meter, length))
     e.call("gen_eval", PARAMS, bar, XOUT)
+    e.call("gen_rep_marks", PARAMS, bar, XOUT)
+    e.uc.mem_write(STACK, bytes(4))                        # how = 0: no follow role
+    e.call("gen_reps", PARAMS, bar, XOUT, 0)
     o = bytes(e.uc.mem_read(XOUT, 0x402))
     lanes = (o[0:0x180], o[0x180:0x300])
     clap, clap_prob = o[0x300:0x340], o[0x340:0x380]
@@ -195,7 +198,7 @@ def expected(k, meter, length, bar, n, d, base, duty=1.0):
             else:
                 w, hits, orn, g, pr, rt = (lanes[lane][i * 64 + st] for i in range(6))
                 if hits:
-                    vel, prob, gate, rat = 70 + w * 57 // 255, pr, g or 1, rt if rt > 1 else 0
+                    vel, prob, gate, rat = 70 + w * 57 // 255, pr, g or 1, rt
                 elif orn:
                     vel, prob = orn, pr
                 else:
@@ -206,8 +209,16 @@ def expected(k, meter, length, bar, n, d, base, duty=1.0):
                 if h % 100 >= prob:
                     continue
             whole = grid(st + gate, n, d) - grid(st, n, d)
-            out.append((base + grid(st, n, d), k["notes"][lane], max(1, min(127, vel)), int(whole * duty + 0.5), min(rat, 8)))
+            out.append((base + grid(st, n, d), k["notes"][lane], max(1, min(127, vel)), int(whole * duty + 0.5), rat, whole))
     return sorted(out)
+
+
+def rep(f, whole, gated, vel):
+    """rep_plan's hits (test_rep.py checks it): [(at, gate, vel)]"""
+    e.uc.mem_write(STACK, struct.pack("<I", vel))
+    e.call("rep_plan", XOUT + 0x600, f, whole, gated)
+    n, b = e.r32(XOUT + 0x600), bytes(e.uc.mem_read(XOUT + 0x604, 108))
+    return [(struct.unpack_from("<i", b, 4 * i)[0], struct.unpack_from("<i", b, 48 + 4 * i)[0], b[96 + i]) for i in range(n)]
 
 
 check("gen_tick / gen_replace / gen_live_scan are in bank 2",
@@ -223,8 +234,8 @@ exp0 = expected(K, 8, 16, 0, 1, 1, 0)
 check("the test has something to play (gen_eval gives hits, with a ratchet among them or not)", len(exp0) >= 4, len(exp0))
 notes, hits = run(pass_of(16, 1, 1))
 check("one window over the pass: the notes are gen_eval's through bake's mapping (tick, pitch, velocity)",
-      notes == [(t, p, v) for (t, p, v, _g, _r) in exp0], (notes[:4], exp0[:4]))
-want_hits = sum(r - 1 for (_t, _p, _v, _g, r) in exp0 if r > 1)
+      notes == [(t, p, rep(r, w, g, v)[0][2]) for (t, p, v, g, r, w) in exp0], (notes[:4], exp0[:4]))
+want_hits = sum(len(rep(r, w, g, v)) - 1 for (_t, _p, v, g, r, w) in exp0)
 check("... and every ratchet's other hits are in the hit table (as many as fit)", len(hits) == min(32, want_hits),
       (len(hits), want_hits))
 check("hits_used counts them", e.r32(HITS_USED) == len(hits))
@@ -253,7 +264,7 @@ for duty in (1.0, 0.5):
             off = [struct.unpack("<BxHIq", bytes(e.uc.mem_read(SEQ + 0x70 + 16 * i, 16))) for i in range(e.r32(SEQ + 0x270))]
             mine = [x for x in off if x[2] == v]
             want = [x for x in expd if x[0] == t and x[1] == v][0]
-            gate = want[3] // want[4] if want[4] > 1 else want[3]
+            gate = rep(want[4], want[5], want[3], want[2])[0][1]
             if not mine or mine[-1][3] != t + max(1, gate):
                 bad.append((st, v, mine[-1][3] - t if mine else None, max(1, gate)))
     check(f"Duty {duty}: each note's off is booked at on + gate x unit x Duty (ratchets: / count)", not bad, bad[:3])
@@ -271,12 +282,56 @@ for st in range(14):
         off = [struct.unpack("<BxHIq", bytes(e.uc.mem_read(SEQ + 0x70 + 16 * i, 16))) for i in range(e.r32(SEQ + 0x270))]
         mine = [x for x in off if x[2] == v]
         want = [x for x in expr if x[0] == t and x[1] == v][0]
-        gate = want[3] // want[4] if want[4] > 1 else want[3]
+        gate = rep(want[4], want[5], want[3], want[2])[0][1]
         if not mine or mine[-1][3] != t + max(1, gate):
             bad.append((st, v, mine[-1][3] - t if mine else None, max(1, gate)))
 check("Ratio 7:4: a gate of g steps is g steps of the ratio grid, not g x 240", not bad, bad[:3])
 ratio(1, 1)
 pattern()
+
+# ---- the ratchets' kinds (genrep.c). Until FEU 1e a mark of 1 (one more hit) was taken for a count of 1: silent ----
+def reps(bar=0, **k):
+    """[(lane, step, count, timing, shape, steps, the engine's mark)] of a bar; k: grid, dyn, drive, life"""
+    kk = dict(knobs())
+    kk["dum"] = kk["dum"][:3] + (k.get("drive", 500),) + kk["dum"][4:]
+    kk["tak"] = kk["tak"][:3] + (k.get("life", 500),) + kk["tak"][4:]
+    kk.update({x: k[x] for x in ("grid", "dyn") if x in k})
+    e.uc.mem_write(PARAMS, pack_params(kk, 8, k.get("length", 16)))
+    e.call("gen_eval", PARAMS, bar, XOUT)
+    e.call("gen_rep_marks", PARAMS, bar, XOUT)
+    a = bytes(e.uc.mem_read(XOUT, 0x300))
+    e.uc.mem_write(STACK, bytes(4))                        # how = 0: no follow role
+    e.call("gen_reps", PARAMS, bar, XOUT, 0)
+    b = bytes(e.uc.mem_read(XOUT, 0x300))
+    n = k.get("length", 16)
+    row = lambda o, l, i: o[l * 0x180 + i * 64:l * 0x180 + i * 64 + n]
+    return ([(l, st, row(b, l, 5)[st] & 15, row(b, l, 5)[st] >> 4 & 3, row(b, l, 5)[st] >> 6, row(b, l, 3)[st], row(a, l, 5)[st])
+             for l in range(2) for st in range(n) if row(b, l, 5)[st]],
+            [(l, st) for l in range(2) for st in range(n) if row(a, l, 5)[st] and row(a, l, 1)[st]], [row(b, l, 1) for l in range(2)])
+
+
+allr = [reps(b, grid=200, drive=1000, life=1000) for b in range(16)]
+flat = [x for r in allr for x in r[0]]
+check("Grid 20: every hit the engine marks has repeats, 1 -> 2 hits, 2 -> 3 (a mark of 1 was silent)",
+      len(flat) > 10 and {x[6] for x in flat} == {1, 2} and all(x[2] == x[6] + 1 and x[3] == 0 and x[5] == 1 for x in flat)
+      and all(len(r[0]) == len(r[1]) for r in allr), flat[:6])
+check("Tak: none up to Life 60, some at 100", not any(x[0] for b in range(16) for x in reps(b, life=600)[0]) and any(x[0] for x in flat))
+bounce = [x for b in range(16) for x in reps(b, grid=600, drive=1000, life=1000)[0]]
+check("Grid 60: 8-hit bounces over 3 or 4 steps, plain ratchets where there is no room", any(x[3] == 3 for x in bounce)
+      and all((x[2], x[5] in (3, 4)) == (8, True) if x[3] == 3 else x[3] == 0 and x[5] == 1 for x in bounce), bounce[:6])
+trip = [x for b in range(16) for x in reps(b, grid=900, drive=1000, life=1000)[0]]
+check("Grid 90: triplets only", trip and all(x[3] == 1 and x[5] <= 2 for x in trip), trip[:6])
+bad = [(b, x) for g in (200, 600, 900) for b in range(16) for r in [reps(b, grid=g, drive=1000, life=1000, dyn=100)] for x in r[0]
+       if any(r[2][x[0]][x[1] + 1:x[1] + x[5]]) or x[1] + x[5] > 16]
+check("no repeats run into the lane's next hit or past the bar", not bad, bad[:4])
+when = lambda dyn, **k: [b for b in range(16) if reps(b, dyn=dyn, **k)[0]]
+check("DYN 70: no fill", when(70) == [], when(70))
+check("DYN 75: one fill in every 4th bar, none in the others", when(75) and set(when(75)) <= {3, 7, 11, 15} and len(when(75)) >= 3
+      and all(len(reps(b, dyn=75)[0]) == 1 for b in when(75)), when(75))
+check("DYN 80: every 2nd bar", set(when(80)) <= set(range(1, 16, 2)) and len(when(80)) >= 6, when(80))
+check("... in the bar's second half, on the lane's last hit", all(x[1] >= 8 and not any(r[2][x[0]][x[1] + 1:]) for b in range(16) for r in [reps(b, dyn=80)] for x in r[0]))
+check("DYN 95: on both lanes", any(len(reps(b, dyn=95)[0]) == 2 for b in when(95)))
+check("a pass of 32 steps is two bars: DYN 75 fills every 2nd pass", set(when(75, length=32)) <= set(range(1, 16, 2)) and len(when(75, length=32)) >= 5, when(75, length=32))
 
 # ---- who plays: the pattern slot, the bank, LIVE ----
 put(0, 1, 2, knobs(used=1))
@@ -299,11 +354,11 @@ for mode in (0, 1):
     pattern(step_mode=mode)
     nm, hm = run(pass_of(16, 1, 1))
     check(f"Step Mode {'on' if mode else 'off'} (seq + 0x5e = {mode}): the same notes (GEN 1e was silent with it on)",
-          nm == [(t, p, v) for (t, p, v, _g, _r) in exp0] and len(nm) > 0, (len(nm), len(exp0)))
+          nm == [(t, p, v) for (t, p, v, _g, _r, _w) in exp0] and len(nm) > 0, (len(nm), len(exp0)))
     ratio(7, 4)
     pattern(step_mode=mode, steps=14)
     nr, _ = run(pass_of(14, 7, 4))
-    check(f"... and at 7:4 (Step Mode {mode})", nr == [(t, p, v) for (t, p, v, _g, _r) in expected(K, 7, 14, 0, 7, 4, 0)] and len(nr) > 0)
+    check(f"... and at 7:4 (Step Mode {mode})", nr == [(t, p, v) for (t, p, v, _g, _r, _w) in expected(K, 7, 14, 0, 7, 4, 0)] and len(nr) > 0)
     ratio(1, 1)
 pattern()
 
@@ -372,7 +427,7 @@ e.uc.mem_write(ARP + O["gen_live"], bytes([1]))
 e.w32(STACK, 0x55)
 e.call(e.sym["seqmod_ratchet_tick"], SEQ, CLOCK, 20, 3840, count=60_000_000)
 got = sorted((t, v, vel) for (v, vel, t) in played)
-want = [(t, p, v) for (t, p, v, _g, _r) in exp0 if 120 <= t < 120 + 3840]
+want = [(t, p, v) for (t, p, v, _g, _r, _w) in exp0 if 120 <= t < 120 + 3840]
 check("seqmod_ratchet_tick: a window of 3840 from clock 100 + 20 gives the notes of the steps inside it", got == want, (got[:3], want[:3]))
 reset()
 e.uc.mem_write(ARP + O["gen_live"], bytes([0]))
@@ -385,11 +440,11 @@ put(0, 1, 2, KD)
 exp_b0 = expected(KD, 8, 16, 0, 1, 1, 0)
 exp_b5 = expected(KD, 8, 16, 5, 1, 1, 5 * 3840)
 check("Dyn 100: bar 5 is not bar 0 (else the test below shows nothing)",
-      [(p, v) for (_t, p, v, _g, _r) in exp_b0] != [(p, v) for (_t, p, v, _g, _r) in exp_b5])
+      [(p, v) for (_t, p, v, _g, _r, _w) in exp_b0] != [(p, v) for (_t, p, v, _g, _r, _w) in exp_b5])
 for base, bar in ((5 * 3840, 5), (5 * 3840 + 700, 5), (3840, 1), (0, 0)):
     pattern(base=base)
     got, _ = run(pass_of(16, 1, 1, base))
-    want = [(t, p, v) for (t, p, v, _g, _r) in expected(KD, 8, 16, bar, 1, 1, base)]
+    want = [(t, p, rep(r, w, g, v)[0][2]) for (t, p, v, g, r, w) in expected(KD, 8, 16, bar, 1, 1, base)]
     check(f"a pass that starts at tick {base}: bar {bar} (rounded to the nearest pass)", got == want, (got[:2], want[:2]))
 put(0, 1, 2, K)
 pattern()
@@ -399,7 +454,7 @@ for n_, d_, len_ in ((7, 4, 14), (3, 2, 15)):
     ratio(n_, d_)
     pattern(steps=len_)
     got, hh = run(pass_of(len_, n_, d_))
-    want = [(t, p, v) for (t, p, v, _g, _r) in expected(K, n_, len_, 0, n_, d_, 0)]
+    want = [(t, p, v) for (t, p, v, _g, _r, _w) in expected(K, n_, len_, 0, n_, d_, 0)]
     check(f"Ratio {n_}:{d_}, {len_} steps: notes on round(k x {UNIT} x {d_}/{n_}), gen_eval's with meter {n_}", got == want, (got[:3], want[:3]))
     ws = [(0, 100)] + [(a, a + 137) for a in range(100, grid(len_, n_, d_), 137)]
     ws[-1] = (ws[-1][0], grid(len_, n_, d_))

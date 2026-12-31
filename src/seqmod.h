@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include "gen_engine.h"
 #include "gen_pitch.h"
+#include "rep.h"
 
 #define LAUNCH_BAR    0          /* stock: the next multiple of Quant Size */
 #define LAUNCH_STEP   1          /* the lane's next step on its own grid */
@@ -25,8 +26,11 @@
 #define DIR_REV       1
 #define DIR_PING      2
 #define DIR_RAND      3
-#define RATCHET_HITS  32         /* hits waiting to play, all lanes together */
-#define RATCHET_MAX   8
+#define RATCHET_HITS  32         /* hits waiting to play, all lanes together: the ones in the state ... */
+#define RATCHET_MORE  56         /* ... and more of them behind the S950 bank (a chord's 12-hit REPs, Glitch) */
+#define REP_MORE_OFFSET (0x56800u + 0x38800u + 0x3a40u)   /* filter_dsp.c's S9_OFFSET + 0x3a40, to 0x4000; prof.c's debug block ends below */
+#define REP_MORE_MAGIC  0x52455031u   /* "REP1" */
+#define RATCHET_MAX   REP_MAX
 #define BANKS         3
 #define RATCHET_STALE 480        /* ticks: a hit this far behind the clock is dropped (the transport stopped) */
 #define HOLD_X2       1          /* SEQ 0g: the SEQS page's Double held: the lane plays at twice its speed */
@@ -162,7 +166,7 @@ struct seqmod_state {
         uint8_t arp[ARP_SETTINGS];               /* SEQ 0n: the sequence's arp settings (ARP_ON .. ARP_CHANCE) */
     } last[LANES];
     uint32_t hits_used;                      /* ratchets: how many of hit[] are taken (a quick "none") */
-    struct {                                 /* ratchets: a hit still to play, 2nd .. Nth of a note */
+    struct rep_hit {                         /* ratchets: a hit still to play, 2nd .. Nth of a note */
         const void *seq;                     /* 0 = free */
         uint32_t voice;                      /* what stock's note-on got for the note (0x0806e960's answer) */
         int64_t t;                           /* when, in sequencer ticks */
@@ -174,6 +178,12 @@ struct seqmod_state {
     uint8_t drum;                            /* batch 7: some sequence is in Drum mode (drum.h): the note player's tick runs its lanes */
 };
 typedef volatile struct seqmod_state seqmod_state_t;
+
+struct rep_more {                            /* at REP_MORE_OFFSET; master.c clears the magic at boot, ratchet.c does the rest */
+    uint32_t magic, _r;
+    struct rep_hit hit[RATCHET_MORE];
+};
+_Static_assert(sizeof(struct rep_more) <= 0x4000 - 0x3a40, "the longer list ends with the S950 slot");
 
 #define SEQ_PLAYING_OFF  0xc20       /* -> the playing pattern slot */
 #define SEQ_SLOT0_OFF    0x320       /* pattern slots: seq + 0x320 + i x 0x48 (the engine's message loop, 0x0805ed4a) */
@@ -287,6 +297,10 @@ int64_t seqcore_launch_time(seqmod_state_t *s, uint8_t *seq, int64_t now);
 int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int count, uint8_t *ctx);
 /* ratchet.c, in bank 2 too */
 void ratchet_note(seqmod_state_t *s, uint8_t *seq, uint32_t voice, uint8_t *frame);
+void rep_book(seqmod_state_t *s, const void *seq, uint32_t voice, uint16_t chan, const struct rep_plan *p, int64_t t);
+/* one hit into the list all sequences share; full = it is lost */
+void rep_put(seqmod_state_t *s, const void *seq, uint32_t voice, uint16_t chan, uint16_t vel, int64_t t, int32_t gate);
+void rep_first(uint8_t *frame);
 void ratchet_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, int64_t limit);
 void ratchet_play(uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, uint32_t voice, uint16_t chan,
                   uint16_t vel, int64_t t, int32_t gate);
@@ -301,7 +315,7 @@ void arp_live_tick(arp_state_t *a, uint8_t *engine, int frames);
 void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, const int64_t *win);
 int gen_replace(seqmod_state_t *s, uint8_t *mem, const uint8_t *seq);   /* GD 1a: not for a Drum sequence */
 void gen_tune_note(uint8_t *mem, const uint8_t *seq, unsigned chan);    /* PIT 3b: a note is about to sound: a pitched GEN marks its pad's tuning */
-int gen_player_note(uint8_t *mem, const uint8_t *seq, const uint8_t *frame, int pitch);   /* ... from stock's player (with MUT's pitch) */
+int gen_player_note(uint8_t *mem, const uint8_t *seq, uint8_t *frame, int pitch);   /* ... from stock's player (with MUT's pitch) */
 void gen_live_scan(arp_state_t *a, uint8_t *mem);
 
 /* Is the sequence's arp on (its lane record, seqmod_msg)? */

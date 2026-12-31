@@ -25,12 +25,13 @@
 #include "gen.h"
 #include "seqmod.h"
 
-#define P_DRUM       0x17a                           /* layer 0: 1 = Drum, 2 = Euclid Pads (euclidpage.h), 3 kept. Free id (test_param_ids.py) */
+#define P_DRUM       0x17a                           /* layer 0: 1 = Drum, 2 = Euclid Pads, 3 = melodic Euclid (KEYS, not PADS; euclidpage.h). Free id (test_param_ids.py) */
 #define P_DRUM_LEN   0x19a                           /* every pattern's store: pads 1 .. 4, 7 bits each, pad 1 lowest */
 #define P_DRUM_LEN2  0x19c                           /* ... pads 5 .. 8. Ids from 0x1f4 up do not register (0x0808c0aa): not saved */
 #define P_MODE       0xb7
 #define MODE_DRUM    3                               /* only in the list and on its way to / from it, never stored */
 #define MODE_EUCLID  4                               /* the list's 5th name: PADS + P_DRUM = 2 */
+#define MODE_EUCMEL  5                               /* the 6th: KEYS + P_DRUM = 3 */
 
 #define DRUM_LANES   8
 #define DRUM_CHAN    0x100u                          /* a pad's event: 0x100 | pad */
@@ -89,6 +90,7 @@ static inline struct drum_state *drum_block(seqmod_state_t *s)
 _Static_assert(sizeof(struct drum_state) <= DRUM_BYTES, "the drum block is 0x100 bytes");
 
 /* bank 2, b2_live() only */
+int  drum_melodic(seqmod_state_t *s, const uint8_t *seq);                   /* 1 = melodic Euclid */
 int  drum_is(seqmod_state_t *s, const uint8_t *seq);   /* 1 = a Drum or Euclid Pads sequence (GEN stays silent on it, genlive.c) */
 int  drum_skip(seqmod_state_t *s, const uint8_t *seq, unsigned chan);      /* 1 = a drum lane's note: stock's note-on is skipped */
 void drum_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, const int64_t *win);   /* the steps due in [win[0], win[1]) */

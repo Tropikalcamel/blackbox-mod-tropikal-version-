@@ -48,15 +48,34 @@ int euc_hit(const struct euc_lane *l, int32_t k)
     return x - j * P < H ? (int)j + 1 : 0;
 }
 
+static uint32_t scramble(uint32_t h)
+{
+    h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; h ^= h >> 16;
+    return h;
+}
+
+int32_t euc_pos(const struct euc_lane *l, int32_t k, int32_t k0, unsigned dir, uint32_t seed)
+{
+    int32_t c = k - k0;
+    uint32_t P = l->pulses;
+    if (dir == EUC_FWD || P < 2)
+        return c;
+    if (dir == EUC_REV)                                 /* pulse 0 stays on the start, then the last, the one before .. */
+        return (int32_t)wrap(-c, P);
+    if (dir == EUC_PING) {                              /* the two ends sound once, as the stock steps' ping-pong */
+        uint32_t w = wrap(c, 2u * P - 2u);
+        return (int32_t)(w < P ? w : 2u * P - 2u - w);
+    }
+    return (int32_t)(scramble(~seed ^ ((uint32_t)k * 0x9e3779b9u)) % P);       /* ~seed: not PROB's roll */
+}
+
 unsigned euc_pulse(const struct euc_lane *l, int32_t k, int32_t k0, unsigned n, unsigned d, uint32_t seed)
 {
     int j = euc_hit(l, k - k0);
     if (!j)
         return 0;
     if (l->prob < 100) {                                /* the same pulse always rolls the same */
-        uint32_t h = seed ^ ((uint32_t)k * 0x9e3779b9u);
-        h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; h ^= h >> 16;
-        if (h % 100u >= l->prob)
+        if (scramble(seed ^ ((uint32_t)k * 0x9e3779b9u)) % 100u >= l->prob)
             return 0;
     }
     uint32_t H = l->hits > l->pulses ? l->pulses : l->hits, A = l->accent > H ? H : l->accent, w;
@@ -70,4 +89,29 @@ unsigned euc_pulse(const struct euc_lane *l, int32_t k, int32_t k0, unsigned n, 
     v -= (int)((255u - w) * 25u / 255u);
     v = v < low ? low : v;
     return (unsigned)(v < 1 ? 1 : v > 127 ? 127 : v);
+}
+
+int euc_mut(const struct euc_lane *l, int32_t k, uint32_t seed)
+{
+    uint32_t h = scramble(seed * 0x01000193u ^ 0x4d55540u ^ ((uint32_t)k * 0x9e3779b9u));
+    if (!l->accent || h % 100u >= l->accent)
+        return 0;
+    static const int8_t step[8] = {1, -1, 2, -2, 1, -1, 3, -3};     /* near ones more often */
+    return step[h >> 16 & 7u];
+}
+
+int euc_pitch(const uint8_t *off, int count, int root, int degree, int oct)
+{
+    if (count < 1 || count > 12)
+        return 60 + root;
+    while (degree < 0) {
+        degree += count;
+        oct--;
+    }
+    int p = 60 + root + off[degree % count] + 12 * (degree / count + oct);
+    while (p > 127)
+        p -= 12;
+    while (p < 0)
+        p += 12;
+    return p;
 }

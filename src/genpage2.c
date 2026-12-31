@@ -13,6 +13,7 @@
 
 #define STRIP_B2
 #include "strip.h"
+#include "genrep.h"
 #include "gen.h"
 #include "gen_engine.h"
 #include "gen_pitch.h"
@@ -999,12 +1000,14 @@ __attribute__((noinline)) static void run_engine(struct gen_page *pg, struct gen
     struct gen_out o;
     fill_params(pg, g, &p);
     gen_eval(&p, 0, &o);
+    gen_rep_marks(&p, 0, &o);
+    gen_reps(&p, 0, &o, 0, 0);
     for (int s = 0; s < GEN_STEPS; s++) {
         int on = s < pg->len;
         const struct gen_lane_o *ls[2] = {&o.dum, &o.tak};
         for (int l = 0; l < 2; l++)
             pg->lane[l][s] = (uint8_t)(!on || !ls[l]->hits[s] ? 0 : GP_HIT | (ls[l]->prob[s] < 100 ? GP_SOFT : 0)
-                                                                 | (ls[l]->ratchet[s] > 1 ? GP_RATCH : 0));
+                                                                 | (ls[l]->ratchet[s] ? GP_RATCH : 0));
         pg->lane[2][s] = (uint8_t)(on && o.clap[s] ? GP_HIT | (o.clap_prob[s] < 100 ? GP_SOFT : 0) : 0);
     }
     pg->stale = 0;
@@ -1121,7 +1124,9 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
         }
     fill_params(pg, g, &p);
     gen_eval(&p, 0, &o);
+    gen_rep_marks(&p, 0, &o);
     int pitched = gen_pitch_run((uint8_t *)pg - GEN_PAGE_OFFSET, gen_cell_index(pg->seq), g, &p, 0, &o, &po, 1);
+    gen_reps(&p, 0, &o, pitched ? po.tfl : 0, 0);          /* as genlive.c: the notes get the REP field */
     const struct gen_pset *bps = gen_pset((uint8_t *)pg - GEN_PAGE_OFFSET, gen_cell_index(pg->seq));
     int padm = bps && (bps->flags & GEN_PSET_PADS);   /* PADS output: the genlive.c rules, the events carry chan 0x100 | pad */
     int steps = len_ < GEN_STEPS ? len_ : GEN_STEPS, total = 0;
@@ -1148,7 +1153,7 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
                 vel = 70 + L->weight[s] * 57 / 255;     /* the step weight is the accent */
                 gate = L->gate[s] ? L->gate[s] : 1;
                 prob = L->prob[s];
-                rat = L->ratchet[s] > 1 ? L->ratchet[s] : 0;
+                rat = L->ratchet[s];
             } else if (L->orn[s]) {
                 vel = L->orn[s];                        /* a ghost note: its own soft velocity */
                 prob = L->prob[s];
@@ -1164,7 +1169,7 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
                              : gen_pitch_ghost(g, &po, s, (s + nx) % steps, pitched);
                 if (!main && m != gen_pitch_midi(g, &po, 1, gen_prev(hits[1], s, steps), pitched))
                     hold = 0;                           /* as genlive.c: a ghost hit holds on only on the key of the note before */
-                if (k == 1 && main && (po.tfl[s] & GEN_TF_TRILL) && rat < 2) {
+                if (k == 1 && main && (po.tfl[s] & GEN_TF_TRILL) && !rat) {
                     up = gen_pitch_midi(g, &po, GEN_LANE_UP, s, pitched) + (padm ? (int)g->tak_note - 60 : 0);
                     up = up < 0 ? 0 : up > 127 ? 127 : up;
                     trill = nx;                         /* stock starts a stored note on a step only: a trill is a note a step, home and up */
@@ -1182,13 +1187,14 @@ __attribute__((noinline)) static int bake(struct gen_page *pg, struct gen_knobs 
                         m = (int)g->tak_note + m - 60;
                     pitch = (unsigned)(m < 0 ? 0 : m > 127 ? 127 : m);
                 }
-                gate = gate * gen_pitch_gate(&po, k, s) / 100;
+                if (!rat)                               /* repeats fill the steps they were given */
+                    gate = gate * gen_pitch_gate(&po, k, s) / 100;
                 if (gate < 1)
                     gate = 1;
             }
             uint16_t chan = padm ? (uint16_t)(EV_CHAN + GEN_PSET_PAD(bps, k)) : EV_CHAN;
             int32_t ticks = gate * unit;
-            if (hold && rat < 2)
+            if (hold && !rat)
                 ticks = gen_length(bps ? GEN_PSET_LEN(bps) : 0u, ticks, nx * unit, steps * unit, total);
             for (int j = 0; j == 0 || j < trill; j++) { /* one note, or a trill's */
                 int v = j ? vel * (j & 1 ? 60 : 75) / 100 : vel, at = s + j;
@@ -1511,22 +1517,39 @@ static struct gen_page *page(uint8_t *mem)
     return pg;
 }
 
+/* the page goes while its sequence is on GEN: that sequence comes back on GEN (RAM only) */
+static void leave(uint8_t *mem, struct gen_page *pg, uint8_t *view)
+{
+    struct gen_knobs *o = gen_find(mem, pg->seq);
+    if (o)
+        o->used |= GEN_LEFT_OPEN;
+    pg->open = 0;
+    if (pg->view == view)
+        show(pg, view, 0);                              /* the same roll: its children come back now, GEN may open below */
+    else
+        pg->shown = 0;
+}
+
+/* Euclid's or Drum's page is about to come up (euclidpage2.c, drumpage2.c): GEN hides the header too and gen_tick_b2 does
+   not run under them, so it goes first. Without this the header stayed hidden on their page (unit, FEU 1c) */
+void gen_aside(uint8_t *mem, uint8_t *view)
+{
+    struct gen_page *pg = page(mem);
+    if (pg->shown)
+        leave(mem, pg, view);
+    pg->sid = 0xffff;                                   /* the next sequence GEN sees is a new one */
+}
+
 void gen_tick_b2(uint8_t *mem, uint8_t *view)
 {
     struct gen_page *pg = page(mem);
     uint8_t *me = (uint8_t *)pg->widget;
     uint32_t now = strip_now();
     int away = now - pg->seen_ms > SEEN_MS;             /* a roll frame after a gap: the roll was (re)entered */
-    if (away && pg->shown) {                            /* it was left with GEN up: that sequence comes back on GEN (RAM only) */
-        struct gen_knobs *o = gen_find(mem, pg->seq);
-        if (o)
-            o->used |= GEN_LEFT_OPEN;
-        pg->open = 0;
-        if (pg->view == view)
-            show(pg, view, 0);                          /* the same roll: its children come back now, GEN may open below */
-        else
-            pg->shown = 0;
-    }
+    if (away && pg->shown)                              /* it was left with GEN up */
+        leave(mem, pg, view);
+    /* another sequence without a gap: picked in the header's sequence box (unit, FEU 1c: it came up on KEYS) */
+    int other = !pg->shown && !pg->open && *(const uint16_t *)(view + VIEW_SEQ + 4) != pg->sid;
     if (pg->view != view) {
         fw_widget(me);
         pg->widget[0] = (uint32_t)gp_vtable;
@@ -1541,7 +1564,7 @@ void gen_tick_b2(uint8_t *mem, uint8_t *view)
         pg->shown = 0;
     }
     pg->seen_ms = now;
-    if (away) {                                         /* entering: a sequence last left on GEN opens on it again */
+    if (away || other) {                                /* entering: a sequence last left on GEN opens on it again */
         follow(pg, view);
         struct gen_knobs *o = pg->seq ? gen_find(mem, pg->seq) : 0;
         if (o && (o->used & GEN_LEFT_OPEN)) {

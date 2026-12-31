@@ -89,7 +89,7 @@ names = r.uc.reg_read(R0)
 r.call(0x0808E2A4, 0xB7)
 n = r.uc.reg_read(R0)
 got = [r.cstr(r.r32(names + 4 * i)) for i in range(min(n, 8))]
-check("the mode list as the header's pop-up asks for it: PADS, KEYS, MIDI, DRUM, EUCL", got == ["PADS", "KEYS", "MIDI", "DRUM", "EUCL"], (n, got))
+check("the mode list as the header's pop-up asks for it: PADS, KEYS, MIDI, DRUM, EUCL, MELO", got == ["PADS", "KEYS", "MIDI", "DRUM", "EUCL", "MELO"], (n, got))
 
 # ---- the view ----
 g = setup("test_pianostrip.py", 'check("a later frame does not build again"')

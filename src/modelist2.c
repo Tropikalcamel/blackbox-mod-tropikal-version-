@@ -1,11 +1,11 @@
 /*
- * The sequence mode list (PADS / KEYS / MIDI / DRUM / EUCLID PADS), laid out again, in a frame. Bank 2.
+ * The sequence mode list (PADS / KEYS / MIDI / DRUM / EUCLID PADS / EUCLID MELODIC), laid out again, in a frame. Bank 2.
  * Stock's header mode button opens stock's menu at view + 0xe2d0 (the click handler): it fills it with
  * FUN_080bd398(menu, names, n), which stands the items in a column 160 wide, 31 high, 35 apart. seqmod.c's
  * mode_list_populate runs stock's fill, then (only for this list: its names table is ours, and bank 2 is live) calls
  * this. Rows 128 x 26, 28 apart, centred across the screen and in the page below the header (the menu's own rect,
  * 320 x 182, which is also what catches a tap outside and shuts it); room for six rows. Letters: stock's 6 x 8 at 1x.
- * The row names are the list's own: the 5th reads EUCLID PADS, the header button EUCL (the names table).
+ * The row names are the list's own: the 5th and 6th read EUCLID PADS and EUCLID MELODIC, the header button EUCL and MELO (the names table).
  * The frame: the menu's draw slot is ours for this menu: stock's draw (it clears the menu's rect in the background
  * colour, which fills the gap, 4 px round the rows and 2 px between them, then draws the items), then a 2 px border round
  * all the rows. It is drawn with the menu, so it goes with it: hiding the list redraws the whole view. It is not a
@@ -40,7 +40,7 @@ typedef void (*glyph_fn)(uint16_t x, uint16_t y, const struct font_desc *font, u
 #define fw_glyph ((glyph_fn)(0x0808f158u | 1u))
 static const struct font_desc font_6x8 = {(const uint8_t *)0x080ecdc4u, 6, 8};      /* stock's own font table */
 
-static const char *const row_names[5] = {"PADS", "KEYS", "MIDI", "DRUM", "EUCLID PADS"};
+static const char *const row_names[MAX_ROWS] = {"PADS", "KEYS", "MIDI", "DRUM", "EUCLID PADS", "EUCLID MELODIC"};
 
 static void row_draw(uint8_t *label, const uint8_t *ctx)
 {
@@ -102,8 +102,7 @@ void mode_list_fit(uint8_t *menu, int n)
     for (int k = 0; k < n; k++) {
         uint8_t *item = menu + MENU_ITEMS + (uint32_t)k * MENU_ITEM_B;
         strip_rect(item, (struct rect){(PAGE_W - ROW_W) / 2, top - ROW_H - k * ROW_STEP, ROW_W, ROW_H});
-        if (k < 5)
-            strip_label(item, row_names[k]);
+        strip_label(item, row_names[k]);
         *(const void *const **)(item + 0x34) = row_vt;
     }
     *(const void *const **)menu = frame_vt;

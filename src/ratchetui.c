@@ -17,6 +17,7 @@
  * (message 0x66), which reloads the piano roll and re-binds the panel to the same note, so the readout follows.
  */
 #include <stdint.h>
+#include "rep.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -113,8 +114,7 @@ void ratchet_knob(uint8_t *roll, int counts)
    it is being bound to. */
 void ratchet_show(uint8_t *panel, const struct event *e)
 {
-    unsigned n = e->type == 1 && e->ratchet > 1 ? e->ratchet : 1u;
-    fw_knob_bind(P_RATCHET, (int)(n > RATCHET_MAX ? RATCHET_MAX : n), panel + PANEL_RATCH);
+    fw_knob_bind(P_RATCHET, e->type == 1 ? (int)rep_count(e->ratchet) : 1, panel + PANEL_RATCH);   /* repui2.c draws its letter */
 }
 
 /*

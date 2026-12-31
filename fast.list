@@ -28,3 +28,9 @@ test_gen_live.py
 test_gen_live_entry.py
 test_euclidpage.py
 test_euclid_live.py
+test_euclid_melodic.py
+test_pagereturn.py
+test_rep.py
+test_glitch.py
+test_repdraw.py
+test_euclid_save.py

@@ -29,6 +29,7 @@
  * gen_knobs.used: bit 0 data, bit 1 GEN_LEFT_OPEN, bit 2 LIVE, bit 3 REPLACE (reserved: LIVE replaces now).
  */
 #include <stdint.h>
+#include "genrep.h"
 #include "seqmod.h"
 #include "gen.h"
 #include "gen_engine.h"
@@ -121,13 +122,39 @@ void gen_tune_note(uint8_t *mem, const uint8_t *seq, unsigned chan)
 }
 
 /* seqmod_mut_pitch (bank 1), at stock's player's scale snap: frame = the player's, the event's copy at + 0x30 */
-int gen_player_note(uint8_t *mem, const uint8_t *seq, const uint8_t *frame, int pitch)
+/* role Glitch on a Keys or MIDI sequence: a plain note gets repeats now and then. They go into the player's own copy of the event
+   (frame + 0x30): its REP field, and above it the steps the repeats fill (ratchet_note). A note with a REP of its own keeps it. */
+static void glitch_note(uint8_t *mem, seqmod_state_t *s, const uint8_t *seq, uint8_t *frame)
+{
+    uint16_t *rep = (uint16_t *)(void *)(frame + 0x44);
+    if (frame[0x30] != 1 || followplay_linked(mem, seq) < 0 || rep_count(*rep) > 1u || drum_is(s, seq) || gen_replace(s, mem, seq))
+        return;
+    int32_t step = followplay_step(s, seq), len = *(const int32_t *)(const void *)(frame + 0x38), span = 0;
+    if (step < 1 || len < 1)
+        return;
+    if (seq[0x5e])                                      /* step mode: the event counts 960 to a step */
+        len = len > 8 * 960 ? 8 * step : len * step / 960;
+    unsigned f = followplay_glitch(mem, s, seq, *(const int64_t *)(const void *)(frame + 0x20), len > 4 * step ? 4 : (len + step / 2) / step, 0, &span);
+    if (!f)
+        return;
+    unsigned steps = (unsigned)((span + step / 2) / step);
+    if (len > span)
+        f = (f & 0x3fu) | REP_RISE << 6;                /* the note is held on after them: at its own velocity */
+    *rep = (uint16_t)(f | steps << 8);
+}
+
+int gen_player_note(uint8_t *mem, const uint8_t *seq, uint8_t *frame, int pitch)
 {
     if (mem)
         gen_tune_note(mem, seq, *(const uint16_t *)(const void *)(frame + 0x32));
     unsigned m = *(const uint16_t *)(const void *)(frame + 0x30 + MUT_FIELD);
     if (m)
         pitch = mut_pitch(m, pitch);
+    if (mem && !seqmod_arp_in((seqmod_state_t *)(mem + SEQMOD_OFFSET), seq))
+    {
+        glitch_note(mem, (seqmod_state_t *)(mem + SEQMOD_OFFSET), seq, frame);
+        rep_first(frame);                               /* REP's Rise; an arp's held note keeps its velocity */
+    }
     /* FOL: a melodic Keys / MIDI sequence under a Master guide moves to the master's chord. frame + 0x20 = the note's time as the player
        compared it (pass start + its start, 0x0805d252 .. 0x0805d262); an event pitch of 0 (frame + 0x40) is the pad's own note */
     if (mem && *(const uint16_t *)(const void *)(frame + 0x40))
@@ -154,29 +181,10 @@ static int64_t grid_t(int64_t k, int64_t unit, unsigned n, unsigned d)     /* st
 static void lane_note(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, uint32_t voice, uint16_t chan,
                       uint8_t vel, int64_t t, int32_t gated, int32_t whole, unsigned rat)
 {
-    int32_t gate = gated, apart = whole;
-    if (rat > 1u) {
-        gate = gated / (int32_t)rat;
-        apart = whole / (int32_t)rat;
-        if (apart < 1)
-            rat = 1;
-    }
-    if (gate < 1)
-        gate = 1;
-    ratchet_play(seq, clock, a3, a5, voice, chan, vel, t, gate);
-    for (unsigned j = 1, i = 0; j < rat; j++) {
-        while (i < RATCHET_HITS && s->hit[i].seq)
-            i++;
-        if (i == RATCHET_HITS)
-            break;                                      /* full: the rest of this note's hits are lost */
-        s->hit[i].voice = voice;
-        s->hit[i].t = t + (int64_t)j * apart;
-        s->hit[i].gate = gate;
-        s->hit[i].chan = chan;
-        s->hit[i].vel = vel;
-        s->hit[i].seq = seq;
-        s->hits_used++;
-    }
+    struct rep_plan p;
+    rep_plan(&p, rat, whole, gated, vel);
+    ratchet_play(seq, clock, a3, a5, voice, chan, p.vel[0], t, p.gate[0]);
+    rep_book(s, seq, voice, chan, &p, t);
 }
 
 /* the chance: a roll that is the same for the same seed, bar, step and lane */
@@ -259,22 +267,6 @@ static void trill_plan(struct trill *q, uint32_t seed, uint32_t bar, int st, int
     }
 }
 
-/* one later hit into the table all sequences share; full = it is lost */
-static void later(seqmod_state_t *s, uint8_t *seq, uint32_t voice, uint16_t chan, uint8_t vel, int64_t t, int32_t gate)
-{
-    for (int i = 0; i < RATCHET_HITS; i++)
-        if (!s->hit[i].seq) {
-            s->hit[i].voice = voice;
-            s->hit[i].t = t;
-            s->hit[i].gate = gate < 1 ? 1 : gate;
-            s->hit[i].chan = chan;
-            s->hit[i].vel = vel;
-            s->hit[i].seq = seq;
-            s->hits_used++;
-            return;
-        }
-}
-
 /* which steps a lane really plays this bar, after every chance. Tak's soft ghost hits do not count: a note is held through them */
 uint64_t genlive_lane_hits(const struct gen_out *o, const uint8_t *clap_prob, const struct gen_pset *ps, uint32_t seed, uint32_t bar, int lane, int len)
 {
@@ -335,11 +327,16 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
     int64_t pass = grid_t(len, unit, n, d);
     uint32_t bar = base > 0 && pass > 0 ? (uint32_t)floor_div(base + pass / 2, pass) : 0u;
     gen_eval(&p, bar, o);
+    gen_rep_marks(&p, bar, o);
     /* PITCH 2: the pitch engine (settings on): notes from the scale, and its Wire edits to the hits in o */
     struct gen_pitch_out *po = (struct gen_pitch_out *)&a->gen_pitch;
     int pitched = gen_pitch_run(mem, cell, g, &p, bar, o, po, 0);
+    struct gen_follow how;                             /* field by field: a whole zero would be a memset, which sits in bank 1 */
+    how.role = how.ind = how.keep_tak = 0;
+    how.lead = 0;
     uint64_t soft = 0;                                  /* FOL 1b: a follower reshapes o to its leader's rhythm; soft = Perc hits next to the kick */
-    followplay_apply(mem, s, seq, cell, g, pitched, bar, len, unit, n, d, base, o, pitched ? po->clap_prob : 0, &soft);
+    followplay_apply(mem, s, seq, cell, g, pitched, bar, len, unit, n, d, base, o, pitched ? po->clap_prob : 0, &soft, &how);
+    soft &= ~gen_reps(&p, bar, o, pitched ? po->tfl : 0, &how);        /* the ratchets as REP fields (rep.h) */
 
     /* PADS output (gen.h GEN_PSET_PADS): each lane plays its own pad, chan 0x100 | pad as drum mode does (stock's note-on, 0x0805cf1a: PADS
        mode takes the pad from the channel; KEYS mode, setting 0xb8 = 1, sends every note to the Play Pad, 0xb9), the note raw (a Slicer: 36 = slice 1; not through the sequence's scale).
@@ -379,7 +376,7 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
                 vel = 70 + L->weight[st] * 57 / 255;
                 gate = L->gate[st] ? L->gate[st] : 1;
                 prob = L->prob[st];
-                rat = L->ratchet[st] > 1 ? L->ratchet[st] : 0;
+                rat = L->ratchet[st];
             } else if (L->orn[st]) {
                 vel = L->orn[st];
                 prob = L->prob[st];
@@ -388,7 +385,7 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
             }
             if (!rolls(seed, bar, st, lane, gen_chance(ps, prob)))   /* CHANCE: the same roll, so turning it down only takes hits away */
                 continue;
-            if (lane == 1 && (soft >> st & 1u))
+            if (soft >> st & 1u)
                 vel = vel * 65 / 100;                   /* Perc next to the kick */
             int main = lane == 2 || L->hits[st], nx = gen_next(hits[lane], st, len), melody = pitched && (!padm || lane == 1), up = -1;
             int low = bass && melody;
@@ -397,7 +394,7 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
                     continue;                           /* another lane has this step already */
                 nx = gen_next(line, st, len);
             }
-            int hold = rat < 2;                         /* LENGTH; repeats stay short, and so does a ghost hit unless it is on the key of the
+            int hold = !rat;                              /* LENGTH; repeats stay short, and so does a ghost hit unless it is on the key of the
                                                            note before: stock cuts that one here, so the ghost hit holds on for it */
             if (low) {
                 int m = guide_bass_midi(mem, s, &ga, line, st);
@@ -412,7 +409,7 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
                              : gen_pitch_ghost(g, po, st, (st + nx) % len, pitched);   /* a soft ghost hit leads into Tak's next note */
                 if (!main && m != gen_pitch_midi(g, po, 1, gen_prev(hits[1], st, len), pitched))
                     hold = 0;
-                if (lane == 1 && main && (po->tfl[st] & GEN_TF_TRILL) && rat < 2)
+                if (lane == 1 && main && (po->tfl[st] & GEN_TF_TRILL) && !rat)
                     up = gen_pitch_midi(g, po, GEN_LANE_UP, st, pitched);
                 if (m >= 0) {
                     if (padm)
@@ -421,8 +418,6 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
                 }
                 gpct = gen_pitch_gate(po, lane, st);
             }
-            if (rat > RATCHET_MAX)
-                rat = RATCHET_MAX;
             int32_t whole = (int32_t)(grid_t(k + gate, unit, n, d) - at);       /* gate steps of the ratio grid */
             int32_t gated = (int32_t)((float)whole * duty * (float)gpct / 100.0f + 0.5f);
             if (!hits[lane])
@@ -452,7 +447,7 @@ void gen_tick(seqmod_state_t *s, uint8_t *mem, uint8_t *seq, uint8_t *clock, int
                 for (int j = 0; j < q.n; j++) {
                     int32_t end = gated > next ? gated : next, gl = j + 1 < q.n ? q.gate[j] : end - q.at[j];   /* the last one is held as the note would be */
                     if (j)
-                        later(s, seq, j & 1 ? (uint32_t)up : voice, chan, q.vel[j], base + at + q.at[j], gl);
+                        rep_put(s, seq, j & 1 ? (uint32_t)up : voice, chan, q.vel[j], base + at + q.at[j], gl);
                     else
                         ratchet_play(seq, clock, a3, a5, voice, chan, q.vel[0], base + at, gl < 1 ? 1 : gl);
                 }

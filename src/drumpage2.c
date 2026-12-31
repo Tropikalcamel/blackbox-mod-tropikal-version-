@@ -29,10 +29,12 @@
  * Notes are written as GEN's Bake writes them (genpage2.c bake: the app's list, the engine, one refresh).
  */
 #include <stdint.h>
+#include <stddef.h>
 
 #define STRIP_B2
 #include "strip.h"
 #include "drum.h"
+#include "mutui.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -633,6 +635,8 @@ static void dp_down(uint8_t *w, const int32_t *pt)
 {
     struct drum_page *pg = (struct drum_page *)(void *)w;
     int x = pt[0], y = pt[1];
+    if (rep_ui_shut((uint8_t *)pg - offsetof(struct drum_state, page) - DRUM_OFFSET))
+        return;                                          /* REP's pop-up open: a tap beside it only shuts it */
     if (pg->clr) {                                       /* a tap beside the CLR box only shuts it */
         pg->clr = 0;
         return;
@@ -915,6 +919,8 @@ int drum_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     return 1;
 }
 
+void gen_aside(uint8_t *mem, uint8_t *view);             /* genpage2.c */
+
 int drum_page_tick(uint8_t *mem, uint8_t *view)
 {
     struct drum_state *dr = (struct drum_state *)(mem + DRUM_OFFSET);
@@ -951,8 +957,11 @@ int drum_page_tick(uint8_t *mem, uint8_t *view)
         settle(pg);
         let_go(pg);
     }
-    if (want != pg->shown)
+    if (want != pg->shown) {
+        if (want)
+            gen_aside(mem, view);                        /* GEN left open: the header comes back before we look at what is up */
         show(pg, view, want);
+    }
     if (!want)
         return 0;
     if (pg->tap_ms && strip_now() - pg->tap_ms >= STRIP_TAP2_MS)

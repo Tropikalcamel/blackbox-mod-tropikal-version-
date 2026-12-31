@@ -440,6 +440,9 @@ void seqmod_ratchet_load(uint8_t *event, const void *element)
     int32_t v = 0;
     if (a && fw_parse_int(a, &v) == 0 && v >= 2)
         *(uint16_t *)(event + 0x14) = (uint16_t)(v > RATCHET_MAX ? RATCHET_MAX : v);
+    a = fw_find_attr(element, "repkind");            /* REP's timing and velocity (rep.h) */
+    if (a && fw_parse_int(a, &v) == 0 && REP_KIND_OK(v))
+        *(uint16_t *)(event + 0x14) |= (uint16_t)((uint32_t)v << 4);
     a = fw_find_attr(element, "mut");                /* MUT (mut.h): the raw halfword */
     if (a && fw_parse_int(a, &v) == 0 && MUT_VALID(v))
         *(uint16_t *)(event + MUT_FIELD) = (uint16_t)v;
@@ -447,7 +450,7 @@ void seqmod_ratchet_load(uint8_t *event, const void *element)
 
 /* MUT (mut.c): from seqmod_mut_thunk, at the note player's scale snap (bl 0x0806e960 @0x0805d2a4): frame = the
    player's sp (the note's event copy at + 0x30), pitch = what it snaps. Returns the pitch to snap. */
-int seqmod_mut_pitch(const uint8_t *frame, int pitch, const uint8_t *seq)
+int seqmod_mut_pitch(uint8_t *frame, int pitch, const uint8_t *seq)
 {
     return b2_live() ? gen_player_note(master_block(), seq, frame, pitch) : pitch;   /* PIT 3b: + the pad's tuning (genlive.c) */
 }
@@ -456,8 +459,8 @@ int seqmod_mut_pitch(const uint8_t *frame, int pitch, const uint8_t *seq)
    The set handler (case 0xb7) reads the cell's old mode at 0x0809febc: drum_mode_thunk comes here with the new value.
    Low word: the old mode, as stock asked; high word: the new one, Drum turned into PADS + the flag. PADS <-> Drum does
    not cross PADS, so the notes stay; KEYS / MIDI clear the flag. */
-const char *const drum_mode_names[5] = {(const char *)0x080ce5f0u, (const char *)0x080ce5f8u, (const char *)0x080cafc0u,
-                                        "DRUM", "EUCL"};      /* stock's PADS, KEYS, MIDI */
+const char *const drum_mode_names[6] = {(const char *)0x080ce5f0u, (const char *)0x080ce5f8u, (const char *)0x080cafc0u,
+                                        "DRUM", "EUCL", "MELO"};      /* stock's PADS, KEYS, MIDI */
 
 /* Euclid Pads (euclidpage.h) keeps at most EUC_MAX_SEQS sequences: a 17th is not entered (the mode stays as it was) */
 static int euc_full(const void *self)
@@ -466,7 +469,7 @@ static int euc_full(const void *self)
     for (unsigned r = 0; r < 4; r++)
         for (unsigned c = 0; c < 5; c++) {
             const uint8_t *st = (const uint8_t *)0x24020088u + 0x1c00u + r * 0x370u + c * 0xb0u;      /* a sequence's pattern A store: layer 0 */
-            n += st != self && fw_setting(st, P_DRUM) == 2;
+            n += st != self && fw_setting(st, P_DRUM) >= 2;
         }
     return n >= 16;
 }
@@ -483,13 +486,14 @@ void mode_list_populate(uint8_t *menu, const char *const *names, int n)
 
 uint64_t drum_mode_set(void *store, int param, int value)
 {
-    int old = fw_setting(store, param), flag = value == MODE_DRUM ? 1 : value == MODE_EUCLID ? 2 : 0;
-    if (flag == 2 && fw_setting(store, P_DRUM) != 2 && euc_full(store)) {
+    int old = fw_setting(store, param), was = fw_setting(store, P_DRUM);
+    int flag = value >= MODE_DRUM ? value - MODE_DRUM + 1 : 0;       /* 1 Drum, 2 Euclid Pads, 3 melodic Euclid */
+    if (flag >= 2 && was < 2 && euc_full(store)) {
         value = old;                                     /* refused: as it was */
-        flag = old ? 0 : fw_setting(store, P_DRUM);
+        flag = was;
     }
     fw_store_set(store, P_DRUM, flag);
-    return (uint64_t)(uint32_t)(value >= MODE_DRUM ? 0 : value) << 32 | (uint32_t)old;
+    return (uint64_t)(uint32_t)(value >= MODE_DRUM ? value == MODE_EUCMEL : value) << 32 | (uint32_t)old;
 }
 
 /* The piano roll header's mode button and its list (bl @0x0809986c): the mode to show. With bank 2 not
@@ -498,7 +502,7 @@ int drum_mode_get(const void *store, int param)
 {
     int mode = fw_setting(store, param);
     int flag = fw_setting(store, P_DRUM);
-    return !mode && flag ? MODE_DRUM + (flag > 1) : mode;
+    return flag && mode == (flag == 3) ? MODE_DRUM - 1 + flag : mode;       /* melodic Euclid sits on KEYS, the others on PADS */
 }
 
 /* Engine task, from seqmod_msg_thunk: a param message stock's sequence object does not handle. where = the pattern
@@ -520,7 +524,7 @@ void seqmod_msg(uint8_t *seq, unsigned param, int value, unsigned where)
         int i = where >> 8 ? -1 : seqmod_lane_in(state(), seq, value != 0);
         if (i < 0)
             return;
-        state()->last[i].drum = value == 1 || value == 2 ? (uint8_t)value : 0;   /* 1 = Drum, 2 = Euclid Pads (drum.c: drum_mode) */
+        state()->last[i].drum = value >= 1 && value <= 3 ? (uint8_t)value : 0;   /* 1 = Drum, 2 = Euclid Pads, 3 = melodic (drum.c: drum_mode) */
         uint8_t any = 0;
         for (i = 0; i < LANES; i++)
             any |= state()->last[i].drum;

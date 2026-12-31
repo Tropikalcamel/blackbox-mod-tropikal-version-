@@ -12,7 +12,7 @@
  *                   (radius pi r / pulses - 0.5, 1 .. 3), an empty pulse a 1 .. 3 px dim dot.
  *   y 158 .. 186    four cubes (x = 4 + 79 i, 74 wide): a colour bar on the left (white while that lane's pulse is a hit),
  *                   lane and pad name, hits / pulses; the picked one lit
- *   y 190 .. 239    two value rows: PULSES HITS ROTATE ACCENT / PROB LEVEL PAD NOTE; the four knobs edit the lit row
+ *   y 190 .. 239    two value rows: PULSES HITS ROTATE ACCENT / PROB LEVEL PAD NOTE (melodic: VELOCITY for ACCENT, MUT for LEVEL, OCT for PAD); the four knobs edit the lit row
  * The ticker is one marker a lane on its own ring (the overlay pass, over everything): a hit = a white disc of radius 5,
  * an empty pulse = a black ring of radius 3 with a white outline. Nothing is drawn while the transport stands.
  * Touch: a cube picks its lane, a value row lights. Knobs (through drum_page_knob): a detent changes a value by 1.
@@ -22,6 +22,7 @@
 #define STRIP_B2
 #include "strip.h"
 #include "euclidpage.h"
+#include "scales.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 
@@ -43,8 +44,13 @@ typedef void (*unbind_fn)(uint8_t *panel);
 #define fw_cell_param ((cell_param_fn)FN(0x08093e9c))
 #define fw_cell_name  ((name_fn)FN(0x0809ad74))
 #define fw_unbind     ((unbind_fn)FN(0x080ab034))
+#define fw_param_get  ((void (*)(uint8_t *, const void *, unsigned, uint32_t *))FN(0x08099504))
+#define SONG_TAG      0x080eaf38u
+#define SONG_ID       0x233
+#define P_KEYROOT     0x8a                       /* 0 = A */
 #define MSG_KNOB      0x32
 #define P_LAYER       0xc0                       /* the pattern being edited, A - D = 0 .. 3 */
+#define P_PLAY_PAD    0xb9
 #define COUNTS        400                        /* encoder counts a detent */
 #define APP           ((uint8_t *)0x24020088u)
 #define VIEW_SEQ      0xb494                     /* the shown sequence's id */
@@ -176,56 +182,27 @@ static void spot(int r, unsigned c, unsigned n, int *x, int *yd)
 
 static struct euc_state *block(uint8_t *mem) { return (struct euc_state *)(mem + EUC_OFFSET); }
 
-static void defaults(struct euc_seq *s, unsigned key)
-{
-    s->cell = EUC_FREE;                                  /* a reader of the table never sees it half made */
-    for (unsigned i = 0; i < EUC_LANES; i++) {
-        struct euc_lane *l = &s->lane[i];
-        l->pulses = 16; l->hits = 0; l->rot = 0; l->accent = 0; l->prob = 100; l->level = 100; l->note = 0;
-        l->pad_oct = (uint8_t)(3u << 4 | i);
-    }
-    s->k0 = 0;
-    s->mode = 1;
-    s->seed = (uint16_t)(0x5a5au + key * 0x9e3u);
-    __asm volatile("dmb" ::: "memory");
-    s->cell = (uint8_t)key;
-}
-
-static struct euc_seq *find(struct euc_state *st, unsigned key)
-{
-    for (unsigned i = 0; i < EUC_MAX_SEQS; i++)
-        if (st->seq[i].cell == key)
-            return &st->seq[i];
-    return 0;
-}
-
 static uint8_t *cell_of(unsigned id, unsigned layer)
 {
     struct ref ref = {0, (uint16_t)id, 0};
     return fw_cell(APP, &ref, layer);
 }
 
-static int still_euclid(unsigned key)                                   /* the entry's sequence (key mod 20 = row x 5 + column) is in Euclid Pads */
+/* an entry goes over to the other Euclid: the rings stay (pulses, hits, rotate, prob), what the modes read differently starts anew */
+static void turn_over(struct euc_seq *s, int mel, int slices)
 {
-    unsigned seq = key % 20u;
-    return fw_cell_param(cell_of((seq / 5u << 4 | seq % 5u) | 0x100u, 0), P_DRUM) == EUC_FLAG;
-}
-
-static struct euc_seq *alloc(struct euc_state *st, unsigned key)         /* a new entry (the defaults); 0 = all 16 places taken */
-{
-    for (int pass = 0; pass < 2; pass++) {
-        for (unsigned i = 0; i < EUC_MAX_SEQS; i++)
-            if (st->seq[i].cell == EUC_FREE) {
-                st->pend[i] = EUC_NONE;
-                st->want[i] = 0;
-                defaults(&st->seq[i], key);
-                return &st->seq[i];
-            }
-        for (unsigned i = 0; i < EUC_MAX_SEQS; i++)                     /* full: the ones that left Euclid go back */
-            if (!still_euclid(st->seq[i].cell))
-                st->seq[i].cell = EUC_FREE;
+    s->mode = 0;                                         /* the player leaves it alone meanwhile */
+    __asm volatile("dmb" ::: "memory");
+    for (unsigned i = 0; i < EUC_LANES; i++) {
+        struct euc_lane *l = &s->lane[i];
+        l->accent = 0;
+        l->level = 100;
+        l->note = mel ? (uint8_t)(slices ? i : 2u * i)   /* a Slicer: slices 1 .. 4, from C2; else root, third, fifth, seventh */
+                : euc_slices(i) ? EUC_SLICE1 : 0u;       /* Pads: slice 1 on a Slicer, else the pad's own note */
+        l->pad_oct = (uint8_t)(3u << 4 | (mel ? 0u : i));
     }
-    return 0;
+    __asm volatile("dmb" ::: "memory");
+    s->mode = mel ? EUC_MODE_MEL : EUC_MODE_PADS;
 }
 
 static unsigned pad_of(const struct euc_lane *l) { return l->pad_oct & 15u; }
@@ -234,10 +211,49 @@ static unsigned pad_id(unsigned pad) { return pad >> 2 << 4 | (pad & 3); }      
 /* ---- the values ---- */
 
 enum { F_PULSES, F_HITS, F_ROT, F_ACCENT, F_PROB, F_LEVEL, F_PAD, F_NOTE };
-static const char *const labels[8] = {"PULSES", "HITS", "ROTATE", "ACCENT", "PROB", "LEVEL", "PAD", "NOTE"};
+static const char *const labels[2][8] = {{"PULSES", "HITS", "ROTATE", "ACCENT", "PROB", "LEVEL", "PAD", "NOTE"},
+                                         {"PULSES", "HITS", "ROTATE", "VELOCITY", "PROB", "MUT", "OCT", "NOTE"}};
+enum { F_VEL = F_ACCENT, F_MUT = F_LEVEL, F_OCT = F_PAD };       /* melodic: the same places */
+static const char *const note_names[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
-static int get(const struct euc_lane *l, unsigned f)
+/* the Keys scale, as the unit has it: scales2.c's table in the same block once it is built, else stock's 24 */
+static const uint8_t *scale_of(const struct euc_page *pg)
 {
+    const struct scales *t = (const struct scales *)((const uint8_t *)pg - EUC_PG_OFFSET + SCALES_OFFSET);
+    int big = t->magic == SCALES_MAGIC;
+    return (big ? t->e[0] : SCALE_STOCK) + (pg->kmode < (big ? SCALE_SLOTS : SCALE_STOCK_SLOTS) ? pg->kmode : 0) * SCALE_BYTES;
+}
+static int oct_of(const struct euc_lane *l) { return (int)(l->pad_oct >> 4 & 7u) - 3; }
+static int pitch_of(const struct euc_page *pg, const struct euc_lane *l)
+{
+    const uint8_t *e = scale_of(pg);
+    return euc_pitch(e + 1, e[SCALE_COUNT], pg->kroot, l->note, oct_of(l));
+}
+
+static unsigned song(unsigned param)                     /* a project setting, as pianofold2.c */
+{
+    struct ref ref = {SONG_TAG, SONG_ID, 0};
+    uint32_t v = 0;
+    fw_param_get(APP, &ref, param, &v);
+    return v;
+}
+
+/* the slices of the pad a lane plays, 0 = not a Slicer; the slice it plays, 1 .. (0 = the pad's own, Euclid Pads only) */
+static int slices_of(const struct euc_page *pg, const struct euc_lane *l) { return pg->mel ? pg->slices : euc_slices(pad_of(l)); }
+static int slice_of(const struct euc_page *pg, const struct euc_lane *l, int slices)
+{
+    int v = pg->mel ? l->note + 1 : l->note ? l->note - EUC_SLICE1 + 1 : 0;
+    return v > slices ? slices : v < 0 ? 0 : v;
+}
+
+static int get(const struct euc_lane *l, unsigned f, int mel)
+{
+    if (mel && f == F_VEL)
+        return l->level;
+    if (mel && f == F_MUT)
+        return l->accent;
+    if (mel && f == F_OCT)
+        return oct_of(l);
     switch (f) {
     case F_PULSES: return l->pulses;
     case F_HITS:   return l->hits;
@@ -253,10 +269,23 @@ static int get(const struct euc_lane *l, unsigned f)
 static int clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 /* a value n detents on; what depends on it is clamped when it drops */
-static void edit(struct euc_lane *l, unsigned f, int n)
+static void edit(const struct euc_page *pg, struct euc_lane *l, unsigned f, int n)
 {
-    int v = get(l, f) + n;
-    switch (f) {
+    int mel = pg->mel, v = get(l, f, mel) + n, slices = slices_of(pg, l);
+    if (slices && f == F_NOTE) {                         /* a Slicer: slice 1 (C2) .. the last one; Pads: under it the pad's own */
+        v = clamp(slice_of(pg, l, slices) + n, mel ? 1 : 0, slices);
+        l->note = (uint8_t)(mel ? v - 1 : v ? v + EUC_SLICE1 - 1 : 0);
+    } else if (slices && mel && f == F_OCT) {
+        return;                                          /* no octaves in slices */
+    } else if (mel && f == F_VEL)
+        l->level = (uint8_t)clamp(v, 1, 127);
+    else if (mel && f == F_MUT)
+        l->accent = (uint8_t)clamp(v, 0, 100);
+    else if (mel && f == F_OCT)
+        l->pad_oct = (uint8_t)((l->pad_oct & 15u) | (unsigned)(clamp(v, -3, 3) + 3) << 4);
+    else if (mel && f == F_NOTE)
+        l->note = (uint8_t)clamp(v, 0, EUC_MAX_DEGREE);
+    else switch (f) {
     case F_PULSES:
         l->pulses = (uint8_t)clamp(v, 1, EUC_MAX_PULSES);
         break;
@@ -277,6 +306,8 @@ static void edit(struct euc_lane *l, unsigned f, int n)
         break;
     case F_PAD:
         l->pad_oct = (uint8_t)((l->pad_oct & 0xf0u) | (unsigned)(clamp(v, 1, 16) - 1));
+        if (!slices != !slices_of(pg, l))                /* on to a Slicer: its slice 1; off it: the pad's own note */
+            l->note = slices ? 0u : EUC_SLICE1;
         break;
     default:
         l->note = (uint8_t)clamp(v, 0, 127);
@@ -286,7 +317,7 @@ static void edit(struct euc_lane *l, unsigned f, int n)
         l->hits = l->pulses;
     if (l->rot >= l->pulses)
         l->rot = (uint8_t)(l->pulses - 1);
-    if (l->accent > l->hits)
+    if (!mel && l->accent > l->hits)
         l->accent = l->hits;
 }
 
@@ -298,10 +329,10 @@ static uint32_t mix(uint32_t h, uint32_t v)
 
 static uint32_t look(const struct euc_page *pg, const struct euc_seq *s)
 {
-    uint32_t h = mix(mix(0, pg->lane), pg->row | (uint32_t)pg->msg << 8);
+    uint32_t h = mix(mix(pg->mel | (uint32_t)pg->kmode << 8 | (uint32_t)pg->kroot << 16, pg->lane), pg->row | (uint32_t)pg->msg << 8);
     for (unsigned i = 0; i < EUC_LANES; i++)
         for (unsigned f = 0; f < 8; f++)
-            h = mix(h, (uint32_t)get(&s->lane[i], f));
+            h = mix(h, (uint32_t)get(&s->lane[i], f, pg->mel) | (uint32_t)(f ? 0 : slices_of(pg, &s->lane[i])) << 16);
     return h;
 }
 
@@ -357,7 +388,18 @@ static void draw(struct euc_page *pg, const struct euc_seq *s, void *cv)
         rect(x, 158, 5, 29, lane_colour[i], cv);
         char *p = num(t, i + 1u);
         *p++ = ' ';
-        pad_name(p, pad_of(l));
+        int slices = slices_of(pg, l);
+        if (pg->mel && slices) {
+            num(put(p, "SL "), (unsigned)slice_of(pg, l, slices));
+        } else if (pg->mel) {                                     /* all on the Play Pad: the note instead of the pad's name */
+            int pitch = pitch_of(pg, l), oct = pitch / 12 - 1;
+            p = put(p, note_names[pitch % 12]);
+            if (oct < 0)
+                *p++ = '-';
+            num(p, (unsigned)(oct < 0 ? -oct : oct));
+        } else {
+            pad_name(p, pad_of(l));
+        }
         small(t, x + 8, 162, C_TEXT, cv);
         p = num(t, l->hits);
         *p++ = '/';
@@ -372,11 +414,22 @@ static void draw(struct euc_page *pg, const struct euc_seq *s, void *cv)
         for (unsigned k = 0; k < 4; k++) {
             unsigned f = row * 4u + k;
             int cx = 40 + 80 * (int)k;
-            small(labels[f], cx - len(labels[f]) * 3, y, lit ? C_ORANGE : C_DIM, cv);
-            if (f == F_NOTE && !l->note)
+            int slices = slices_of(pg, l);
+            const char *label = slices && f == F_NOTE ? "SLICE" : labels[pg->mel][f];
+            small(label, cx - len(label) * 3, y, lit ? C_ORANGE : C_DIM, cv);
+            int v = get(l, f, pg->mel);
+            if (slices && f == F_NOTE && slice_of(pg, l, slices))
+                num(t, (unsigned)slice_of(pg, l, slices));
+            else if (slices && pg->mel && f == F_OCT)
+                put(t, "-");
+            else if (pg->mel && f == F_NOTE)
+                put(t, note_names[pitch_of(pg, l) % 12]);
+            else if (f == F_NOTE && !v)
                 put(t, "PAD");
+            else if (pg->mel && f == F_OCT && v)
+                num(put(t, v < 0 ? "-" : "+"), (unsigned)(v < 0 ? -v : v));
             else
-                num(t, (unsigned)get(l, f));
+                num(t, (unsigned)v);
             if (lit && pg->msg)
                 continue;
             big(t, cx - len(t) * 6, y + 8, lit ? C_TEXT : C_DIM, cv);
@@ -393,7 +446,8 @@ static void draw_now(const struct euc_page *pg, const struct euc_seq *s, void *c
         return;                                          /* stopped, or one of stock's lists or the "..." menu is over us */
     for (unsigned lane = 0; lane < EUC_LANES; lane++) {
         const struct euc_lane *l = &s->lane[lane];
-        int n = l->pulses, c = (int)(((pg->k - s->k0) % n + n) % n), x, y;
+        int n = l->pulses, x, y;
+        int c = (int)((euc_pos(l, pg->k, s->k0, pg->dir, (uint32_t)s->seed + lane) % n + n) % n);
         spot(radius(pg, lane), (unsigned)c, (unsigned)n, &x, &y);
         int hit = euc_hit(l, c) != 0;
         if (hit && pg->fired_k == pg->k && !(pg->fired >> lane & 1))
@@ -501,7 +555,7 @@ void euclid_page_reset(uint8_t *mem)
     if (st->magic != EUC_MAGIC || !pg->shown)
         return;
     pg->reset++;
-    struct euc_seq *s = find(st, pg->key);
+    struct euc_seq *s = euc_find(st, pg->key);
     if (s && pg->run)
         st->want[s - st->seq] = 1;                       /* playing: at the next bar (the player) */
     else if (s)
@@ -528,50 +582,42 @@ int euclid_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     int acc = pg->acc[k] + *(const int32_t *)(const void *)(msg + 8), n = acc / COUNTS;
     pg->acc[k] = (int16_t)(acc - n * COUNTS);
     if (n) {
-        struct euc_seq *s = pg->seq < EUC_MAX_SEQS && st->seq[pg->seq].cell == pg->key ? &st->seq[pg->seq] : find(st, pg->key);
+        struct euc_seq *s = pg->seq < EUC_MAX_SEQS && st->seq[pg->seq].cell == pg->key ? &st->seq[pg->seq] : euc_find(st, pg->key);
         if (!s)
-            s = alloc(st, pg->key);
+            s = euc_alloc(st, pg->key);
+        if (s && s->mode != (pg->mel ? EUC_MODE_MEL : EUC_MODE_PADS))
+            turn_over(s, pg->mel, pg->slices);                       /* new: the defaults are Euclid Pads' */
         if (!s) {                                        /* a pattern without an entry and no place left: nothing changes */
             pg->msg = 1;
             pg->msg_until = strip_now() + 1500u;
         } else {
             pg->seq = (uint8_t)(s - st->seq);
-            edit(&s->lane[pg->lane], pg->row * 4u + k, n);
+            edit(pg, &s->lane[pg->lane], pg->row * 4u + k, n);
         }
         pg->sum = 0;
     }
     return 1;
 }
 
+void gen_aside(uint8_t *mem, uint8_t *view);             /* genpage2.c */
+
 int euclid_page_tick(uint8_t *mem, uint8_t *view)
 {
     struct euc_state *st = block(mem);
     struct euc_page *pg = euc_pg(st);
     unsigned id = view[VIEW_SEQ], layer = 0;
-    int want = 0;
+    int want = 0, mel = 0;
     if (id >> 4 <= 3 && (id & 0xf) <= 4) {
         const uint8_t *a = cell_of(id | 0x100u, 0);
-        want = !fw_cell_param(a, P_MODE) && fw_cell_param(a, P_DRUM) == EUC_FLAG;
+        int mode = fw_cell_param(a, P_MODE), flag = fw_cell_param(a, P_DRUM);
+        mel = mode == 1 && flag == EUC_FLAG_MEL;
+        want = mel || (!mode && flag == EUC_FLAG);
         layer = (unsigned)fw_cell_param(a, P_LAYER) & 3u;
     }
     if (!want && (st->magic != EUC_MAGIC || !pg->shown))
         return 0;
-    if (st->magic != EUC_MAGIC) {                        /* the first Euclid sequence since the start */
-        for (uint32_t *p = &st->_r; p < (uint32_t *)(void *)(st + 1); p++)
-            *(volatile uint32_t *)p = 0;                 /* volatile: no memset (the cave's) */
-        for (uint32_t *p = (uint32_t *)(void *)pg; p < (uint32_t *)(void *)(pg + 1); p++)
-            *(volatile uint32_t *)p = 0;                 /* the page lives apart from the table now */
-        for (unsigned i = 0; i < EUC_MAX_SEQS; i++) {
-            st->seq[i].cell = EUC_FREE;
-            st->pend[i] = EUC_NONE;
-        }
-        pg->seq = EUC_FREE;
-        pg->fired_k = -1;                           /* no pulse has sounded yet */
-        defaults(&pg->blank, 0);                    /* what a pattern without an entry shows (never in the table) */
-        pg->blank.cell = EUC_FREE;
-        __asm volatile("dmb" ::: "memory");
-        st->magic = EUC_MAGIC;
-    }
+    if (st->magic != EUC_MAGIC)                          /* the first Euclid sequence since the start (or a load came first) */
+        euc_start(st);
     if (pg->view != view) {
         uint8_t *me = (uint8_t *)pg->widget;
         fw_widget(me);
@@ -588,22 +634,37 @@ int euclid_page_tick(uint8_t *mem, uint8_t *view)
     /* a sequence that left Euclid gives its entry back, one a frame */
     pg->scan = (uint8_t)((pg->scan + 1u) % EUC_MAX_SEQS);
     unsigned c = st->seq[pg->scan].cell;
-    if (c != EUC_FREE && !still_euclid(c))
+    if (c != EUC_FREE && !euc_still(c))
         st->seq[pg->scan].cell = EUC_FREE;
     if (!want && !pg->shown)
         return 0;
     unsigned key = EUC_KEY(layer, id >> 4, id & 0xfu);
-    struct euc_seq *s = want ? find(st, key) : 0;
+    struct euc_seq *s = want ? euc_find(st, key) : 0;
     if (want && !pg->shown) {                            /* mode entry: this pattern gets its place (if one is left) */
         if (!s)
-            s = alloc(st, key);
+            s = euc_alloc(st, key);
         if (!s) {
             pg->msg = 1;
             pg->msg_until = strip_now() + 1500u;
         }
     }
-    if (want != pg->shown)
+    if (want) {
+        pg->slices = mel ? (uint8_t)euc_slices((unsigned)fw_cell_param(cell_of(id | 0x100u, 0), P_PLAY_PAD) & 15u) : 0u;
+        if (pg->blank.mode != (mel ? EUC_MODE_MEL : EUC_MODE_PADS))
+            turn_over(&pg->blank, mel, pg->slices);
+        pg->mel = (uint8_t)mel;
+        if (mel) {
+            pg->kmode = (uint8_t)song(P_KEYS_SCALE);
+            pg->kroot = (uint8_t)((song(P_KEYROOT) + 9u) % 12u);
+        }
+    }
+    if (s && s->mode != (mel ? EUC_MODE_MEL : EUC_MODE_PADS))
+        turn_over(s, mel, pg->slices);
+    if (want != pg->shown) {
+        if (want)
+            gen_aside(mem, view);                        /* GEN left open: the header comes back before we look at what is up */
         show(pg, view, want);
+    }
     if (!want)
         return 0;
     {

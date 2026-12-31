@@ -1,0 +1,15 @@
+FEU 1g (2026-12-31), on top of FEU 1f. Source: BBox-seq-eucmel, uncommitted.
+
+Fixed
+- The Euclid rings (Pads and Melodic) are saved in the project and come back on load. A project saved with FEU 1f or older has no rings in it: set them once and save again.
+- REP on the Event bar is drawn once, and nothing shows through its pop-up.
+- REP on a Drum sequence: the readout and the pop-up (Triplet, Dotted, Bounce / Fade, Rise) are there.
+
+Check on the unit
+1. Boot, Tools shows FEU 1g, bank 2 on. (The noise on Out 1 reported on FEU 1f came from an effect, not from the firmware.)
+2. Euclid Pads and Euclid Melodic: change the rings, save, load another project, load this one again.
+3. Drum: Event on, a step with a note, tap REP, pick Triplet and Fade, play.
+4. REP on Keys and Pads while playing: no double text.
+5. From FEU 1f, if not checked yet: GEN Grid 20 / 60 / 90 with Drive up, Dyn 75, roles Perc and Glitch, CPU on Tools with Glitch at Independence 100.
+
+Not done: copying a sequence or pattern does not copy its rings. At most 16 patterns can have rings.

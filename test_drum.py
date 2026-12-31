@@ -267,6 +267,13 @@ run(240, 128)
 hits = [struct.unpack("<IIqiHH", bytes(e.uc.mem_read(HITS_USED + 8 + 24 * i, 24))) for i in range(4)]
 check("REP 4: the hit and 3 more, 60 ticks apart, gate 240 x 0.5 / 4 = 30, on the pad", len(played) == 1
       and [(h[2], h[3], h[4]) for h in hits if h[0]] == [(60 * j, 30, 0x100) for j in (1, 2, 3)], hits)
+for f, name, want in ((0x14, "Triplet 4: 6 hits, 40 apart", [40, 80, 120, 160, 200]), (0x28, "Dotted 8: 6 hits, 45 apart", [45, 90, 135, 180, 225])):
+    build([(0, 0, 240, 100, 0, f)], duty=0.5)
+    lanes([(0, 16)])
+    e.uc.mem_write(HITS_USED, bytes(8 + 24 * 32))
+    run(240, 128)
+    got = [struct.unpack("<IIqiHH", bytes(e.uc.mem_read(HITS_USED + 8 + 24 * i, 24))) for i in range(12)]
+    check(f"REP on a drum lane, {name}", len(played) == 1 and [h[2] for h in got if h[0]] == want, got)
 for cond, name, want in ((101, "2:2", [1, 3, 5]), (102, "1:3", [0, 3]), (100, "1:2", [0, 2, 4]), (134, "8:8", [])):
     build([(0, 0, 240, 100, 0, 0, cond)])
     lanes([(0, 5)])

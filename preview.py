@@ -369,11 +369,30 @@ if __name__ == "__main__":
             ticker(21, 2)
             frame(30110)
             shot(f"preview/euclid-a-lane4-{tag}.png", theme, passes=True)
+            if os.environ.get("AFTER_GEN"):                       # a sequence left on GEN, then this one by the SEQS page (FEU 1d)
+                SEQP[0xB7], SEQP[0x17A] = 1, 0
+                refresh()
+                frame(31000)
+                g["tap"](0x27, 31010)
+                g["tap"](0x28, 31020)
+                frame(31030)
+                SEQP[0xB7], SEQP[0x17A] = 0, 2
+                refresh()
+                frame(33000)
+                frame(33040)
+                shot(f"preview/euclid-h-after-gen-{tag}.png", theme, passes=True)
+                sys.exit(0)
             e.uc.mem_write(PGE + 0x41, bytes([0]))                # lane 1 picked
             frame(30120)
             ticker(21, 3)
             frame(30130)
             shot(f"preview/euclid-b-lane1-{tag}.png", theme, passes=True)
+            for d, nm in ((0, "fwd"), (1, "rev"), (2, "ping"), (3, "rand")):    # Direction: the same moment, each way
+                e.uc.mem_write(PGE + 0x51, bytes([d]))
+                ticker(21, 10 + d)
+                frame(30132 + d)
+                shot(f"preview/euclid-g-dir-{nm}-{tag}.png", theme, passes=True)
+            e.uc.mem_write(PGE + 0x51, bytes([0]))
             lanes([A[0], A[1], A[2], (100, 37, 0)])
             e.uc.mem_write(PGE + 0x41, bytes([3]))
             ticker(21, 4)
@@ -384,6 +403,45 @@ if __name__ == "__main__":
             e.uc.mem_write(PGE + 0x42, bytes([1]))                # the second value row lit
             frame(30160)
             shot(f"preview/euclid-d-row2-{tag}.png", theme, passes=True)
+            SEQP[0xB7], SEQP[0x17A] = 1, 3                        # melodic: KEYS + P_DRUM = 3
+            refresh()
+            old_get = e.stubs.get(0x08099504)                      # the Keys scale: stock's slot 1 = Major, root D (0 = A)
+            def song_get():
+                e.w32(e.arg(3), {0x89: 1, 0x8A: 5}.get(e.arg(2), 0))
+                e.ret(1)
+            e.stub(0x08099504); e.stubs[0x08099504] = song_get
+            e.uc.mem_write(0x24015A38 + 0x1C, bytes([2, 0, 2, 4, 5, 7, 9, 11]) + bytes(8) + struct.pack("<I", 7) + b"MAJ\0")   # slot 1: Major
+            frame(30170)                                          # the entry turns over: its own defaults
+            lanes_m = [(16, 5, 0, 0, 100, 96, 0, 0x20), (12, 5, 2, 0, 100, 100, 2, 0x30), (7, 3, 0, 25, 80, 88, 4, 0x30), (32, 13, 4, 0, 100, 70, 6, 0x40)]
+            for i, l_ in enumerate(lanes_m):
+                e.uc.mem_write(EB + 8 + 8 * i, bytes(l_))
+            e.uc.mem_write(PGE + 0x41, bytes([2, 0]))             # lane 3 picked, the first row
+            ticker(21, 30)
+            frame(30172)
+            ticker(21, 31)
+            frame(30174)
+            shot(f"preview/euclid-m1-{tag}.png", theme, passes=True)
+            e.uc.mem_write(PGE + 0x42, bytes([1]))
+            frame(30176)
+            shot(f"preview/euclid-m2-{tag}.png", theme, passes=True)
+            st6 = 0x24020088 + 0x1840 + 0xF0 + 0x30                # a Slicer with 16 slices on the Play Pad: SLICE, not the scale's notes
+            old_set = e.stubs[0x08093E9C]
+            e.stubs[0x08093E9C] = lambda: e.ret({0x8B: 2, 0xB9: 5}[e.arg(1)]) if e.arg(1) in (0x8B, 0xB9) else old_set()
+            n_was = e.r32(st6 + 0x2C)
+            e.w32(st6 + 0x2C, 16)
+            frame(30177)
+            frame(30178)
+            shot(f"preview/euclid-m4-slicer-{tag}.png", theme, passes=True)
+            e.stubs[0x08093E9C] = old_set
+            e.w32(st6 + 0x2C, n_was)
+            frame(30179)
+            g["tap"](0xE6, 30180)                                 # the mode list: six rows, MELODIC marked
+            frame(30182)
+            shot(f"preview/euclid-m3-modelist-{tag}.png", theme)
+            g["tap"](0xE6, 30190)
+            SEQP[0xB7], SEQP[0x17A] = 0, 2
+            refresh()
+            frame(30195)
             g["tap"](0x27, 30200)                                 # "...": RESET, FOLLOW, AUTO
             frame(30210)
             shot(f"preview/euclid-e-menu-{tag}.png", theme, passes=True)
@@ -413,6 +471,21 @@ if __name__ == "__main__":
         g["tap"](0xCC, 30710)                                 # Event: stock's button, stock's bar
         frame(30720)
         shot(f"preview/drum-7-event-{tag}.png", theme)
+        if os.environ.get("REP"):                             # REP's readout and pop-up on the Drum page (repui2.c)
+            for i in range(0, 0x18 * len(ev), 0x18):
+                if e.r16(PL + i + 2) == 0x100 and e.r32(PL + i + 4) == 4 * 240:
+                    e.uc.mem_write(PL + i + 0x14, struct.pack("<H", 0x54))   # 4, Triplet, Fade
+            frame(30722)
+            frame(30724)
+            shot(f"preview/drum-rep-{tag}.png", theme, passes=True)
+            e.uc.mem_write(0x2407B800, struct.pack("<iii", 100, 8, 0))
+            e.call(0x080AEB5E, VIEW, 0x2407B800, 0x2407B808, count=50_000_000)      # stock's hit test
+            w = e.r32(0x2407B808) & 0xFFFFFFFF
+            e.call(e.r32((e.r32(w) & 0xFFFFFFFF) + 16) & ~1, w, 0x2407B800, count=50_000_000)
+            frame(30726)
+            frame(30728)
+            shot(f"preview/drum-rep-pop-{tag}.png", theme, passes=True)
+            sys.exit(0)
         e.uc.mem_write(PG0 + 13 * 4 + 12 + 64 + 8 + 1, bytes([0, 0, 5]))     # step 6: empty
         frame(30730)
         shot(f"preview/drum-8-event-empty-{tag}.png", theme)
@@ -678,6 +751,18 @@ if __name__ == "__main__":
             sys.exit(0)
         tap(170, 8)
         shot(f"preview/mut-3-set-{tag}.png", theme)
+        # REP's pop-up (repui2.c): a tap on REP, then on its cells
+        shot(f"preview/rep-0-shut-{tag}.png", theme)
+        tap(100, 8)
+        shot(f"preview/rep-1-open-{tag}.png", theme)
+        tap(130, 155), tap(160, 120)
+        shot(f"preview/rep-2-triplet-fade-{tag}.png", theme)
+        tap(190, 155), tap(250, 120), knob(2, 4)
+        shot(f"preview/rep-3-dotted-8-rise-{tag}.png", theme)
+        tap(260, 155), tap(60, 120)
+        shot(f"preview/rep-4-bounce-8-{tag}.png", theme)
+        tap(100, 8)
+        shot(f"preview/rep-5-shut-again-{tag}.png", theme)
         tap(170, 8)
         knob(3, -15)
         knob(2, 12)

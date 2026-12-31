@@ -239,7 +239,8 @@ static int melodic(const struct follow_block *f, int cell)
 int guide_note(uint8_t *mem, seqmod_state_t *sm, const uint8_t *seq, int64_t t, int pitch)
 {
     struct follow_block *f = follow_get(mem);
-    if (!f || !sm || !seq || pitch < 0 || pitch > 127 || (seq[SEQ_NOT_MIDI] && !seq[SEQ_KEYS]) || drum_is(sm, seq))
+    if (!f || !sm || !seq || pitch < 0 || pitch > 127 || (seq[SEQ_NOT_MIDI] && !seq[SEQ_KEYS]) ||
+        (drum_is(sm, seq) && !drum_melodic(sm, seq)))
         return pitch;                                  /* PADS mode: the pad's own note, nothing to move */
     uint32_t code = *(const uint32_t *)(const void *)(seq + SEQ_CODE), row = code >> 8 & 0xfu, col = code & 0xfu;
     unsigned k = seqmod_slot_of(seq);

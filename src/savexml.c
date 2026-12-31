@@ -34,6 +34,7 @@ uint8_t *master_block(void); /* master.c */
 int b2_live(void);           /* cpu.c */
 #include "gen.h"
 #include "mut.h"
+#include "rep.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -345,8 +346,12 @@ static void sequence(void *prn, uint8_t *seq, int row, int column, int layer, in
                 attr_int(prn, S_VELOCITY, ev.velocity);
             if (ev.cond)
                 attr_int(prn, S_COND, ev.cond);
-            if (ev.value2_lo >= 2 && ev.value2_lo <= 8)   /* ratchets (ratchet.c): stock ignores the attribute */
-                attr_int(prn, "ratchet", ev.value2_lo);
+            if (ev.value2_lo < (REP_RISE + 1u) << 6 && (ev.value2_lo & 15u) <= REP_MAX) {   /* REP (rep.h), if it is one: stock ignores both */
+                if ((ev.value2_lo & 15u) > 1)
+                    attr_int(prn, "ratchet", ev.value2_lo & 15);
+                if (ev.value2_lo & REP_KIND_MASK)
+                    attr_int(prn, "repkind", ev.value2_lo >> 4);
+            }
             if (MUT_VALID(ev.silayer))                     /* MUT (mut.h): stock ignores the attribute */
                 attr_int(prn, "mut", ev.silayer);
             break;

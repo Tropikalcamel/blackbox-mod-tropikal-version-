@@ -431,6 +431,78 @@ v2 = find()
 check("the PLAY knob changes its chance", v2[4] == 90, v2)
 knob(2, 3)
 check("the REP knob: 4 repeats", find()[3] == 4, find())
+
+# ---- REP's readout and pop-up over the Drum page's own Event bar (Roi, 2026-12-31: it was not there) ----
+UI = MEM + 0x56800 + 0x3F110 + 0x2C00 - 0xC0       # mutui.h struct mut_ui
+BAR, POP = UI + 0x48, UI + 0x7C
+popped = lambda: e.r8(POP + 0x30) == 0
+
+
+def target(x, y):
+    """the widget a touch reaches: stock's own hit test"""
+    e.uc.mem_write(PT, struct.pack("<iii", x, y, 0))
+    r.call(0x080AEB5E, V, PT, PT + 8)
+    return e.r32(PT + 8) & 0xFFFFFFFF
+
+
+def tap(x, y):
+    w = target(x, y)
+    e.uc.mem_write(PT, struct.pack("<ii", x, y))
+    r.call(e.r32((e.r32(w) & 0xFFFFFFFF) + 16) & ~1, w, PT)
+    r.call(e.r32((e.r32(w) & 0xFFFFFFFF) + 24) & ~1, w, PT)
+    to_app()
+    tick()
+    tick()
+
+
+tick()
+others = lambda: [n for n in notes() if n[:2] != (4, 0)]
+rest = others()
+check("Drum, Event on, a step with a note: REP's readout is up and takes the tap", target(100, 8) == BAR, hex(target(100, 8)))
+tap(100, 8)
+check("a tap on it opens the pop-up", popped() and target(160, 100) == POP)
+eng.clear()
+tap(130, 160)
+check("Triplet: written to this step's note, the engine told, the others as they were",
+      find()[3] == 0x14 and any(x[0] == "add" for x in eng) and others() == rest, (hex(find()[3]), eng))
+tap(160, 125)
+check("Fade too, the pop-up stays", find()[3] == 0x54 and popped(), hex(find()[3]))
+knob(2, 1)
+check("the REP knob turns the count and keeps Triplet and Fade", find()[3] == 0x55 and popped(), hex(find()[3]))
+knob(2, -1)
+before, sel = notes(), e.r8(LANE + 2)
+tap(20 + 40 * 2, 42)
+check("a tap beside it (a pad's thumbnail) only shuts it: no note, lane or step changes", not popped() and notes() == before and (e.r8(LANE), e.r8(LANE + 2)) == (0, sel),
+      (notes(), e.r8(LANE), e.r8(LANE + 2)))
+tap(100, 8)
+tap(100, 8)
+check("REP again shuts it", not popped())
+tap(100, 8)
+step(4)                                            # beside: shut; then an empty step
+step(6)
+check("an empty step: no readout, no pop-up", not popped() and e.r8(BAR + 0x30) == 1)
+step(4)
+check("back on the note: the readout, not the pop-up", not popped() and e.r8(BAR + 0x30) == 0 and find()[3] == 0x54)
+tap(100, 8)
+button(0xCC)
+tick()
+check("Event off with it open: gone", not popped() and e.r8(BAR + 0x30) == 1)
+button(0xCC)
+tick()
+tick()
+check("Event on again: the readout only", not popped() and e.r8(BAR + 0x30) == 0)
+tap(100, 8)
+set_mode(0)
+refresh()
+tick()
+tick()
+check("KEYS / PADS picked with it open: the pop-up is gone", not popped())
+set_mode(3)
+refresh()
+tick()
+tick()
+step(4)
+check("DRUM again: no pop-up by itself", not popped() and find()[3] == 0x54)
 button(0xCC)
 tick()
 

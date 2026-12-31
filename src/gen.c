@@ -169,6 +169,7 @@ void gen_drop(uint8_t *mem, const void *seq)
         pset_clear(mem, gen_cell_index(seq));
     }
     follow_drop(mem, seq);                               /* the Follow settings (follow.c) go with the cell, GEN data or not */
+    euc_drop(mem, seq);                                  /* and its Euclid rings */
 }
 
 /* ---- save ---- */
@@ -231,6 +232,7 @@ void gen_save(uint8_t *mem, void *prn, const void *seq)
 {
     save_gen(mem, prn, seq);
     follow_save(mem, prn, seq);
+    euc_save(mem, prn, seq);                             /* the Euclid rings (euclidtab.c), if the pattern has any */
 }
 
 /* ---- load ---- */
@@ -290,4 +292,5 @@ void gen_load(uint8_t *mem, const void *seq, const void *element)
 {
     load_gen(mem, seq, element);
     follow_load(mem, seq, element);
+    euc_load(mem, seq, element);
 }

@@ -86,6 +86,17 @@ check("Drum is not limited", state(r17, c17) == (0, 1))
 g["switch"](r17, c17, 0)
 g["switch"](*cells[5], 0)
 g["switch"](r17, c17, EUCLID)
+g["switch"](*cells[6], 5)
+check("Euclid Pads -> melodic while all 16 are taken: it keeps its place", state(*cells[6]) == (1, 3) and shown(*cells[6]) == 5, (state(*cells[6]), shown(*cells[6])))
+g["switch"](*cells[18], 5)
+check("melodic is counted too: a 17th is refused", state(*cells[18]) == (0, 0), state(*cells[18]))
+g["switch"](*cells[6], 1)
+check("melodic -> KEYS: the flag goes", state(*cells[6]) == (1, 0) and shown(*cells[6]) == 1, state(*cells[6]))
+g["switch"](*cells[6], 5)
+check("KEYS -> melodic", state(*cells[6]) == (1, 3) and shown(*cells[6]) == 5, state(*cells[6]))
+g["switch"](*cells[6], 2)
+check("melodic -> MIDI: the flag goes", state(*cells[6]) == (2, 0), state(*cells[6]))
+g["switch"](*cells[6], EUCLID)
 check("one leaves, the 17th enters", state(*cells[5]) == (0, 0) and state(r17, c17) == (0, 2), (state(*cells[5]), state(r17, c17)))
 
 # ---- the registered list ----
@@ -103,7 +114,7 @@ names = r.uc.reg_read(UC_ARM_REG_R0)
 r.call(0x0808E2A4, 0xB7)
 n = r.uc.reg_read(UC_ARM_REG_R0)
 got = [r.cstr(r.r32(names + 4 * i)) for i in range(min(n, 8))]
-check("the mode list: PADS, KEYS, MIDI, DRUM, EUCL", got == ["PADS", "KEYS", "MIDI", "DRUM", "EUCL"], (n, got))
+check("the mode list: PADS, KEYS, MIDI, DRUM, EUCL, MELO", got == ["PADS", "KEYS", "MIDI", "DRUM", "EUCL", "MELO"], (n, got))
 r.call(0x0808E2A4, P_DRUM)                       # the P_DRUM registration: its top is 3 (2 must survive a load)
 check("P_DRUM is registered (the saved value 2 is in range)", r.uc.reg_read(UC_ARM_REG_R0) >= 0)
 
@@ -177,17 +188,17 @@ rect_of = lambda m, k: struct.unpack("<4i", bytes(e.uc.mem_read(m + 0x34 + 0xA0 
 pat0 = [rect_of(PATM, k) for k in range(4)]
 g["tap"](0xE6, 30000)
 g["tick"]()
-rs = [rect_of(MENU, k) for k in range(5)]
-want = [(96, 134 - 28 * k, 128, 26) for k in range(5)]
-check("the mode list: 5 rows, 128 x 26, 28 apart, centred across the screen (x 96 .. 224) and in the page below the header",
+rs = [rect_of(MENU, k) for k in range(6)]
+want = [(96, 148 - 28 * k, 128, 26) for k in range(6)]
+check("the mode list: 6 rows, 128 x 26, 28 apart, centred across the screen (x 96 .. 224) and in the page below the header",
       e.r8(MENU + HID) == 0 and rs == want, rs)
-check("... rows read PADS, KEYS, MIDI, DRUM, EUCLID PADS", [e.cstr(MENU + 0x34 + 0xA0 * k + 0x65) for k in range(5)] == ["PADS", "KEYS", "MIDI", "DRUM", "EUCLID PADS"],
-      [e.cstr(MENU + 0x34 + 0xA0 * k + 0x65) for k in range(5)])
+check("... rows read PADS, KEYS, MIDI, DRUM, EUCLID PADS, EUCLID MELODIC", [e.cstr(MENU + 0x34 + 0xA0 * k + 0x65) for k in range(6)] == ["PADS", "KEYS", "MIDI", "DRUM", "EUCLID PADS", "EUCLID MELODIC"],
+      [e.cstr(MENU + 0x34 + 0xA0 * k + 0x65) for k in range(6)])
 check("... every row is at least 26 px high and inside the page (0 .. 182)", all(r[3] >= 26 and r[1] >= 0 and r[1] + r[3] <= 182 for r in rs))
 inside_r = lambda a, b: a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 inside = lambda r, x, y: r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
 check("... a finger on a row's middle is on that row only",
-      all([inside(rs[j], rs[k][0] + 64, rs[k][1] + 13) for j in range(5)] == [j == k for j in range(5)] for k in range(5)))
+      all([inside(rs[j], rs[k][0] + 64, rs[k][1] + 13) for j in range(6)] == [j == k for j in range(6)] for k in range(6)))
 check("... a finger beside or above or below the list is on no row",
       not any(inside(r, x, y) for r in rs for x, y in ((20, 100), (300, 100), (160, 176), (160, 2), (95, 100), (224, 100))))
 check("... the letters are not stock's big ones (the label's draw is ours)", e.r32(MENU + 0x34 + 0x34) != 0x080F17A4 and e.r32(MENU + 0x34 + 0x34) != 0, hex(e.r32(MENU + 0x34 + 0x34)))
@@ -209,9 +220,9 @@ def frame_of(rs_):                                # the frame the rows ask for: 
 view_draw()
 outer, inner = frame_of(rs)
 strips = lambda o: sorted([(o[0], o[1] + o[3] - 2, o[2], 2), (o[0], o[1], o[2], 2), (o[0], o[1] + 2, 2, o[3] - 4), (o[0] + o[2] - 2, o[1] + 2, 2, o[3] - 4)])
-check("the frame: a 2 px border (text colour) round the five rows, 4 px out, as four strips drawn once for the whole list, none on a row",
+check("the frame: a 2 px border (text colour) round the six rows, 4 px out, as four strips drawn once for the whole list, none on a row",
       sorted(r for r, c in rects if c == 3) == strips(outer) and not any(c != 3 for r, c in rects), (outer, rects))
-check("... it is inside the page (x 0 .. 320, y 0 .. 182) and the rows' places are as before", outer[0] >= 0 and outer[0] + outer[2] <= 320 and outer[1] >= 0 and outer[1] + outer[3] <= 182 and [rect_of(MENU, k) for k in range(5)] == rs, outer)
+check("... it is inside the page (x 0 .. 320, y 0 .. 182) and the rows' places are as before", outer[0] >= 0 and outer[0] + outer[2] <= 320 and outer[1] >= 0 and outer[1] + outer[3] <= 182 and [rect_of(MENU, k) for k in range(6)] == rs, outer)
 check("... no strip touches a row's hit area", not any(inside_r(a, b) for a in rs for b in strips(outer)))
 check("another stock list (the pattern list A - D) keeps its place and size", [rect_of(PATM, k) for k in range(4)] == pat0 == [(39, 138 - 44 * k, 38, 40) for k in range(4)], pat0)
 names = 0x70000800
@@ -341,6 +352,19 @@ g["tick"]()
 draw((0, 1))
 check("at k = 1 (an empty pulse of lane 1: 8 pulses, 4 hits): a small ring, black inside, no white bar for it",
       any(c == 14 for r, c in rects) and not any(r[0] == 4 and r[2] == 5 and c == 3 for r, c in rects), rects[:8])
+# Direction: the marker sits on the pulse that sounds (lane 1 = 8 pulses, on a ring whose radius the page picks)
+import math
+CYT = 108                                        # the rings' centre, from the top
+for dir_, name, pulse in ((1, "Reverse", 5), (2, "Ping-Pong", 3), (0, "Forward", 3)):
+    e.uc.mem_write(PAGE + 0x51, bytes([dir_]))
+    e.w32(PAGE + 0x64, 3 if dir_ != 2 else 11)       # Ping-Pong over 8: 14 a round, 11 is the way back at 3
+    e.w32(PAGE + 0x60, e.r32(PAGE + 0x60) + 1)
+    g["tick"]()
+    draw((0, 1))
+    boxes = [(r[0] + r[2] / 2, 240 - r[1] - r[3] / 2) for r, c in rects if c == 3 and r[1] > 90]
+    angle = 2 * math.pi * pulse / 8
+    near = lambda R: any(abs(x - (160 + R * math.sin(angle))) < 3.5 and abs(y - (CYT - R * math.cos(angle))) < 3.5 for x, y in boxes)
+    check(f"{name}: lane 1's marker is on pulse {pulse} of 8", any(near(R) for R in (37,)), boxes[:12])
 e.w32(g["TICKS"], 50400)
 g["tick"]()
 draw((0, 1))
@@ -450,6 +474,99 @@ g["tick"]()
 e.uc.mem_write(TBL, entry0)                      # (left Euclid for several frames: the entry was given back)
 if old_post:
     e.stubs[0x080AED14] = old_post
+
+# ---- melodic Euclid: KEYS + P_DRUM = 3, the same page with other values ----
+SONG = {0x89: 1, 0x8A: 5}                        # the Keys scale: stock's slot 1, root D (0 = A)
+e.stub(0x08099504)
+e.stubs[0x08099504] = lambda: (e.w32(e.arg(3), SONG.get(e.arg(2), 0)), e.ret(1))
+e.uc.mem_write(0x24015A38 + 0x1C, bytes([2, 0, 2, 4, 5, 7, 9, 11]) + bytes(8) + struct.pack("<I", 7))      # Major
+rings = [lane_of(i)[:3] for i in range(4)]
+pg_was = bytes(e.uc.mem_read(PAGE + 0x40, 8))      # lane, row, the scan that gives left entries back
+P[0xB7], P[P_DRUM] = 1, 3
+g["tick"]()
+g["tick"]()
+draw()
+words = [t for t, c in texts]
+check("Pads -> melodic: the rings stay; velocity 100, no MUT, degrees 0 2 4 6, octave 0",
+      [lane_of(i)[:3] for i in range(4)] == rings and [lane_of(i)[3:] for i in range(4)] == [(0, lane_of(i)[4], 100, 2 * i, 0x30) for i in range(4)] and e.r8(TBL + 37) == 2,
+      [lane_of(i) for i in range(4)])
+check("the rows read PULSES HITS ROTATE VELOCITY / PROB MUT OCT NOTE", all(w in words for w in ("PULSES", "HITS", "ROTATE", "VELOCITY", "PROB", "MUT", "OCT", "NOTE"))
+      and not any(w in words for w in ("ACCENT", "LEVEL", "PAD")), words)
+check("the cubes name the notes of D major: D4, F#4, A4, C#5", all(any(w == f"{i + 1} {n}" for w in words) for i, n in enumerate(("D4", "F#4", "A4", "C#5"))), words)
+touch(14, 170)
+touch(40, 200)
+e.uc.mem_write(LANE(0, 1), bytes([2]))
+knob(3, -400 * 200)
+check("VELOCITY: down to 1, whatever the hits", lane_of(0)[5] == 1, lane_of(0))
+knob(3, 400 * 20)
+touch(40, 225)
+knob(1, 400 * 200)
+check("MUT: up to 100, not held by the hits", lane_of(0)[3] == 100 and lane_of(0)[5] == 21, lane_of(0))
+knob(2, -400 * 9)
+low = lane_of(0)[7]
+knob(2, 400 * 9)
+check("OCT: -3 .. +3", (low >> 4, lane_of(0)[7] >> 4) == (0, 6), (low, lane_of(0)[7]))
+knob(3, 400 * 50)
+check("NOTE: 0 .. 11 degrees", lane_of(0)[6] == 11, lane_of(0))
+SONG[0x8A] = 3
+g["tick"]()
+draw()
+check("the root turned to C: the names follow (lane 2 is E4)", "2 E4" in [t for t, c in texts], [t for t, c in texts])
+# a Slicer on the Play Pad (pad 6): slices, not notes of the scale
+PADST = lambda pad: 0x24020088 + 0x1840 + pad // 4 * 0xF0 + pad % 4 * 0x30
+P[0xB9], P[0x8B] = 5, 2
+e.w32(PADST(5) + 0x2C, 8)
+g["tick"]()
+draw()
+words = [t for t, c in texts]
+check("Slicer on the Play Pad: the row says SLICE, the cubes SL n; the lane past the last slice shows the last (8)", "SLICE" in words and "NOTE" not in words
+      and "1 SL 8" in words and "2 SL 3" in words and not any(w in words for w in ("2 E4", "E4")), words)
+was = lane_of(0)[7]
+knob(2, 400 * 3)
+check("OCT: does nothing on slices", lane_of(0)[7] == was, lane_of(0))
+knob(3, -400 * 3)
+three = lane_of(0)[6]
+knob(3, -400 * 50)
+low = lane_of(0)[6]
+knob(3, 400 * 200)
+check("the knob goes slice by slice, 1 .. 8", (three, low, lane_of(0)[6]) == (4, 0, 7), (three, low, lane_of(0)[6]))
+P[0xB7], P[P_DRUM] = 0, 2
+g["tick"]()
+g["tick"]()
+for i in range(4):
+    e.w32(PADST(i) + 0x2C, 16 if i == 1 else 0)
+e.uc.mem_write(LANE(0, 6), bytes([0]))
+e.uc.mem_write(LANE(0, 7), bytes([0x30]))
+knob(2, 400)
+to = lane_of(0)
+knob(3, 400 * 3)
+up = lane_of(0)[6]
+knob(3, -400 * 50)
+own = lane_of(0)[6]
+knob(3, 400)
+one_ = lane_of(0)[6]
+knob(2, 400)
+check("Euclid Pads: PAD turned on to a Slicer takes slice 1 (C2), NOTE steps slices, under slice 1 the pad's own; off it the pad's own note",
+      (to[6], to[7] & 15, up, own, one_, lane_of(0)[6]) == (36, 1, 39, 0, 36, 0), (to, up, own, one_, lane_of(0)))
+P[0xB7], P[P_DRUM] = 1, 3
+P[0xB9], P[0x8B] = 5, 2
+g["tick"]()
+g["tick"]()
+check("entering melodic with a Slicer there: the lanes start on slices 1 2 3 4", [lane_of(i)[6] for i in range(4)] == [0, 1, 2, 3], [lane_of(i) for i in range(4)])
+del P[0x8B], P[0xB9]
+P[0xB7], P[P_DRUM] = 0, 2
+g["tick"]()
+g["tick"]()
+check("melodic -> Pads: pads 1 .. 4, note 0, accent 0 again", [lane_of(i)[3:] for i in range(4)] == [(0, lane_of(i)[4], 100, 0, 0x30 | i) for i in range(4)] and e.r8(TBL + 37) == 1,
+      [lane_of(i) for i in range(4)])
+P[0xB7] = 1
+g["tick"]()
+check("KEYS with another Euclid's flag: not ours", dict(kids())[PAGE] == 1)
+P[0xB7] = 0
+g["tick"]()
+e.uc.mem_write(TBL, entry0)
+e.uc.mem_write(PAGE + 0x41, pg_was[1:3])
+e.uc.mem_write(PAGE + 0x47, pg_was[7:])
 
 # Drum still works, and the pages leave cleanly
 P[P_DRUM] = 1

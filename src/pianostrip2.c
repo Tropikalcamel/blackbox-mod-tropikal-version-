@@ -72,6 +72,7 @@ static void close_menus(struct strip *p)
 {
     for (int m = 0; m < MENUS; m++)
         strip_box_show(p->menu[m], menu_btn(p, m), 0);
+    rep_ui_show((uint8_t *)p - STRIP_OFFSET, 0);
 }
 
 static void close_edit(uint8_t *view)
@@ -97,8 +98,10 @@ static void build(struct strip *p, uint8_t *view)
     strip_buttons(view, p->btn, BUTTONS, ID_FIRST, names);     /* at the end of the list: under menus and panels */
     place(p, 0);
     mut_ui_build((uint8_t *)p - STRIP_OFFSET, view);           /* before the boxes: they go over it */
+    rep_ui_build((uint8_t *)p - STRIP_OFFSET, view);
     strip_box(view, p->menu[M_FOLD], fold_items, 3, ID_FOLD_OFF, above);
     strip_box(view, p->menu[M_CLEAR], clear_items, 2, ID_CLR_SEL, above);
+    rep_ui_build_pop((uint8_t *)p - STRIP_OFFSET, view);
     for (int i = 0; i < BUTTONS; i++)
         p->tap[i] = (struct tap){0, 0};
     p->copied = p->fold = p->close = p->eat = 0;
@@ -159,6 +162,13 @@ static void mut_tick(struct strip *p, uint8_t *mem, uint8_t *view)
         strip_pressed(p->btn[B_CLEAR], 0);        /* not Clear's */
     }
     const struct gen_page *pg = (const struct gen_page *)(mem + GEN_PAGE_OFFSET);
+    asked = rep_ui_asked(mem);
+    if (asked) {                                  /* REP: its pop-up, alone */
+        close_menus(p);
+        close_edit(view);
+        rep_ui_show(mem, asked == 2);
+    }
+    rep_ui_tick(mem, view, !pg->shown);
     mut_ui_tick(mem, view, !pg->shown, p->menu[M_CLEAR]);
 }
 
@@ -462,17 +472,29 @@ void ps_tick_b2(uint8_t *mem, uint8_t *roll)
     }
     if (euclid_page_tick(mem, view)) {            /* Euclid Pads: its own view (euclidpage2.c), no GEN, no Drum */
         dots_tick(p, mem, view);                  /* the "..." menu: RESET, FOLLOW, AUTO */
+        rep_ui_tick(mem, view, 0);
+        mut_ui_tick(mem, view, 0, p->menu[M_CLEAR]);
         return;
     }
     int was = drum_page_up(mem);
     dots_tick(p, mem, view);
     if (drum_page_tick(mem, view)) {              /* batch 7: a Drum sequence shows its own view (drumpage2.c), no GEN */
+        int asked = rep_ui_asked(mem);
+        if (asked) {                              /* REP on its Event bar: the pop-up, alone */
+            drum_page_clr(mem, 0);
+            close_edit(view);
+        }
+        if (asked || !was || drum_page_clr(mem, -1) || !view[VIEW_MENU + W_HIDDEN])
+            rep_ui_show(mem, was && asked == 2);
+        rep_ui_tick(mem, view, 1);
         mut_ui_tick(mem, view, 0, p->menu[M_CLEAR]);          /* before the CLR box: a MUT box shuts */
         drum_clr(p, mem, view);
         return;
     }
-    if (was)                                      /* Drum left with its box open: not to be the strip's Clear */
+    if (was) {                                    /* Drum left with its box open: not to be the strip's Clear; REP's pop-up shuts */
         strip_box_show(p->menu[M_CLEAR], view + VIEW_EDIT, 0);
+        rep_ui_show(mem, 0);
+    }
     gen_tick_b2(mem, view);                       /* the GEN page (genpage2.c) */
     mut_tick(p, mem, view);
 }

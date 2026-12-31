@@ -58,7 +58,7 @@ PLAIN_REGIONS = {"PS_OFFSET": "40",                  # filter_dsp.c: 20 pads x 2
 # a file that only uses an offset another file owns (the struct is checked there): (file, macro)
 KNOWN_USES = {("env2_dsp", "LFO_OFFSET"), ("genpitchplay", "ARP_OFFSET"), ("genlive", "SEQMOD_OFFSET")}   # genlive: the state seqmod.c owns, for drum_is; genpitchplay: the probe words (arp.c / seqmod.h own struct arp_state)
 # debug-only blocks that exclude each other (prof.c #errors on both)
-EXCLUSIVE = {frozenset({"SD_OFFSET", "PROF_OFFSET"})}
+EXCLUSIVE = {frozenset({"SD_OFFSET", "PROF_OFFSET"}), frozenset({"SD_OFFSET", "REP_MORE_OFFSET"})}   # SLICE_DIAG: a debug build from before the longer ratchet list
 VARIANTS = {"filter": ["-DSLICE_DIAG=1"], "prof": ["-DCPU_PROF=1"]}
 
 
@@ -386,7 +386,7 @@ FREE_FLOOR = 2048                  # fail when less than this is left unused in 
 DEBUG_ONLY = {"SD_OFFSET", "PROF_OFFSET"}
 SLOTS = [(0x0, 0x100, "dyn_state", ["DYN_STATE_OFFSET"]),
          (0x100, 0x1000, "lfo + drum + gen2", ["LFO_OFFSET", "DRUM_OFFSET", "GEN2_OFFSET"]),
-         (0x1100, 0x4000, "S950 + hold + meter", ["S9_OFFSET", "HS_OFFSET", "PS_OFFSET", "METER_OFFSET", "SD_OFFSET", "PROF_OFFSET"]),
+         (0x1100, 0x4000, "S950 + hold + meter", ["S9_OFFSET", "HS_OFFSET", "PS_OFFSET", "METER_OFFSET", "SD_OFFSET", "PROF_OFFSET", "REP_MORE_OFFSET"]),
          (0x5100, 0x800, "repeat", ["REPEAT_OFFSET", "EUC_PG_OFFSET", "GEN_EVO_OFFSET"]),
          (0x5900, 0x100, "clipper", ["CLIP_OFFSET"]),
          (0x5a00, 0x1000, "filter crossfade", ["XF_OFFSET"]),

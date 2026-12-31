@@ -8,8 +8,10 @@
  * velocity, ratchets, pitch, trills) is genlive.c's as before. Anything that is not a follower returns at once and touches nothing.
  *
  * Roles (Roi 2026-12-29): Drums = a kit: Dum by the Kick rule, Tak by the Snare rule, Clap by the Clap rule (Tak is the
- * melody and stays as it is when the Pitch engine is on). Kick plays Dum only; Snare, Hihat, Perc play Tak only; Clap plays
- * Clap only; the voices a role does not use are silent. With Pitch on Tak is never reshaped (single roles keep it as it is).
+ * melody and stays as it is when the Pitch engine is on). Kick plays Dum only; Snare, Hihat play Tak only; Clap plays
+ * Clap only; the voices a role does not use are silent. Perc is the whole GEN (FEU 1e, Roi 2026-12-31: with Tak only, a GEN that is
+ * mostly Dum fell silent): Tak picks its steps first (as it did alone), then Dum, then Clap, each by the Perc rule and never on a
+ * step another voice has. With Pitch on Tak is never reshaped (single roles keep it as it is).
  * Not followers, output as today: Link None, a self link, any other role, a leader that is not playing, a leader without
  * live GEN data or a drum sequence, a ninth leader.
  *
@@ -47,12 +49,13 @@ typedef int (*setting_fn)(const void *store, int param);
 #define PAT_BASE     0x38
 #define SEQ_STORES   0x24021c88u
 #define P_ROLE       0x163
-enum { R_PERC = 4, R_KICK = 5, R_SNARE = 6, R_HIHAT = 7, R_CLAP = 8 };
-enum { K_KICK, K_SNARE, K_HAT, K_CLAP, K_PERC, K_KEEP = -1, K_OFF = -2 };
+enum { R_PERC = 4, R_KICK = 5, R_SNARE = 6, R_HIHAT = 7, R_CLAP = 8, R_GLITCH = 12 };
+enum { K_KICK, K_SNARE, K_HAT, K_CLAP, K_PERC, K_PERC_DUM, K_PERC_CLAP, K_KEEP = -1, K_OFF = -2 };
 
 /* ---- the tables, in one place (Roi tunes them by ear): hits per 16 steps, locked (Independence 0) to free (100) ---- */
 struct rng { uint8_t lo0, hi0, lo1, hi1; };
-static const struct rng RANGE[5] = {{2, 4, 2, 7}, {1, 3, 1, 6}, {6, 10, 4, 14}, {1, 2, 1, 5}, {3, 6, 2, 10}};   /* kick snare hat clap perc */
+static const struct rng RANGE[7] = {{2, 4, 2, 7}, {1, 3, 1, 6}, {6, 10, 4, 14}, {1, 2, 1, 5}, {3, 6, 2, 10}, {1, 4, 1, 4}, {1, 2, 1, 2}};
+/* kick snare hat clap perc, and Perc's Dum and Clap: the three together stay inside 16 */
 
 /* where the leader's hits sit, per step of the follower's bar */
 struct ctx {
@@ -88,7 +91,7 @@ static void rule(int kind, const struct ctx *c, int s, int *a, int *b)
         *a = head && last ? 255 : head && (ci & 1u) ? 200 : hnx && last ? 90 : D ? 5 : 15;
         *b = D ? 40 : (T || head) ? 120 : 210;
         break;
-    default:                             /* K_PERC */
+    default:                             /* K_PERC, K_PERC_DUM, K_PERC_CLAP */
         *a = D ? 5 : T ? 30 : BIT(c->D, pv) ? 120 : 235;
         *b = D ? 90 : T ? 140 : 220;
         if (BIT(c->O, s) && !D)
@@ -105,8 +108,9 @@ static int popc(uint64_t m)
     return n;
 }
 
-/* the steps a voice plays: its own hit count (inside the role's range), on the best-scoring steps. Ties: the earlier step. */
-static uint64_t choose(int kind, const struct ctx *c, uint64_t own, const uint8_t *weight, uint32_t seed, uint32_t bar, int ind,
+/* the steps a voice plays: its own hit count (inside the role's range), on the best-scoring steps. Ties: the earlier step.
+   taken = steps another voice has already (Perc), never picked */
+static uint64_t choose(int kind, const struct ctx *c, uint64_t own, uint64_t taken, const uint8_t *weight, uint32_t seed, uint32_t bar, int ind,
                        uint64_t *soft)
 {
     int len = c->len, cnt = popc(own);
@@ -134,7 +138,7 @@ static uint64_t choose(int kind, const struct ctx *c, uint64_t own, const uint8_
     for (int i = 0; i < N; i++) {
         int best = -1, bi = -1;
         for (int s = 0; s < len; s++)
-            if (!BIT(out, s) && score[s] > best) {
+            if (!BIT(out | taken, s) && score[s] > best) {
                 best = score[s];
                 bi = s;
             }
@@ -142,7 +146,7 @@ static uint64_t choose(int kind, const struct ctx *c, uint64_t own, const uint8_
             break;
         out |= (uint64_t)1 << bi;
     }
-    if (kind == K_PERC)                              /* next to or on the kick: softer */
+    if (kind >= K_PERC)                              /* next to or on the kick: softer */
         for (int s = 0; s < len; s++)
             if (BIT(out, s) && (BIT(c->D, s) || BIT(c->D, (s + 1) % len) || BIT(c->D, (s + len - 1) % len)))
                 *soft |= (uint64_t)1 << s;
@@ -209,7 +213,7 @@ static int64_t nearest(int64_t t, int64_t unit, unsigned n, unsigned d, int64_t 
 
 struct lead {
     const uint8_t *seq, *pat;
-    int no, drum, len, patk;
+    int no, drum, len, patk, role;       /* role = the follower's */
     int64_t unit, base, pass;
     unsigned n, d;
     uint32_t bar;
@@ -421,7 +425,7 @@ static void bar_hits(uint8_t *mem, seqmod_state_t *sm, const uint8_t *seq, int c
     const struct gen_pset *ps = gen_pset(mem, cell);
     if (follow) {
         uint64_t soft = 0;
-        followplay_apply(mem, sm, seq, cell, g, ps && (ps->flags & GEN_PSET_ON), bar, len, unit, n, d, base, o, 0, &soft);
+        followplay_apply(mem, sm, seq, cell, g, ps && (ps->flags & GEN_PSET_ON), bar, len, unit, n, d, base, o, 0, &soft, 0);
     }
     for (int l = 0; l < 3; l++)
         h[l] = genlive_lane_hits(o, o->clap_prob, ps, l == 1 ? g->tak.seed : g->dum.seed, bar, l, len);
@@ -473,12 +477,14 @@ static int resolve(uint8_t *mem, seqmod_state_t *sm, struct follow_block *f, int
     int role = f->role[cell];
     if (role < FOLLOW_ROLE_MIN)
         role = fw_setting((const void *)(uintptr_t)(SEQ_STORES + (unsigned)row * 0x370u + (unsigned)col * 0xb0u + (unsigned)pat * 0x2cu), P_ROLE);
+    L->role = role;
     switch (role) {
     case FOLLOW_ROLE_DRUMS: kd[0] = K_KICK; kd[1] = K_SNARE; kd[2] = K_CLAP; break;
     case R_KICK:  kd[0] = K_KICK; kd[1] = kd[2] = K_OFF; break;
     case R_SNARE: kd[0] = kd[2] = K_OFF; kd[1] = K_SNARE; break;
     case R_HIHAT: kd[0] = kd[2] = K_OFF; kd[1] = K_HAT; break;
-    case R_PERC:  kd[0] = kd[2] = K_OFF; kd[1] = K_PERC; break;
+    case R_GLITCH:                                     /* Perc's places; its ratchets are its own (genrep.c) */
+    case R_PERC:  kd[0] = K_PERC_DUM; kd[1] = K_PERC; kd[2] = K_PERC_CLAP; break;
     case R_CLAP:  kd[0] = kd[1] = K_OFF; kd[2] = K_CLAP; break;
     default: return 0;
     }
@@ -487,9 +493,67 @@ static int resolve(uint8_t *mem, seqmod_state_t *sm, struct follow_block *f, int
     return find_leader(mem, sm, (int)link - 1, L);
 }
 
+static int step_of(seqmod_state_t *sm, const uint8_t *seq, int64_t *unit, unsigned *n, unsigned *d)
+{
+    seqmod_fw_step_ticks(unit, (uint8_t *)seq);
+    seqmod_ratio_in(sm, seq, n, d);
+    return *unit > 0 && *unit <= 30720;
+}
+
+int32_t followplay_step(seqmod_state_t *sm, const uint8_t *seq)
+{
+    int64_t unit;
+    unsigned n, d;
+    return step_of(sm, seq, &unit, &n, &d) ? (int32_t)grid_t(1, unit, n, d) : 0;
+}
+
+int followplay_linked(uint8_t *mem, const uint8_t *seq)
+{
+    struct follow_block *f = follow_get(mem);
+    uint32_t code = *(const uint32_t *)(const void *)(seq + SEQ_CODE);
+    unsigned row = code >> 8 & 0xfu, col = code & 0xfu, k = seqmod_slot_of(seq);
+    if (!f || (code >> 16 & 0x1fu) != 1u || row > 3u || col > 3u || k > 3u)
+        return -1;
+    int cell = (int)(k * GEN_CELLS + row * 5u + col);
+    return f->link[cell] ? cell : -1;
+}
+
+unsigned followplay_glitch(uint8_t *mem, seqmod_state_t *sm, const uint8_t *seq, int64_t t, int room, unsigned salt, int32_t *span)
+{
+    struct follow_block *f = follow_get(mem);
+    int kd[3], cell = followplay_linked(mem, seq), steps;
+    struct lead L;
+    if (cell < 0 || t < 0 || !resolve(mem, sm, f, cell, 0, kd, &L) || L.role != R_GLITCH)
+        return 0;
+    int64_t unit;
+    unsigned n, d;
+    if (!step_of(sm, seq, &unit, &n, &d))
+        return 0;
+    uint64_t D = 0, T = 0, O = 0;                      /* the leader's hits on this step and the 4 after it */
+    if (L.drum)
+        drum_masks(&L, 5, unit, n, d, t, &D, &T, &O);
+    else if (!gen_masks(f, &L, 5, unit, n, d, t, &D, &T))
+        return 0;
+    D |= T;
+    if (BIT(D, 0))
+        return 0;
+    if (room > 4)
+        room = 4;
+    for (int j = 1; j < room; j++)
+        if (BIT(D, j))
+            room = j;
+    unsigned ind = f->indep[cell] > FOLLOW_INDEP_MAX ? FOLLOW_INDEP_MAX : f->indep[cell];
+    uint32_t bar = (uint32_t)floor_div(t, 3840), at = (uint32_t)t - bar * 3840u;      /* the loop is one 4/4 bar long */
+    uint32_t h = gen_loop_draw(0x474c5443u ^ ((uint32_t)cell * 8u + salt + 1u) * 0x9e3779b9u ^ (at + 1u) * 0x27d4eb2fu, bar);
+    unsigned r = gen_glitch(h, ind, room < 1 ? 1 : room, &steps);
+    if (r)
+        *span = (int32_t)grid_t(steps, unit, n, d);
+    return r;
+}
+
 int followplay_apply(uint8_t *mem, seqmod_state_t *sm, const uint8_t *seq, int cell, const struct gen_knobs *g, int pitched,
                      uint32_t bar, int len, int64_t unit, unsigned n, unsigned d, int64_t base, struct gen_out *o,
-                     uint8_t *clap_prob2, uint64_t *soft)
+                     uint8_t *clap_prob2, uint64_t *soft, struct gen_follow *how)
 {
     (void)seq;
     struct follow_block *f = follow_get(mem);
@@ -519,9 +583,22 @@ int followplay_apply(uint8_t *mem, seqmod_state_t *sm, const uint8_t *seq, int c
     else if (!gen_masks(f, &L, len, unit, n, d, base, &c.D, &c.T))
         return 0;
     int ind = f->indep[cell] > FOLLOW_INDEP_MAX ? FOLLOW_INDEP_MAX : f->indep[cell];
-    for (int lane = 0; lane < 3; lane++) {
-        if (kd[lane] == K_KEEP)
+    int perc = kd[2] == K_PERC_CLAP;
+    if (perc && how) {
+        how->role = L.role == R_GLITCH ? GEN_AS_GLITCH : GEN_AS_PERC;
+        how->ind = (uint8_t)ind;
+        how->keep_tak = pitched != 0;
+        how->lead = c.D | c.T;
+    }
+    uint32_t vary = perc ? 0u : bar;                   /* Perc and Glitch are loops: the same steps in every bar (Roi, 2026-12-31) */
+    uint64_t taken = 0;                                /* Perc: the steps the voices before this one play */
+    for (int i = 0; i < 3; i++) {
+        int lane = i < 2 ? 1 - i : 2;                  /* Tak, Dum, Clap */
+        if (kd[lane] == K_KEEP) {
+            if (perc)
+                taken = lane_mask(&o->tak, len);
             continue;
+        }
         if (lane == 2) {
             if (kd[2] == K_OFF) {
                 for (int s = 0; s < len; s++)
@@ -532,7 +609,7 @@ int followplay_apply(uint8_t *mem, seqmod_state_t *sm, const uint8_t *seq, int c
             for (int s = 0; s < len; s++)
                 if (o->clap[s])
                     own |= (uint64_t)1 << s;
-            uint64_t m = choose(kd[2], &c, own, 0, g->dum.seed ^ 0xc1a90000u, bar, ind, soft);
+            uint64_t m = choose(kd[2], &c, own, taken, 0, g->dum.seed ^ 0xc1a90000u, vary, ind, soft);
             for (int s = 0; s < len; s++) {
                 if (BIT(m, s) && !o->clap[s]) {
                     o->clap[s] = 1;
@@ -550,10 +627,18 @@ int followplay_apply(uint8_t *mem, seqmod_state_t *sm, const uint8_t *seq, int c
             silence_lane(L2, len);
             continue;
         }
-        uint64_t m = choose(kd[lane], &c, lane_mask(L2, len), L2->weight, lane == 1 ? g->tak.seed : g->dum.seed, bar, ind,
-                            lane == 1 ? soft : &c.T /* unused: no soft hits on the kick */);
+        uint64_t m = choose(kd[lane], &c, lane_mask(L2, len), taken, L2->weight, lane == 1 ? g->tak.seed : g->dum.seed, vary, ind, soft);
+        if (perc)
+            taken |= m;
         set_lane(L2, len, m);
     }
+    if (perc)                                          /* a ghost hit of one voice is not to sit on a hit of another */
+        for (int s = 0; s < len; s++)
+            if (o->dum.hits[s] || o->clap[s] || o->tak.hits[s]) {
+                o->dum.orn[s] = 0;
+                if (kd[1] != K_KEEP)
+                    o->tak.orn[s] = 0;
+            }
     return 1;
 }
 

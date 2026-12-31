@@ -62,7 +62,7 @@ PATCHES += [
 # Batch 7, Drum mode (src/drum.h): a 4th name in the mode list (param 0xb7, registered @0x0808d364), the set handler's
 # read of the old mode, the piano roll header's read of the shown one
 PATCHES += [
-    (0x0808D358, bytes.fromhex("0322"), bytes.fromhex("0522")),                       # movs r2, #3 -> #5 (names: + DRUM, EUCLID)
+    (0x0808D358, bytes.fromhex("0322"), bytes.fromhex("0622")),                       # movs r2, #3 -> #6 (names: + DRUM, EUCL, MELO)
     (0x0808D4B4, word(0x080EC634), word(sym["drum_mode_names"])),
     (0x0809FEBC, bl(0x0809FEBC, SETTING), bl(0x0809FEBC, sym["drum_mode_thunk"])),
     (0x0809986C, bl(0x0809986C, SETTING), bl(0x0809986C, sym["drum_mode_get"])),

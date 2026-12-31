@@ -58,6 +58,7 @@ int song_key(unsigned key);                       /* songstrip.c: BACK / INFO on
 int padmod_key(unsigned key);                     /* padmod.c: BACK closes Pad Mod popup */
 
 #include "pianostrip.h"
+#include "mutui.h"
 
 static struct strip *block(void)
 {
@@ -79,9 +80,15 @@ static struct strip *on_screen(uint32_t now)
     return p && p->magic == MAGIC && now - p->seen <= SEEN_MS ? p : 0;
 }
 
+/* REP's pop-up (repui2.c): its hidden flag, in the strip's own part */
+static int rep_open(const struct strip *p)
+{
+    return !((const uint8_t *)((const struct mut_ui *)(const void *)((const uint8_t *)p - STRIP_OFFSET + MUT_UI_OFFSET))->rep_pop)[W_HIDDEN];
+}
+
 static int any_open(const struct strip *p)
 {
-    return strip_box_open(p->menu[M_FOLD]) || strip_box_open(p->menu[M_CLEAR]);
+    return strip_box_open(p->menu[M_FOLD]) || strip_box_open(p->menu[M_CLEAR]) || rep_open(p);
 }
 
 static uint8_t *menu_btn(struct strip *p, int m)
@@ -133,6 +140,7 @@ int ps_roll_down(uint8_t *roll, const void *pt, int a, int b)
     struct strip *p = built(roll - VIEW_ROLL);
     if (p && any_open(p)) {
         close_menus(p);
+        p->close = 1;                             /* REP's pop-up: bank 2 shuts it on the next frame */
         p->eat = 1;
         return 1;
     }

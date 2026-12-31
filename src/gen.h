@@ -116,6 +116,9 @@ void gen_save(uint8_t *mem, void *prn, const void *seq);          /* <gen .../> 
 void gen_load(uint8_t *mem, const void *seq, const void *element);
 void gen_attr_int(void *prn, const char *name, int32_t v);           /* follow.c writes its attributes the same way */
 int32_t gen_rd(const void *el, const char *name, int32_t def, int32_t lo, int32_t hi);   /* an int attribute in range, else def */
+void euc_save(uint8_t *mem, void *prn, const void *seq);          /* the Euclid rings ride along (euclidtab.c) */
+void euc_load(uint8_t *mem, const void *seq, const void *element);
+void euc_drop(uint8_t *mem, const void *seq);
 
 /* bank 1 (seqmod.c): guarded entries */
 void seqmod_gen_save(void *prn, const void *seq);

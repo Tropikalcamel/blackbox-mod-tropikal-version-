@@ -55,5 +55,18 @@ int main(void)
     /* Reset: the circle starts over at k0 */
     l = (struct euc_lane){7, 3, 0, 0, 100, 100, 0, 0};
     for (int k = 0; k < 50; k++) CK(!!euc_pulse(&l, k + 1003, 1003, 1, 1, 0) == !!euc_hit(&l, k), "reset");
+    /* Direction: each circle over its own length, from k0; before k0 too (the transport went back) */
+    for (int P = 1; P <= 100; P++) { l = (struct euc_lane){P, P, 0, 0, 100, 100, 0, 0}; int seen[100] = {0}, per = P > 1 ? 2 * P - 2 : 1;
+        for (int k = -3 * P; k < 3 * P; k++) { int c = ((k % P) + P) % P, w = ((k % per) + per) % per;
+            CK(euc_pos(&l, k + 77, 77, EUC_FWD, 9) == k, "fwd");
+            CK((euc_pos(&l, k + 77, 77, EUC_REV, 9) % P + P) % P == (P - c) % P, "rev P%d k%d", P, k);
+            CK((euc_pos(&l, k + 77, 77, EUC_PING, 9) % P + P) % P == (P < 2 ? 0 : w < P ? w : per - w), "ping P%d k%d", P, k); }
+        for (int k = 0; k < 400 * P; k++) { int r = (euc_pos(&l, k, 0, EUC_RAND, 9) % P + P) % P; seen[r]++; }
+        for (int i = 0; i < P; i++) CK(seen[i] > 250 && seen[i] < 550, "rand P%d pulse %d: %d of 400", P, i, seen[i]); }
+    /* Random and PROB roll apart: at PROB 50, H of P still give half of H/P */
+    l = (struct euc_lane){16, 4, 0, 0, 50, 100, 0, 0}; c = 0;
+    for (int k = 0; k < 100000; k++) c += !!euc_pulse(&l, k, k - euc_pos(&l, k, 0, EUC_RAND, 77), 1, 1, 77);
+    CK(c > 12000 && c < 13000, "rand x prob = %d", c);
+    { const uint8_t mj[7] = {0, 2, 4, 5, 7, 9, 11}; CK(euc_pitch(mj, 7, 0, 0, 0) == 60 && euc_pitch(mj, 7, 2, 9, -1) == 66 && euc_pitch(mj, 7, 0, -1, 0) == 59 && euc_pitch(mj, 7, 11, 11, 3) < 128 && euc_pitch(mj, 0, 5, 3, 0) == 65, "pitch"); }
     printf("%d checks, %d failed\n", checks, fails); return !!fails;
 }

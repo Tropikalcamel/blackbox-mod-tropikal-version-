@@ -3,6 +3,7 @@
  * ratchet count (see ratchetui.c), and the selected note itself for mutui2.c. Called only when b2_live(); calls only the firmware, never the cave.
  */
 #include <stdint.h>
+#include "rep.h"
 
 #define FN(addr) ((addr) | 1u)
 
@@ -110,10 +111,10 @@ void ratchet_step2(uint8_t *view, int steps)
     struct event *e = roll_note2(view, &layer);
     if (!e)
         return;
-    int was = e->ratchet ? e->ratchet : 1, n = was + steps;
+    int was = (int)rep_count(e->ratchet), n = was + steps;
     n = n < 1 ? 1 : n > RATCHET_MAX ? RATCHET_MAX : n;
     if (n == was)
         return;
-    e->ratchet = (uint16_t)(n > 1 ? n : 0);
+    e->ratchet = (uint16_t)((unsigned)(n > 1 ? n : 0) | (e->ratchet & REP_KIND_MASK));
     roll_note_send2(view, e, layer);
 }

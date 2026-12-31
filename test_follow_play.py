@@ -173,7 +173,7 @@ def xor32(s):
     return s
 
 
-RANGE = {"kick": (2, 4, 2, 7), "snare": (1, 3, 1, 6), "hat": (6, 10, 4, 14), "clap": (1, 2, 1, 5), "perc": (3, 6, 2, 10)}
+RANGE = {"kick": (2, 4, 2, 7), "snare": (1, 3, 1, 6), "hat": (6, 10, 4, 14), "clap": (1, 2, 1, 5), "perc": (3, 6, 2, 10), "percdum": (1, 4, 1, 4), "percclap": (1, 2, 1, 2)}
 
 
 def rule(kind, s, len_, head, ci, nc, D, T, O=frozenset()):
@@ -199,7 +199,7 @@ def cdiv(a, b):                                                      # C's trunc
     return q if (a >= 0) == (b >= 0) else -q
 
 
-def choose(kind, len_, head, ci, nc, D, T, O, own, weight, seed, bar, ind):
+def choose(kind, len_, head, ci, nc, D, T, O, own, weight, seed, bar, ind, taken=frozenset()):
     if not own:
         return set(), set()
     lo0, hi0, lo1, hi1 = RANGE[kind]
@@ -220,10 +220,12 @@ def choose(kind, len_, head, ci, nc, D, T, O, own, weight, seed, bar, ind):
     for _ in range(N):
         best, bi = -1, -1
         for s in range(len_):
-            if s not in out and score[s] > best:
+            if s not in out and s not in taken and score[s] > best:
                 best, bi = score[s], s
+        if bi < 0:
+            break
         out.add(bi)
-    soft = {s for s in out if kind == "perc" and (s in D or (s + 1) % len_ in D or (s + len_ - 1) % len_ in D)}
+    soft = {s for s in out if kind.startswith("perc") and (s in D or (s + 1) % len_ in D or (s + len_ - 1) % len_ in D)}
     return out, soft
 
 
@@ -280,6 +282,8 @@ def model_played(role, ind, ev, len_, bar, D, T, dum, tak, pitched=False, O=froz
                 if roll(seeds[lane_i], bar, st, lane_i, p):
                     got.add(st)
             elif ev["orn"][lane_i][st]:
+                if role == "perc" and any(new[i] and st in new[i] for i in range(3)):
+                    continue                                    # Perc: no ghost hit on another voice's hit
                 if PLAN[role][lane_i] is None:
                     continue                                    # a silent voice has no ghost hits either
                 if roll(seeds[lane_i], bar, st, lane_i, ev["prob"][lane_i][st]):
@@ -288,7 +292,7 @@ def model_played(role, ind, ev, len_, bar, D, T, dum, tak, pitched=False, O=froz
     return out
 
 
-PLAN = {"kick": ("kick", None, None), "snare": (None, "snare", None), "hat": (None, "hat", None), "perc": (None, "perc", None),
+PLAN = {"kick": ("kick", None, None), "snare": (None, "snare", None), "hat": (None, "hat", None), "perc": ("percdum", "perc", "percclap"),
         "clap": (None, None, "clap"), "drums": ("kick", "snare", "clap")}
 ROLE_NO = {"perc": 4, "kick": 5, "snare": 6, "hat": 7, "clap": 8, "drums": 20}
 
@@ -299,16 +303,19 @@ def model_steps(role, ind, ev, len_, bar, D, T, dum, tak, pitched=False, O=froze
     out = [set(), set(), set()]
     seeds = (dum[4], tak[4], dum[4] ^ 0xC1A90000)
     own = [ev["hits"][0], ev["hits"][1], ev["clap"]]
-    soft = set()
-    for lane_i in range(3):
+    soft, taken = set(), set()
+    for lane_i in (1, 0, 2):                                        # Perc: Tak first, then Dum, then Clap, no step twice
         if plan[lane_i] is None:
             out[lane_i] = None if (lane_i == 1 and pitched) else set()
             continue
         if lane_i == 1 and pitched:
             out[1] = None
+            taken = own[1] if role == "perc" else set()
             continue
         out[lane_i], sf = choose(plan[lane_i], len_, ev["head"], ev["ci"], ev["nc"], D, T, O, own[lane_i],
-                                 ev["weight"][lane_i] if lane_i < 2 else None, seeds[lane_i], bar, ind)
+                                 ev["weight"][lane_i] if lane_i < 2 else None, seeds[lane_i], 0 if role == "perc" else bar, ind, taken)
+        if role == "perc":
+            taken = taken | out[lane_i]
         soft |= sf
     return out, soft
 
@@ -367,7 +374,7 @@ for role in ("kick", "snare", "hat", "perc", "clap", "drums"):
         check(f"drum leader, role {role}, Independence {ind}: exactly the model's steps (hits and ghost hits, after the chance)", got == want, (got, want))
         if ind == 0 and role in ("kick", "drums"):
             check("... locked, the kick follows the leader's kick (steps 0 4 8 12)", got[0] == {0, 4, 8, 12}, got[0])
-        if role in ("kick", "snare", "hat", "perc", "clap"):
+        if role in ("kick", "snare", "hat", "clap"):
             others = [i for i in range(3) if PLAN[role][i] is None]
             check(f"... the voices role {role} does not use are silent", all(not got[i] for i in others), got)
 
@@ -517,6 +524,28 @@ differs = [(r_, i_) for r_ in ("hat", "perc") for i_ in (0, 25, 50, 75, 100)
            if model_played(r_, i_, ev0, 16, 0, Dm, Tm, DUM, TAK, O=Om) != model_played(r_, i_, ev0, 16, 0, Dm, Tm, DUM, TAK, O=set())]
 check("... the O rule changes the model's hat or perc steps somewhere (so the test would see it missing)", len(differs) > 0, differs)
 drum_leader()
+
+# ---------------------------------------------------------------- Perc is the whole GEN (FEU 1e; found on the unit 2026-12-31)
+DUM_ONLY = (0, 200, 0, 0, 0x54414B31)                                # Tak without a hit and without ghost hits
+put_gen(0, 1, 2, tak=DUM_ONLY)
+for ind in (0, 100):
+    clear_slots()
+    set_role(ROLE_NO["perc"], 2, ind)
+    got = lane_steps(bar_steps(SEQ, 16), 0, 16)
+    check(f"Perc on a GEN with Dum hits only, Independence {ind}: Dum plays (it was silent)", len(got[0]) >= 1 and not got[1] and not got[2], got)
+FULL = (500, 200, 0, 0, 0x54414B31)
+put_gen(0, 1, 2, tak=FULL)
+for cl in (0, 1000):
+    e.uc.mem_write(GEN_A + 4 + 36 * CELL + 26, struct.pack("<H", cl))   # the Clap knob
+    for ind in (0, 25, 50, 75, 100):
+        clear_slots()
+        set_role(ROLE_NO["perc"], 2, ind)
+        got = lane_steps(bar_steps(SEQ, 16), 0, 16)
+        check(f"Perc, Clap knob {cl}, Independence {ind}: Dum and Tak sound{', Clap too' if cl else ''}, no step twice",
+              got[0] and got[1] and bool(got[2]) == bool(cl) and not (got[0] & got[1] or got[0] & got[2] or got[1] & got[2]), got)
+        if not ind:
+            check("... locked: nothing on the leader's kick", not (got[0] | got[1] | got[2]) & set(KICKS), got)
+put_gen(0, 1, 2)
 
 # ---------------------------------------------------------------- chains: 3 follows 2 follows 1 (Seq 1 = SEQ3, Seq 2 = SEQ2, the follower Seq 7 = SEQ)
 SEQ3 = 0x24065000

@@ -320,6 +320,16 @@ for seed in range(1, 9):
 check("LENGTH 50, BAKE: each Tak note as long as it is to Tak's next one", len(_len) > 15 and max(b for _a, b in _len) >= 3 and all(a == b for a, b in _len), _len)
 check("ORNAMENT 100, BAKE: trills as a note a step; all on a step, none twice",
       sum(t[0] > 0 for t in _trill) >= 5 and not any(t[2] for t in _trill), _trill)
+_kinds = {}
+for i, grid_ in enumerate((200, 600, 900)):          # REP: the ratchets' kind goes into the notes, as the live player has it (genrep.c)
+    for seed in range(1, 9):
+        e.uc.mem_write(CELL0, struct.pack("<HHhHI", 400, 200, 0, 1000, seed * 7919) + struct.pack("<HHhHI", 350, 200, 0, 1000, seed * 104729)
+                       + struct.pack("<H", grid_) + _cell[26:])
+        _kinds.setdefault(grid_, []).extend((x["ratchet"] & 15, x["ratchet"] >> 4 & 3, x["length"] // 960) for x in bake_with([0] * 16, _t0) if x["ratchet"])
+        _t0 += 2
+check("BAKE, Grid 20: ratchets of 2 and 3, Straight, a step long", {k[:2] for k in _kinds[200]} == {(2, 0), (3, 0)}, _kinds[200][:6])
+check("BAKE, Grid 60: 8-hit bounces, 3 or 4 steps long", {k for k in _kinds[600] if k[1]} and {k for k in _kinds[600] if k[1]} <= {(8, 3, 3), (8, 3, 4)}, _kinds[600][:6])
+check("BAKE, Grid 90: triplets", len(_kinds[900]) > 5 and all(k[1] == 1 for k in _kinds[900]), _kinds[900][:6])
 e.uc.mem_write(PS0, bytes(16))
 e.uc.mem_write(CELL0, _cell)
 e.uc.mem_write(HAND(0), _hand)

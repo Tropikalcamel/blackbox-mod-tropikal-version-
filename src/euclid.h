@@ -35,6 +35,19 @@ _Static_assert(sizeof(struct euc_seq) == 40, "sequence size");
 
 int64_t euc_time(int64_t k, int32_t unit, unsigned n, unsigned d);              /* pulse k's tick, rounded once */
 int64_t euc_first(int64_t t, int32_t unit, unsigned n, unsigned d);             /* the first pulse at or after t */
+/* Where a lane is on its own circle at pulse k (before rot): each lane turns over its own length. Pass euc_pulse k - this as
+   k0. No run state here either: Random is a roll of k, the same on every start. */
+#define EUC_FWD  0              /* seqmod.h's DIR_FWD .. DIR_RAND */
+#define EUC_REV  1
+#define EUC_PING 2
+#define EUC_RAND 3
+int32_t euc_pos(const struct euc_lane *l, int32_t k, int32_t k0, unsigned dir, uint32_t seed);
+/* Melodic Euclid (mode 2). The same 8 bytes: level = VELOCITY (every hit the same), accent = MUT (0 .. 100 %: the chance that a hit takes
+   a neighbour note of the scale, 1 .. 3 degrees away, instead of its own), note = the scale degree (0 = the root), pad_oct = octave only.
+   With a Slicer on the Play Pad: note = the slice (0 = slice 1 = C2), MUT = a neighbour slice, no scale, no octave. */
+#define EUC_MAX_DEGREE 11       /* past the scale's last note it goes on into the next octave */
+int euc_mut(const struct euc_lane *l, int32_t k, uint32_t seed);                /* degrees to add at pulse k: 0, or -3 .. 3 */
+int euc_pitch(const uint8_t *off, int count, int root, int degree, int oct);    /* off = a scale's semitones, root 0 = C; octave 0 = C4 = 60 */
 int euc_hit(const struct euc_lane *l, int32_t k);                               /* hit index + 1, or 0; k from Reset */
 unsigned euc_pulse(const struct euc_lane *l, int32_t k, int32_t k0, unsigned n, unsigned d, uint32_t seed); /* velocity, 0 = none */
 #endif

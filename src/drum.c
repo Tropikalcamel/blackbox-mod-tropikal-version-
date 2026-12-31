@@ -72,7 +72,7 @@ int drum_len(const void *store, unsigned lane)
     return v > DRUM_MAX_LEN ? 0 : (int)v;
 }
 
-/* the sequence's drum.h mode: 1 = Drum, 2 = Euclid Pads (the P_DRUM message's value), 0 = neither */
+/* the sequence's drum.h mode: 1 = Drum, 2 = Euclid Pads, 3 = melodic Euclid (the P_DRUM message's value), 0 = none */
 static unsigned drum_mode(seqmod_state_t *s, const uint8_t *seq)
 {
     int i = seqmod_lane_in(s, seq, 0);
@@ -84,10 +84,15 @@ int drum_is(seqmod_state_t *s, const uint8_t *seq)     /* 1 = Drum or Euclid Pad
     return drum_mode(s, seq) != 0;
 }
 
+int drum_melodic(seqmod_state_t *s, const uint8_t *seq)     /* melodic Euclid: the only one of the three with a pitch to lead */
+{
+    return drum_mode(s, seq) == 3;
+}
+
 int drum_skip(seqmod_state_t *s, const uint8_t *seq, unsigned chan)
 {
     unsigned m = drum_mode(s, seq);
-    return m == 2 || (m == 1 && chan - DRUM_CHAN < DRUM_LANES);     /* Euclid: stock's notes all stay silent */
+    return m >= 2 || (m == 1 && chan - DRUM_CHAN < DRUM_LANES);     /* Euclid: stock's notes all stay silent */
 }
 
 /* does a note with this PLAY value sound on the lane's pass-th time round? */
@@ -106,27 +111,10 @@ static int plays(unsigned cond, int64_t pass)
 static void sound(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, const struct event *e,
                   uint32_t voice, int64_t t, int32_t whole, float duty)
 {
-    unsigned n = e->ratchet < 2 ? 1 : e->ratchet > RATCHET_MAX ? RATCHET_MAX : e->ratchet;
-    int32_t gate = (int32_t)((float)whole * duty + 0.5f) / (int32_t)n, apart = whole / (int32_t)n;
-    uint16_t vel = e->velocity && e->velocity < 128 ? e->velocity : 100u;
-    if (apart < 1)
-        n = 1;
-    if (gate < 1)
-        gate = 1;
-    ratchet_play(seq, clock, a3, a5, voice, e->chan, vel, t, gate);
-    for (unsigned j = 1, i = 0; j < n; j++) {
-        while (i < RATCHET_HITS && s->hit[i].seq)
-            i++;
-        if (i == RATCHET_HITS)
-            break;
-        s->hit[i].voice = voice;
-        s->hit[i].t = t + (int64_t)j * apart;
-        s->hit[i].gate = gate;
-        s->hit[i].chan = e->chan;
-        s->hit[i].vel = vel;
-        s->hit[i].seq = seq;
-        s->hits_used++;
-    }
+    struct rep_plan p;
+    rep_plan(&p, e->ratchet, whole, (int32_t)((float)whole * duty + 0.5f), e->velocity && e->velocity < 128 ? e->velocity : 100u);
+    ratchet_play(seq, clock, a3, a5, voice, e->chan, p.vel[0], t, p.gate[0]);
+    rep_book(s, seq, voice, e->chan, &p, t);
 }
 
 void drum_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint32_t a5, const int64_t *win)
@@ -134,7 +122,7 @@ void drum_tick(seqmod_state_t *s, uint8_t *seq, uint8_t *clock, int32_t a3, uint
     const uint8_t *pat = *(uint8_t *const *)(seq + SEQ_PLAYING);
     int64_t t0 = win[0], t1 = win[1];
     unsigned mode = drum_mode(s, seq);
-    if (mode == 2) {                                    /* Euclid Pads: euclidlive.c */
+    if (mode >= 2) {                                    /* Euclid Pads and melodic: euclidlive.c */
         euclid_tick(s, seq, clock, a3, a5, win);
         return;
     }
