@@ -80,6 +80,7 @@ void lxr_trigger(struct lxr_state *st, unsigned q, unsigned model, uint8_t note,
 void lxr_post_trigger(struct lxr_state *st, unsigned q, uint8_t note, uint8_t vel);
 void lxr_apply_params(struct lxr_state *st, unsigned q, unsigned model, const struct lxr_params *p);
 void lxr_render_voice(struct lxr_state *st, unsigned q, unsigned model, float *l, float *r, int nframes);
+float lxr_gain_b2(const struct lxr_state *st, unsigned q);
 uint8_t *lxr_filt_obj_b2(struct lxr_state *st, unsigned q);
 void lxr_save_xml_b2(void *prn, uint8_t *mem, struct lxr_state *st);
 void lxr_load_xml_b2(void *doc, uint8_t *mem);

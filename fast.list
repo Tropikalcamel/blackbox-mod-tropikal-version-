@@ -36,3 +36,6 @@ test_synkitsnd.py            # its sound: slots, Choke, cost, per-slot values; t
 test_instr.py                # instrument files by touch: a pad or slot saved, loaded and compared setting by setting; refusals; multisamples
 # LXR 1k3: the bank 2 write and the watchdog, and the reason on Tools
 test_b2fix.py
+# GOAT 1a: the physical modelling engine
+test_goat.py                 # its sound against the emulator page, notes, Mono / Poly 2, the drum lines
+test_goatins.py              # its files, Model and Poly Mode by touch and knobs

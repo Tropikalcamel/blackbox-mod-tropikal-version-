@@ -124,7 +124,7 @@ e.uc.mem_write(VIEW + 0x29C, struct.pack("<H", 0x0000))  # pad 0
 call5("sel_view_tick_b2", 0, MEM, LST, VIEW, 0)
 TL, TR, BL, BR = VIEW + 0x670, VIEW + 0xC30, VIEW + 0x950, VIEW + 0xF10
 check("Waveform LXR knobs bound with real non-zero ranges",
-      ranges.get(TL) == (1, 6) and ranges.get(TR) == (0, 5) and
+      ranges.get(TL) == (1, 7) and ranges.get(TR) == (0, 5) and
       ranges.get(BL) == (0, 1000) and ranges.get(BR) == (0, 1000), ranges)
 check("Waveform LXR knobs receive initial values from DYN_LXR",
       vals.get(TL) == 4 and vals.get(TR) == 0 and vals.get(BL) == 0 and vals.get(BR) == 200, vals)

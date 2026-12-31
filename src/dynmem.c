@@ -24,6 +24,8 @@
 #include <stdint.h>
 #include "dyn.h"
 #include "macro.h"
+#include "goat.h"
+#include "instr.h"
 
 #define FN(a) ((a) | 1u)
 typedef int (*setting_fn)(const void *store, unsigned param);
@@ -72,7 +74,12 @@ static void irq_restore(uint32_t pm)
     __asm volatile("msr primask, %0" : : "r"(pm) : "memory");
 }
 
-static const uint32_t slot_bytes[DYN_SLOTS] = {DYN_STRETCH_BYTES, DYN_PRISM_BYTES, DYN_INSERT_BYTES, DYN_RTA_BYTES, DYN_LXR_BYTES};
+static const uint32_t slot_bytes[DYN_SLOTS] = {DYN_STRETCH_BYTES, DYN_PRISM_BYTES, DYN_INSERT_BYTES, DYN_RTA_BYTES, DYN_LXR_BYTES, DYN_GOAT_BYTES};
+
+static volatile uint32_t *slot_ptr(uint8_t *mem, unsigned slot)
+{
+    return slot == DYN_GOAT ? &DYN_GOAT_PTR(mem) : dyn_slot_ptr(mem, slot);
+}
 
 static volatile struct dyn_state *st(uint8_t *mem)
 {
@@ -141,6 +148,7 @@ int dyn_release(uint8_t *mem)
 
     for (int i = 0; i < 16; i++)
         DYN_LXR_VOICE(mem)[i] = 0;
+    goat_forget(mem);
     *(volatile uint32_t *)(mem + DYN_LXR_CFG_OFFSET) = 0;
     uint32_t held[DYN_SLOTS], any = 0;
     uint32_t pm = irq_off();         /* dyn_poll (GUI task) cannot take a block half way through this */
@@ -150,7 +158,7 @@ int dyn_release(uint8_t *mem)
     s->want = 0;
     s->unmet = 0;
     for (int i = 0; i < DYN_SLOTS; i++) {
-        volatile uint32_t *slotp = dyn_slot_ptr(mem, (unsigned)i);
+        volatile uint32_t *slotp = slot_ptr(mem, (unsigned)i);
         held[i] = *slotp;
         *slotp = 0;                  /* the audio task and the screens see nothing from now on */
         any |= held[i];
@@ -197,6 +205,8 @@ static uint32_t needs(uint8_t *mem, volatile struct dyn_state *s)
         bits |= 1u << DYN_STRETCH;
     if (DYN_LXR_VOICE(mem)[q] != 0)
         bits |= (1u << DYN_LXR) | (1u << DYN_INSERT);
+    if (DYN_LXR_VOICE(mem)[q] == GOAT_MODEL)
+        bits |= 1u << DYN_GOAT;
     s->scan = (uint8_t)(q + 1u);
     if (q == 15u)
         s->pad_needs = bits;         /* a whole pass seen: use it */
@@ -242,7 +252,7 @@ void dyn_tick(uint8_t *mem)
     uint32_t need = needs(mem, s);
     uint32_t unmet = 0, ask = 0;
     for (int i = 0; i < DYN_SLOTS; i++) {
-        if (!(need & (1u << i)) || *dyn_slot_ptr(mem, (unsigned)i))
+        if (!(need & (1u << i)) || *slot_ptr(mem, (unsigned)i))
             continue;
         uint32_t lo = POOL_LOW, top = POOL_HIGH, bytes = slot_bytes[i];
         if (s->still < STILL_BLOCKS || top <= lo || top - lo < bytes + 0x20u + DYN_RESERVE) {
@@ -267,11 +277,12 @@ void dyn_poll(uint8_t *mem)
     volatile struct dyn_state *s = st(mem);
     s->frames++;
     rack_poll(mem);                                          /* rack.c: Load All, the slots' names */
+    goat_poll(mem);                                          /* goat.c: a drum that waited for the block */
     uint32_t a = s->ask;
     if (!a || a > DYN_SLOTS)
         return;
     unsigned i = a - 1u;
-    volatile uint32_t *slotp = dyn_slot_ptr(mem, i);
+    volatile uint32_t *slotp = slot_ptr(mem, i);
     uint32_t pm = irq_off();
     uint32_t lo = POOL_LOW, top = POOL_HIGH, bytes = slot_bytes[i];
     if (s->ask == a && !*slotp && !s->holdoff && !loading() && top > lo && top - lo >= bytes + 0x20u + DYN_RESERVE) {

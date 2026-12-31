@@ -51,7 +51,7 @@ def block(x):
     calls.clear()
     e.uc.reg_write(UC_ARM_REG_R4, OBJ)
     e.w32(STACK, N)
-    e.call("fx2_core_thunk", STATE, IN, OL, OR_)
+    e.call("fx2_core_thunk", STATE, IN, OL, OR_, count=5_000_000)      # the first call also checks all of bank 2, longer with its size
     return (list(struct.unpack(f"<{N}f", e.uc.mem_read(OL, 4 * N))), list(struct.unpack(f"<{N}f", e.uc.mem_read(OR_, 4 * N))))
 
 

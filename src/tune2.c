@@ -9,6 +9,7 @@
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
 #include "tune.h"
 #include "rack.h"
+#include "goat.h"
 
 #define FN(a) ((a) | 1u)
 typedef int (*setting_fn)(const void *store, unsigned param);
@@ -522,6 +523,7 @@ void tune_disk_poll(uint8_t *mem)
     if (!mem)
         return;
     rack_disk_b2(mem);                               /* the drum rack's kit files */
+    goat_pulse_disk(mem);                            /* a GOAT pad's recordings */
     struct tune *t = (struct tune *)(mem + TUNE_OFFSET);
     if (t->magic != TUNE_MAGIC)
         return;

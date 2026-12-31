@@ -28,7 +28,7 @@
 
 #define DYN_ORIGIN    0x56800u                     /* the old PRISM_BYTES: offsets are "0x56800 + x" */
 #define DYN_FIRST     (DYN_ORIGIN + 0x37700u)      /* first byte of the permanent block */
-#define DYN_END       (DYN_ORIGIN + 0x4fc10u)      /* one past the last (+0x400 for instr.h; +0x800 for the Synth Kit, synkit.h; +0x1000 for the drum rack, rack.h; +0x3800 for ENV2; net -0x2000 boot SDRAM via 0x47 cell cap 96->64) */
+#define DYN_END       (DYN_ORIGIN + 0x53410u)      /* one past the last (+0x3800 for goat.h; +0x400 for instr.h; +0x800 for the Synth Kit, synkit.h; +0x1000 for the drum rack, rack.h; +0x3800 for ENV2; net -0x2000 boot SDRAM via 0x47 cell cap 96->64) */
 #define DYN_PERM      (DYN_END - DYN_FIRST)        /* what master_alloc takes from the permanent allocator */
 
 /* the permanent block, low to high */
@@ -46,6 +46,8 @@
 #define DYN_LXR_CFG_BYTES    0x400u
 #define IN_OFFSET        (DYN_ORIGIN + 0x4f810u)   /* instr.h: instrument files */
 #define IN_BYTES         0x400u
+#define GOAT_KEEP_OFFSET (DYN_ORIGIN + 0x4fc10u)   /* goat.h: each pad's drum as it was loaded */
+#define GOAT_KEEP_BYTES  0x3800u
 #define ENV2_OFFSET      (DYN_ORIGIN + 0x4a810u)   /* env2.h: 16x32 polyphonic Env 2 + PadView strip UI, 0x3800 */
 #define RACK_OFFSET      (DYN_ORIGIN + 0x4e010u)   /* rack.h: the drum rack, 0x1000 */
 #define SK_OFFSET        (DYN_ORIGIN + 0x4f010u)   /* synkit.h: the Synth Kit's slots */
@@ -59,14 +61,16 @@
    0x4a810 = DYN_END (tune.h moved from here to 0x48110) */
 
 /* the table's slots, and what each one holds */
-enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_LXR, DYN_SLOTS };
+enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_LXR, DYN_GOAT, DYN_SLOTS };
 #define DYN_PRISM_BYTES   0x56800u                 /* prism.c (Tape borrows it) */
 #define DYN_INSERT_BYTES  0x21800u                 /* insert.c's struct ins_bank */
 #define DYN_RTA_BYTES     0x10000u                 /* rta.h */
 #define DYN_STRETCH_BYTES 0x58000u                 /* stretch.c's STR_BYTES (it asserts) */
 #define DYN_LXR_PADS_BYTES 0x4000u                 /* lxr_engine.c's struct lxr_state (16 KB, 16 per-pad voices) */
 #define DYN_LXR_BYTES     0x8400u                  /* and a second one for the Synth Kit's eight voices, + its struct sk_run */
+#define DYN_GOAT_BYTES    0x3f000u                 /* goat.h's struct goat_bank */
 
+/* bank 1 uses it too, and has no room: slot DYN_GOAT's word is DYN_GOAT_PTR, not here */
 static inline volatile uint32_t *dyn_slot_ptr(uint8_t *mem, unsigned slot)
 {
     return slot == DYN_LXR ? (volatile uint32_t *)(mem + DYN_LXR_PTR_OFFSET)
@@ -94,7 +98,10 @@ struct dyn_state {
     uint32_t pad_needs;           /* bit per slot, from the last full pad scan */
     volatile uint32_t ask;        /* slot + 1: the audio task asks the GUI task to take that block (0 = nothing) */
     volatile uint32_t frames;     /* GUI frames run (dyn_poll) */
+    volatile uint32_t goat;       /* address of the GOAT block, 0 = none */
 };
+_Static_assert(sizeof(struct dyn_state) <= 0x80u, "dyn_state reaches the LXR's words in its tail");
+#define DYN_GOAT_PTR(mem) (((volatile struct dyn_state *)((mem) + DYN_STATE_OFFSET))->goat)
 #define DYN_MAGIC 0x314e5944u     /* "DYN1" */
 
 /* bank 2 (dynmem.c); bank 1 calls them only when b2_live() */

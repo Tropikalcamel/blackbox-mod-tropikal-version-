@@ -11,6 +11,7 @@
 #include "tune.h"
 #include "synkit.h"
 #include "instr.h"
+#include "goat.h"
 
 #define FN(addr) ((addr) | 1u)
 typedef int  (*r_setting_fn)(const void *store, unsigned param);
@@ -101,6 +102,7 @@ typedef int  (*r_xml_int_fn)(void *attr, int *out);
 #define APP_SCREEN   (APP[0x8ca4])
 #define SCREEN_WAVE  6
 #define SCREEN_BROWSE 8
+#define SCREEN_PADFX 0x1b             /* a pad's page 3: FX, and the GOAT tab */
 #define SCREEN_LOAD 4                 /* an empty pad's load page */
 #define ASSETS       576u
 #define ASSET(n)     (APP + 0x3078u + (n) * 0x28u)      /* the sample's settings; + 0x10 its path, + 0x20 its id */
@@ -768,7 +770,7 @@ static void job_step(struct rack_state *r)
 }
 
 /* what the kit job (below) is waiting for */
-enum { JOB_RACK, JOB_SYNTH, JOB_INS };                  /* kit_synth: whose file it is */
+enum { JOB_RACK, JOB_SYNTH, JOB_INS, JOB_PULSE };                  /* kit_synth: whose file it is */
 enum { KIT_IDLE, KIT_ASK, KIT_WRITE, KIT_BROWSE, KIT_HEAD, KIT_LINE, KIT_CHECK, KIT_FILE };
 static void kit_step(struct rack_state *r);
 
@@ -1288,7 +1290,7 @@ static void kit_named(struct rack_state *r, const char *path)
     r->kit_name[i] = 0;
 }
 
-static const char *kit_dir(const struct rack_state *r) { return INS(r) ? "\\INSTRUMENTS" : "\\KITS"; }
+static const char *kit_dir(const struct rack_state *r) { return r->kit_synth >= JOB_INS ? "\\INSTRUMENTS" : "\\KITS"; }
 
 static uint8_t *kit_browser(const struct rack_state *r) { return (uint8_t *)r->kit_view + WAVE_TO_BROWSER; }
 
@@ -1317,7 +1319,7 @@ static void kit_browse(uint8_t *mem, struct rack_state *r, uint8_t *view)
     r->kit_view = (uint32_t)view;
     char *dir = (char *)kit_browser(r) + 0xaca;
     copy(r->dir, dir, sizeof r->dir);                   /* the browser's folder of samples: put back afterwards */
-    copy((char *)APP + 0xe990u, INS(r) ? "*.ins" : "*.kit", 256u);
+    copy((char *)APP + 0xe990u, r->kit_synth == JOB_PULSE ? "*.wav" : INS(r) ? "*.ins" : "*.kit", 256u);
     APP[0xea8fu] = 0;
     ((struct tune *)(mem + TUNE_OFFSET))->browsing = TUNE_BROWSE_KIT;     /* no preview, and Load comes to rack_kit_pick */
     __asm__ volatile("dmb" ::: "memory");
@@ -1333,6 +1335,44 @@ static void browser_back(struct rack_state *r)
     child[0xcca] = 0;                                   /* the file it would look for in there */
 }
 
+/* ---- GOAT's pulses: a WAV file for a stroke (goat_pulse.c reads it) ---- */
+
+#define PAD_TO_WAVE (0xf4d0u - 0x732d8u)                /* the pad's pages and the Waveform page, parts of one screen object */
+
+static void pulse_say(struct in_state *in, unsigned what)
+{
+    in->load_say = (uint8_t)what;                       /* env2_ui.c pulse_button's list */
+    in->load_until = (fw_ticks() + SAY_MS) | 1u;
+}
+
+void rack_pulse_browse(uint8_t *mem, unsigned q, uint8_t *view)
+{
+    struct rack_state *r = rack_get(mem);
+    struct in_state *in = in_get(mem);
+    if (!r || r->kit != KIT_IDLE || r->kit_req || r->job != RACK_IDLE) {
+        pulse_say(in, 1);
+    } else if (goat_pulse_state(mem, q, 0) < 0) {
+        pulse_say(in, 2);
+    } else {
+        r->kit_ask[0] = 0;
+        r->kit_synth = JOB_PULSE;
+        in->q = (uint8_t)q;
+        kit_browse(mem, r, view + PAD_TO_WAVE);
+    }
+}
+
+static void pulse_pick(uint8_t *mem, const char *file, unsigned n)
+{
+    struct in_state *in = in_get(mem);
+    if (n <= 4u || file[n - 4u] != '.' || (file[n - 3u] | 32) != 'w')       /* a folder, or Load All */
+        pulse_say(in, 3);
+    else if (DYN_LXR_VOICE(mem)[in->q & 15u] != GOAT_MODEL || !goat_pulse_set(mem, in->q, in->goat_stroke, file))
+        pulse_say(in, 0);
+    else
+        APP_DIRTY = 1;
+    fw_screen(APP, SCREEN_PADFX, 0, 0);
+}
+
 void rack_kit_pick(uint8_t *mem, uint8_t *app, const char *path)
 {
     struct rack_state *r = rack_get(mem);
@@ -1344,6 +1384,10 @@ void rack_kit_pick(uint8_t *mem, uint8_t *app, const char *path)
         copy(file, path ? path : "", sizeof file);      /* it may lie in the browser's own folder text */
         browser_back(r);
         r->kit = KIT_IDLE;
+        if (r->kit_synth == JOB_PULSE) {
+            pulse_pick(mem, file, n);
+            return;
+        }
         int ins = INS(r), there = ins || (r->kit_synth == JOB_SYNTH ? SK(mem)->pad : r->pad) != RACK_NONE;
         if (n > 4u && file[n - 4u] == '.' && (file[n - 3u] | 32) == (ins ? 'i' : 'k') && there && r->job == RACK_IDLE) {
             copy(r->dir, file, sizeof r->dir);
@@ -1506,6 +1550,8 @@ static void kit_step(struct rack_state *r)
         if (APP_SCREEN != SCREEN_BROWSE) {              /* left without a kit */
             browser_back(r);
             r->kit = KIT_IDLE;
+            if (r->kit_synth == JOB_PULSE && APP_SCREEN == SCREEN_WAVE)     /* its back arrow goes to the Waveform page */
+                fw_screen(APP, SCREEN_PADFX, 0, 0);
         } else if (r->kit_seen < 4u) {                  /* it opens in the folder of the pad's sample (0x080b30ae): on to the kits */
             char *dir = (char *)kit_browser(r) + 0xaca;
             r->kit_seen++;
@@ -1952,7 +1998,7 @@ void rack_wave_tick(uint8_t *mem, uint8_t *view)
             fw_rect(b, rc);
             fw_hide(b, 1);
         }
-        in->ui_one = in->ui_low = 0;
+        in->ui_one = in->ui_low = in->ui_goat = 0;
         menu_show(r, 0);
         fw_add_child(view, view + VIEW_WAVE);
         for (unsigned k = 0; k < 4u; k++)
@@ -1998,13 +2044,23 @@ void rack_wave_tick(uint8_t *mem, uint8_t *view)
     int moved = 0;
     for (unsigned k = 0; k < 7u; k++) {                 /* "...", its four entries, the slot's two */
         uint8_t *b = k < 5u ? r->menu[k] : in->btn[k - 5u];
-        int off = !k ? !(on || (one && !strip)) : !r->menu_on || list || (k >= 5u ? !on || r->say_until : k > MENU_LOAD ? !on : !on && (!one || r->say_until));
+        int off = !k ? !(on || (one && !strip)) : !r->menu_on || list || (k >= 5u ? !on || r->say_until : k > MENU_LOAD ? !on && !(k == MENU_COPY && in->ui_goat && one && (r->menu_armed || !r->say_until)) : !on && (!one || r->say_until));
         if (b[0x30] != off) {
             fw_hide(b, off);
             moved = 1;
         }
         fw_btn_lit(b, !k ? r->menu_on : k < 5u && r->menu_armed == k);
     }
+    int goat = !on && q >= 0 && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL;
+    if (in->ui_goat != goat) {
+        in->ui_goat = (uint8_t)goat;
+        fw_btn_text(r->menu[MENU_COPY], goat ? "Reset" : "Copy");
+        moved = 1;
+    }
+    if (!on)
+        for (unsigned k = 1; k < 4u && (goat || moved); k++)    /* Wave, FM and Click are the LXR's */
+            if (view[wave_knobs[k] + 0x30u] != goat)
+                fw_hide(view + wave_knobs[k], goat);
     if (moved)
         view[VIEW_WAVE + WAVE_DIRTY] = 1;
     if (!on)
@@ -2085,7 +2141,16 @@ int rack_wave_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
             menu_tap(mem, r, q, view, k);
         else if (msg[0] == 2u && one && k == MENU_DOTS)
             menu_dots(r);
-        else if (msg[0] == 2u && one && k <= MENU_LOAD)
+        else if (msg[0] == 2u && one && k == MENU_COPY && in_get(mem)->ui_goat) {       /* a GOAT pad's Reset */
+            int again = r->menu_armed == MENU_COPY;
+            r->menu_armed = again ? 0 : MENU_COPY;
+            if (again) {
+                goat_reset(mem, q);
+                APP_DIRTY = 1;
+                view[VIEW_WAVE + WAVE_DIRTY] = 1;
+            }
+            say(r, again ? "Drum as it was loaded" : "Tap Reset again");
+        } else if (msg[0] == 2u && one && k <= MENU_LOAD)
             ins_tap(mem, r, q, IN_PAD, view, k == MENU_LOAD);
         return 1;
     }

@@ -2,6 +2,8 @@
 firmware/*
 !firmware/README.md
 *.bin
+# GOAT's pulses are recordings that are not ours to publish: they lie beside the .ins files, but never in the repository.
+instruments/GOAT/*.wav
 *.elf
 *.o
 out/

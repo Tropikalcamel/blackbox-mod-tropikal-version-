@@ -270,6 +270,7 @@ site,status,LXR,GEN
 0x080c064c,shared,ps_roll_rect,ps_roll_rect
 0x080c0880,gen,,ps_gen_label
 0x080c08b8,shared,pf_menu_add,pf_menu_add
+0x080c0ca6,gen,,mode_list_populate
 0x080c145c,shared,pf_refresh,pf_refresh
 0x080c179a,shared,ratchet_knob,ratchet_knob
 0x080c17ba,shared,pf_pitch,pf_pitch

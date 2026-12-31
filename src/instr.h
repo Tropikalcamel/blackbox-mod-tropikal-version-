@@ -7,6 +7,7 @@
  *   set gaindb -3000                a setting, by the name it has in preset.xml; LXR model and knobs too
  *   mod pitch lfo1 0 250            a modulation slot: target, source (or #code), slot, amount
  *   slice 0 4800 9600               slice starts, up to eight a line
+ *   goat tune 260                   a GOAT pad's drum, one number a line; a stroke's four in a row (goat.c)
  *   choke 1                         a kit slot's; a pad leaves it out
  *   asset \KIT\C2.wav               a multisample's file; the `set` lines after it are its own
  *
@@ -20,6 +21,7 @@
 #include <stdint.h>
 #include "dyn.h"
 #include "lxr_engine.h"
+#include "goat.h"
 
 #define IN_MAGIC     0x31534e49u     /* "INS1" */
 #define IN_PAD       0xffu           /* `slot`: the whole pad */
@@ -37,12 +39,18 @@ struct in_state {
     int16_t k[P_LXR_COUNT];
     uint16_t name_at;                /* the pad and slot `name` belongs to, + 1 */
     char name[32];                   /* the last one saved or loaded there: offered again */
+    uint8_t ui_goat;                 /* the Waveform page shows a GOAT pad: only the Model knob */
+    uint8_t goat_page, goat_stroke;  /* the GOAT tab: its page, and the stroke of its Hit and Exc pages */
+    uint8_t load_on, load_say;       /* that tab's file button is built; what it says for a while (rack.c LOADED_) */
+    uint32_t load_until;
+    uint8_t load[0xa0];              /* the button: the stroke's pulse file, a tap opens the browser */
 };
 _Static_assert(sizeof(struct in_state) <= IN_BYTES, "in_state exceeds its part of the permanent block");
 #define IN(mem)      ((struct in_state *)((mem) + IN_OFFSET))
 
 /* GUI task, bank 2 */
 struct in_state *in_get(uint8_t *mem);
+const struct goat_patch *in_drum(uint8_t *mem, unsigned q); /* a GOAT pad's drum, also while it waits for its block */
 int in_single(uint8_t *mem, unsigned q);                    /* pad q is no kit and has a sample or an LXR sound */
 void in_name(uint8_t *mem, char *out, unsigned size);       /* the name to offer for q / slot */
 void in_keep(uint8_t *mem, const char *path);                /* "\INSTRUMENTS\Name.ins": the name from now on */

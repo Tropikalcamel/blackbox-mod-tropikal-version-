@@ -117,6 +117,7 @@ unsigned rack_slot(int note);                                       /* and back;
 int rack_note(unsigned slot);                                       /* the key that plays a slot */
 int rack_roll(uint8_t *mem, const uint8_t *view);                   /* the piano roll plays the rack: its pad, else -1 (pianoslice2.c) */
 void rack_poll(uint8_t *mem);
+void rack_pulse_browse(uint8_t *mem, unsigned q, uint8_t *view);    /* GOAT's Exc page: the browser for a pulse, and back to the pad's page */
 int rack_mode_b2(uint8_t *mem, uint8_t *app, void *ref, int pos);   /* a new mode for a pad: 1 = handled (Drum) */
 void rack_load_tick(uint8_t *mem, uint8_t *view);                   /* the empty pad's load page: Drum next to 1x and Multi */
 int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg);   /* 1 = handled */

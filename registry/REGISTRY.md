@@ -37,6 +37,8 @@ disassembly. Nothing in this file was tested on the unit. No code was changed.
 | 0x19a | Drive (`lxrdrive`) | Drum lengths, pads 1-4 (`drumlen`) |
 | 0x19c | Noise freq (`lxrnoifrq`) | Drum lengths, pads 5-8 (`drumlenb`) |
 
+0x17a on seqmod-euclid (2026-12-30): 1 = Drum, 2 = Euclid Pads, 3 kept for melodic Euclid. Earlier GEN builds register it with maximum 1.
+
 They do no harm while the builds stay apart: projects keep settings by name, not by number. One side must get new numbers before a merge.
 
 ### The 8 ids the Follow trace called free
@@ -57,6 +59,7 @@ Offsets are DYN_ORIGIN + x. The two lines use **no overlapping areas**.
 
 | Area | Bytes | Line | Use |
 |---|---:|---|---|
+| **0x3772c** | **4** | **LXR (claimed 2026-12-30, GOAT 1a)** | address of the GOAT heap block (last word of struct dyn_state) |
 | 0x37780 | 4 | LXR | address of the LXR heap block (dyn_state tail) |
 | 0x37790 | 16 | LXR | LXR voice per pad (dyn_state tail) |
 | 0x43b80 .. 0x43e00 | 640 | LXR up to 1f; free from LXR 1g on | was the LXR settings cache (sequence page tail) |
@@ -64,7 +67,8 @@ Offsets are DYN_ORIGIN + x. The two lines use **no overlapping areas**.
 | **0x4e010 .. 0x4f010** | **4,096** | **LXR (claimed 2026-12-29)** | drum rack (rack.h), 2,448 used. Moves DYN_END to 0x4f010 on LXR; GEN keeps 0x4e010 and must not use this area |
 | **0x4f010 .. 0x4f410** | **1,024** | **LXR (claimed 2026-12-29, LXR 1g)** | Synth Kit slots (synkit.h), 728 used |
 | **0x4f410 .. 0x4f810** | **1,024** | **LXR (claimed 2026-12-29, LXR 1g)** | LXR settings cache, moved from 0x43b80 because of two more knobs. DYN_END on LXR is now 0x4f810; GEN must not use this area |
-| **0x4f810 .. 0x4fc10** | **1,024** | **LXR (claimed 2026-12-30, LXR 1j)** | instrument files (instr.h), 416 used. DYN_END on LXR is now 0x4fc10; GEN must not use this area |
+| **0x4f810 .. 0x4fc10** | **1,024** | **LXR (claimed 2026-12-30, LXR 1j)** | instrument files (instr.h), 416 used (GOAT 1a2: 888, the drum that waits for its block). DYN_END on LXR 1j..GOAT 1a2 is 0x4fc10; GEN must not use this area |
+| **0x4fc10 .. 0x53410** | **14,336** | **LXR (claimed 2026-12-31, GOAT 1b, PC build)** | GOAT drums as loaded, 16 pads, and the pulse being read from the card (goat.h, struct goat_keep); magic cleared at boot in master.c. DYN_END on LXR is now 0x53410; GEN must not use this area |
 | LFO block tail | 0x100 + 0x874 | GEN | drum lanes, GEN patterns B-D |
 | repeat tail | 1,152 | GEN | Evolve state |
 | pianostrip tail | 0x138 + 0x48 | GEN | GEN page, MUT screen |
@@ -72,10 +76,13 @@ Offsets are DYN_ORIGIN + x. The two lines use **no overlapping areas**.
 | arp tail | in arp_state | GEN | pitch output |
 | tune | in struct tune | GEN | GEN tuning marks per pad |
 | **0x437e0 .. 0x43b80** | **928** | **RESERVED: GEN Follow** | sequence page tail, below LXR's cache |
+| **seqmod tail +0xd20 (merge tree seqmod-eucmel, from follow eda04ef)** | **728** | **GEN, Euclid (2026-12-30)** | Euclid table: 16 sequences, pending Resets, requests; 8 B left in the slot |
+| **repeat tail +0x160 (same tree)** | **172** | **GEN, Euclid (2026-12-30)** | Euclid page; 372 B left below / around pitch's Evolve slots. On the unmerged seqmod-euclid both parts are one 900 B block at repeat +0x160 |
 
 Free tails on GEN: seqmod 736, repeat 544, keys 44, arp 32 (test_layout.py, Follow thread). After Follow's claim the sequence page tail is full,
 except for 212 B behind padmod and 60 B in the macro matrix part.
 Heap, not permanent: LXR takes one more 16 KB block (DYN_LXR) while a pad uses LXR.
+GOAT 1a2 (2026-12-30): one more heap block, 115,712 B (DYN_GOAT), while a pad's model is GOAT. No new setting ids: model 7 of `lxrvoice`, stock's 0xa0 `polymode`. No new hooks.
 Pad store: LXR uses 109 of 112 entries, so three are left for new pad settings after a merge.
 
 ## 3. Bank 1 and bank 2 (PC build, GCC 15.2.1)

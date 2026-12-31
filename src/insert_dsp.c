@@ -358,6 +358,7 @@ void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r
 #include "dyn.h"
 #include "macro.h"
 #include "lxr_engine.h"
+#include "goat.h"
 #include "synkit.h"
 void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem, int typed);
 
@@ -457,6 +458,8 @@ void insert_tick_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst)
     p->input = (uint8_t)in;
     if (lst && mb)
         lxr_sync_pad_b2(mb, lst, q, store, muted);
+    if (mb && (muted || DYN_LXR_VOICE(mb)[q] != GOAT_MODEL))
+        goat_quiet(goat_of(mb), q);                     /* nothing renders it now: its hits must not wait and come back later */
     if (type == INS_OFF) {
         p->type = INS_OFF;
         b->st[q].type = INS_OFF;
@@ -543,7 +546,7 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
     if (q >= 16u)
         return;
     unsigned voice = DYN_LXR_VOICE(mb)[q];
-    if (voice == 0u || voice > LXR_NUM_VOICES)
+    if (voice == 0u || voice > GOAT_MODEL)
         return;
     struct env2_state *e2 = (struct env2_state *)(mb + ENV2_OFFSET);
     if (sk_is(mb, q)) {
@@ -578,7 +581,10 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
     }
     if (note > 127u) note = 127u;
     if (vel > 127u)  vel  = 127u;
-    lxr_trigger(lst, q, voice, (uint8_t)note, (uint8_t)vel);
+    if (voice == GOAT_MODEL)                                             /* Poly Mode: Mono or Poly 2 (goat.c allows no more) */
+        goat_note(goat_of(mb), q, note, vel, 1 + (fw_setting((const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u), 0xa0u) > 0));
+    else
+        lxr_trigger(lst, q, voice, (uint8_t)note, (uint8_t)vel);
     *(volatile uint16_t *)(0x2405ff70u + 14u) |= (uint16_t)(1u << q);   /* DUCK_TRIGS: retrigger LFO 2/3 */
     const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
     lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);
@@ -608,12 +614,16 @@ void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, u
         b2_add_input(p, li, ri, ni);
     if (lxr_on && li && ni > 0 && mb) {
         unsigned v = DYN_LXR_VOICE(mb)[q];
-        if (v >= 1u && v <= LXR_NUM_VOICES) {
+        if (v >= 1u && v <= GOAT_MODEL) {
             const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
             lxr_block_update_b2(mb, lst, q, pad, store, (uint32_t)ni);
             if (sk_is(mb, q)) {
                 sk_render(mb, lst, q, store, li, ri, ni);
                 filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb, 1);    /* the pad's Fidelity */
+            } else if (v == GOAT_MODEL) {
+                lxr_sync_pad_b2(mb, lst, q, store, 0);
+                goat_render(goat_of(mb), q, lxr_gain_b2(lst, q), li, ri, ni);
+                filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb, 0);    /* the pad's own filter */
             } else {
                 lxr_sync_pad_b2(mb, lst, q, store, 0);
                 lxr_render_voice(lst, q, v, li, ri, ni);
