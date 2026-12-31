@@ -85,7 +85,7 @@ struct rack_state {
     uint8_t kit_synth;                     /* whose file the kit job is about: the rack's, the Synth Kit's, an instrument (JOB_ in rack.c) */
     uint8_t play_q;                        /* the pad `playing` is on */
     uint8_t load_synth;                    /* the load page: load_cell's choice: Drum, Synth Kit, Instrument (LOAD_ in rack.c) */
-    uint8_t _r2;
+    uint8_t load_ask;                      /* the load page's list asks what the Synth button makes: LXR or GOAT */
 };
 #define RACK_BYTES   0x1000u
 _Static_assert(sizeof(struct rack_state) <= RACK_BYTES - 16u, "rack_state exceeds its part of the permanent block");
@@ -120,6 +120,8 @@ void rack_poll(uint8_t *mem);
 void rack_pulse_browse(uint8_t *mem, unsigned q, uint8_t *view);    /* GOAT's Exc page: the browser for a pulse, and back to the pad's page */
 int rack_mode_b2(uint8_t *mem, uint8_t *app, void *ref, int pos);   /* a new mode for a pad: 1 = handled (Drum) */
 void rack_load_tick(uint8_t *mem, uint8_t *view);                   /* the empty pad's load page: Drum next to 1x and Multi */
+int rack_load_ask(uint8_t *mem, uint8_t *view, const uint16_t *msg, unsigned id);   /* the Synth button: 0 = not its message, 1 = handled, 2 = LXR was picked */
+int rack_load_asks(uint8_t *mem, const uint8_t *view);              /* that list is open */
 int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg);   /* 1 = handled */
 int rack_value(uint8_t *mem, unsigned q, unsigned id, int *out);    /* a slot setting of the selected slot of the kit on pad q */
 int rack_edit(uint8_t *mem, unsigned q, unsigned id, int value);

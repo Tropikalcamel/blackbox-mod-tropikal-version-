@@ -391,6 +391,7 @@ struct b2_fw_buf {
 
 #include "env2.h"
 float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
+void env2_mod_list_b2(uint8_t *mem, const void *store, unsigned q, const uint16_t *pid, unsigned n, float *out);
 
 static unsigned b2_pad_index(const uint8_t *pad)
 {
@@ -581,13 +582,17 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
     }
     if (note > 127u) note = 127u;
     if (vel > 127u)  vel  = 127u;
-    if (voice == GOAT_MODEL)                                             /* Poly Mode: Mono or Poly 2 (goat.c allows no more) */
-        goat_note(goat_of(mb), q, note, vel, 1 + (fw_setting((const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u), 0xa0u) > 0));
-    else
-        lxr_trigger(lst, q, voice, (uint8_t)note, (uint8_t)vel);
-    *(volatile uint16_t *)(0x2405ff70u + 14u) |= (uint16_t)(1u << q);   /* DUCK_TRIGS: retrigger LFO 2/3 */
     const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
-    lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);
+    if (voice == GOAT_MODEL) {                                           /* Poly Mode: Mono or Poly 2 (goat.c allows no more) */
+        float mod[GM_COUNT];
+        lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);     /* first: this hit's VEL and KEY */
+        env2_mod_list_b2(mb, store, q, goat_mod_ids, GM_COUNT, mod);
+        goat_note(goat_of(mb), q, note, vel, 1 + (fw_setting(store, 0xa0u) > 0), mod);
+    } else {
+        lxr_trigger(lst, q, voice, (uint8_t)note, (uint8_t)vel);
+        lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);
+    }
+    *(volatile uint16_t *)(0x2405ff70u + 14u) |= (uint16_t)(1u << q);   /* DUCK_TRIGS: retrigger LFO 2/3 */
     if (e2->magic == ENV2_MAGIC) {
         e2->v[q][0]._hdr = 0u;
         env2_voice_start_b2(e2, q, 0);
@@ -622,7 +627,9 @@ void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, u
                 filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb, 1);    /* the pad's Fidelity */
             } else if (v == GOAT_MODEL) {
                 lxr_sync_pad_b2(mb, lst, q, store, 0);
-                goat_render(goat_of(mb), q, lxr_gain_b2(lst, q), li, ri, ni);
+                float mod[GM_LIVE];
+                env2_mod_list_b2(mb, store, q, goat_mod_ids, GM_LIVE, mod);
+                goat_render(goat_of(mb), q, lxr_gain_b2(lst, q), li, ri, ni, mod);
                 filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb, 0);    /* the pad's own filter */
             } else {
                 lxr_sync_pad_b2(mb, lst, q, store, 0);

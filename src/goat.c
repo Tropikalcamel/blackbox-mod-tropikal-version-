@@ -10,6 +10,7 @@
  */
 #include "goat.h"
 #include "dyn.h"
+#include "lxr_engine.h"
 #include "goat_math.h"
 
 #pragma GCC optimize("no-tree-loop-distribute-patterns")
@@ -17,13 +18,14 @@
 #define FIELDS (GOAT_DN + GOAT_SN)
 struct range { char name[8]; float lo, hi; };
 static const struct range g_rng[] = {             /* the emulator's faders, in the structs' order; outside them the sound is untested */
-    {"tune", 30, 700}, {"decay", .05f, 3}, {"tilt", 0, 2.5f}, {"thick", 0, 1}, {"glide", 0, 6}, {"rough", 0, 1}, {"sat", 0, 1},
+    {"tune", 30, 700}, {"decay", .05f, 3}, {"tilt", 0, 2.5f}, {"thick", 0, 1}, {"glide", 0, 48}, {"rough", 0, 1}, {"sat", 0, 1},
     {"bfreq", 30, 1500}, {"couple", 0, .7f}, {"bring", .03f, 1.5f}, {"air", 0, 12}, {"cfreq", 100, 4000}, {"cring", .01f, .8f},
     {"clay", 0, 1}, {"ratio", .25f, 8}, {"fm", 0, 1}, {"am", 0, 1}, {"growl", 0, 1}, {"cfm", 0, 1}, {"ceil", 400, 8000},
     {"mfold", 0, 1}, {"buzz", 0, 1}, {"sdet", 0, 100}, {"sring", .03f, 3}, {"sdly", 0, .008f}, {"fold", 0, 1}, {"size", .4f, 2.5f},
     {"cbuzz", 0, 1}, {"fbk", 0, 1}, {"shkt", .05f, 2}, {"shake", 0, 1}, {"shkr", 4, 60}, {"hum", 0, 1}, {"rise", 0, .4f},
     {"cont", 0, 1}, {"wall", 0, 1}, {"sfold", 0, 1}, {"fpath", 0, 1}, {"gsk", 0, 1}, {"shi", 0, 1}, {"sht", .03f, .6f},
     {"sub", 0, 1}, {"sbt", -36, 12}, {"sbd", .03f, 3}, {"lpd", .05f, 3}, {"lpc", 0, 1}, {"mft", 0, 1}, {"msy", 0, 1}, {"flt", 0, 1},
+    {"gld", 0, 1}, {"gsl", -1, 1},
     {"pos", .02f, .96f}, {"hard", 0, 1}, {"noise", 0, 1}, {"mute", 0, 1}, {"mdr", 0, 1}, {"exl", 0, 1}, {"exlp", 200, 20000},
     {"nzlp", 200, 20000}, {"nzt", 0, 1.5f}, {"xc", 0, 3}, {"wgt", 0, 1}, {"bnc", 0, 1}, {"ht", 0, 4},
     {"xln", .002f, GOAT_PULSE_S}, {"xst", 0, 1}, {"xsp", -24, 24}
@@ -278,7 +280,7 @@ static struct goat_voice *take(struct goat_bank *b, unsigned q, int voices)
     return v;
 }
 
-void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int voices)
+void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int voices, const float *mod)
 {
     static const uint8_t white[12] = {0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6};
     if (!b || q >= 16u)
@@ -295,6 +297,19 @@ void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int
     struct goat_stroke s;
     for (unsigned i = 0; i < GOAT_SN; i++)
         ((volatile float *)&s)[i] = ((const float *)&a->p.s[k])[i];      /* volatile: no call to memcpy, which is in bank 1 */
+    struct goat_drum d;
+    for (unsigned i = 0; i < GOAT_DN; i++)
+        ((volatile float *)&d)[i] = ((const float *)&a->p.d)[i];
+    if (mod[GM_DECAY] != 0.0f)
+        d.decay = g_lim(d.decay * g_exp2(mod[GM_DECAY] * 5.9068906f), .05f, 3.0f);        /* .05 .. 3 s */
+    if (d.gld <= 0 && mod[GM_DECAY] != 0.0f)
+        d.gld = a->p.d.decay * .25f * g_sqrt(d.size);                    /* the pitch envelope's time is not DECAY's target */
+    d.glide = g_lim(d.glide + mod[GM_PENV] * 48.0f, 0.0f, 48.0f);
+    d.fm = g_max(d.fm, mod[GM_FM] != 0.0f ? 1e-6f : 0.0f);
+    d.mfold = g_max(d.mfold, mod[GM_MFOLD] != 0.0f ? 1e-6f : 0.0f);
+    d.sub = g_max(d.sub, mod[GM_SUB] != 0.0f ? 1e-6f : 0.0f);
+    s.pos += mod[GM_POS] * .94f;
+    s.hard = g_lim(s.hard + mod[GM_HARD], 0.0f, 1.0f);
     float v = g_min(1.0f, .1f + .9f * (float)vel * (1.0f / 127.0f)), level = 1.0f;
     if (ghost) {
         s.pos += g_max(0.0f, .8f - s.pos) * .27f;
@@ -326,13 +341,14 @@ void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int
         if (b->sum[q][k].xln == s.xln && b->sum[q][k].xst == s.xst && b->sum[q][k].xsp == s.xsp)
             pu.e = b->sum[q][k].e;
     }
-    goat_hit(x, &a->p.d, &s, v, (int)b->seed, &pu);
+    goat_hit(x, &d, &s, v, (int)b->seed, &pu);
+    goat_move(x, mod, 1);
     x->level = level;                                   /* goat_hit clears it */
     x->pad = q;
     x->age = b->age++;
 }
 
-void goat_render(struct goat_bank *b, unsigned q, float gain, float *l, float *r, int n)
+void goat_render(struct goat_bank *b, unsigned q, float gain, float *l, float *r, int n, const float *mod)
 {
     float t[64];
     if (!b || q >= 16u || b->magic != GOAT_MAGIC)
@@ -351,6 +367,7 @@ void goat_render(struct goat_bank *b, unsigned q, float gain, float *l, float *r
         if (!v->on || v->pad != q)
             continue;
         float g = gain * v->level;
+        goat_move(v, mod, 0);
         for (int at = 0; at < n && v->on; at += 64) {
             int m = n - at < 64 ? n - at : 64;
             goat_run(v, t, m);
@@ -637,22 +654,35 @@ void goat_draw(const struct goat_patch *p, uint8_t *buf, int cw, int ch)
 
 /* ---- the knobs ---- */
 
-enum { K_PCT, K_HZ, K_TIME, K_X, K_SIZE, K_MS, K_LEN, K_STROKE, K_GATE, K_KIND, K_HAND, K_SEMI };      /* how a knob runs and reads; HZ, TIME, X and SIZE in equal steps by ear */
+enum { K_PCT, K_HZ, K_TIME, K_X, K_SIZE, K_MS, K_LEN, K_STROKE, K_GATE, K_KIND, K_HAND, K_SEMI, K_DROP, K_FALL, K_BOTH };      /* how a knob runs and reads; HZ, TIME, X, SIZE and FALL in equal steps by ear */
 #define D_(f) (__builtin_offsetof(struct goat_drum, f) / 4u)
 #define S_(f) (GOAT_DN + __builtin_offsetof(struct goat_stroke, f) / 4u)
-static const struct { char name[10]; uint8_t f, how; } g_knobs[6][8] = {       /* in the grid's order: left block down, down, then the right one */
+static const struct { char name[10]; uint8_t f, how; } g_knobs[7][8] = {       /* in the grid's order: left block down, down, then the right one */
     {{"TILT", D_(tilt), K_PCT}, {"THICK", D_(thick), K_PCT}, {"AIR TONE", D_(bfreq), K_HZ}, {"AIR DEC", D_(bring), K_TIME},
      {"WALL TONE", D_(cfreq), K_HZ}, {"WALL DEC", D_(cring), K_TIME}, {"WALL LVL", D_(clay), K_PCT}, {"HIGHS", D_(shi), K_PCT}},
     {{"RATIO", D_(ratio), K_X}, {"STR DEC", D_(sring), K_TIME}, {"FOLD", D_(fold), K_PCT}, {"CONTACT", D_(cont), K_PCT},
      {"FEEDBACK", D_(fbk), K_PCT}, {"SUSTAIN", D_(shkt), K_TIME}, {"PHASE", D_(sdly), K_MS}, {"HUM", D_(hum), K_PCT}},
     {{"FM", D_(fm), K_PCT}, {"AM", D_(am), K_PCT}, {"CEILING", D_(ceil), K_HZ}, {"STR GROWL", D_(growl), K_PCT},
-     {"MIX FOLD", D_(mfold), K_PCT}, {"SOFT FOLD", D_(sfold), K_PCT}, {"SUB", D_(sub), K_PCT}, {"SUB DEC", D_(sbd), K_TIME}},
+     {"MIX FOLD", D_(mfold), K_PCT}, {"SOFT FOLD", D_(sfold), K_PCT}},
     {{"STROKE", 0, K_STROKE}, {"POSITION", S_(pos), K_PCT}, {"HARD", S_(hard), K_PCT}, {"MUTE", S_(mute), K_PCT},
      {"LEVEL", S_(exl), K_PCT}, {"CUTOFF", S_(exlp), K_HZ}, {"NOISE", S_(noise), K_PCT}, {"NOISE LEN", S_(nzt), K_LEN}},
     {{"STROKE", 0, K_STROKE}, {"EXCITER", S_(xc), K_KIND}, {"LENGTH", S_(xln), K_TIME}, {"START", S_(xst), K_PCT},
      {"SPEED", S_(xsp), K_SEMI}, {"HAND", S_(ht), K_HAND}, {"WEIGHT", S_(wgt), K_PCT}, {"BOUNCE", S_(bnc), K_PCT}},
+    {{"TUNE", D_(tune), K_HZ}, {"PITCH ENV", D_(glide), K_DROP}, {"ENV TIME", D_(gld), K_FALL}, {"SLOPE", D_(gsl), K_BOTH},
+     {"SUB", D_(sub), K_PCT}, {"SUB PITCH", D_(sbt), K_SEMI}, {"SUB DEC", D_(sbd), K_TIME}, {"DECAY", D_(decay), K_TIME}},
     {{"TUNE", D_(tune), K_HZ}, {"DECAY", D_(decay), K_TIME}, {"GATE", D_(lpd), K_GATE}, {"SIZE", D_(size), K_SIZE}, {"STRINGS", D_(buzz), K_PCT}}
 };
+
+const uint16_t goat_mod_ids[GM_COUNT] = {P_LXR_COARSE, P_LXR_FM_AMT, P_LXR_DRIVE, P_LXR_MOD, P_LXR_P_DEC, P_LXR_P_AMT, P_LXR_PWM, P_LXR_CLICK};
+
+unsigned goat_target(unsigned page, unsigned k)
+{
+    static const uint8_t f[GM_COUNT] = {D_(tune), D_(fm), D_(mfold), D_(sub), D_(decay), D_(glide), S_(pos), S_(hard)};
+    for (unsigned i = 0; goat_knob_name(page, k) && g_knobs[page][k].how != K_STROKE && i < GM_COUNT; i++)
+        if (f[i] == g_knobs[page][k].f)
+            return goat_mod_ids[i];
+    return 0;
+}
 
 const char *goat_knob_name(unsigned page, unsigned k)
 {
@@ -669,8 +699,14 @@ static unsigned place(unsigned page, unsigned k, unsigned stroke)
     return f < GOAT_DN ? f : f + (stroke & 3u) * GOAT_SN;
 }
 
-static const struct range *range_of(unsigned page, unsigned k) { return &g_rng[g_knobs[page][k].f]; }
-static int by_ear(unsigned how) { return how == K_HZ || how == K_TIME || how == K_X || how == K_SIZE || how == K_GATE; }
+static const struct range g_fall = {"", .003f, 1.0f};    /* ENV TIME: the number itself may be 0 (goat.h gld) */
+static const struct range *range_of(unsigned page, unsigned k) { return g_knobs[page][k].how == K_FALL ? &g_fall : &g_rng[g_knobs[page][k].f]; }
+static float value_of(const struct goat_patch *p, unsigned page, unsigned k, unsigned stroke)
+{
+    float v = ((const float *)p)[place(page, k, stroke)];
+    return g_knobs[page][k].how == K_FALL && v <= 0 ? p->d.decay * .25f * g_sqrt(p->d.size) : v;
+}
+static int by_ear(unsigned how) { return how == K_FALL || how == K_HZ || how == K_TIME || how == K_X || how == K_SIZE || how == K_GATE; }
 
 int goat_knob_get(const struct goat_patch *p, unsigned page, unsigned k, unsigned stroke)
 {
@@ -680,7 +716,7 @@ int goat_knob_get(const struct goat_patch *p, unsigned page, unsigned k, unsigne
         return (int)(stroke & 3u) * 333;
     if (how == K_GATE && p->d.flt < .5f)                /* the low pass gate: its closing time, and no gate at the right end */
         return 1000;
-    float v = g_lim(((const float *)p)[place(page, k, stroke)], r->lo, r->hi);
+    float v = g_lim(value_of(p, page, k, stroke), r->lo, r->hi);
     float x = by_ear(how) ? g_log(v / r->lo) / g_log(r->hi / r->lo) : (v - r->lo) / (r->hi - r->lo);
     int n = (int)(x * 1000.0f + .5f);
     return how == K_GATE && n > 999 ? 999 : n;
@@ -725,7 +761,7 @@ void goat_knob_text(const struct goat_patch *p, unsigned page, unsigned k, unsig
 {
     unsigned how = g_knobs[page][k].how, n = 0;
     const char *unit = "%";
-    float v = how == K_STROKE ? 0.0f : ((const float *)p)[place(page, k, stroke)];
+    float v = how == K_STROKE ? 0.0f : value_of(p, page, k, stroke);
     to[0] = 0;
     if (how == K_PCT)
         n = put_dec(to, n, size, (float)goat_knob_get(p, page, k, stroke) * .1f, 0);
@@ -743,9 +779,15 @@ void goat_knob_text(const struct goat_patch *p, unsigned page, unsigned k, unsig
         unit = g_kinds[(unsigned)g_lim(g_round(v), 0.0f, 3.0f)];
     else if (how == K_HAND)
         unit = g_types[(unsigned)g_lim(g_round(v), 0.0f, 4.0f)];
+    else if (how == K_DROP)
+        n = put_dec(to, n, size, v, 1), unit = "st";
     else if (how == K_SEMI)
         n = put(to, n, size, v < -.05f ? '-' : '+'), n = put_dec(to, n, size, g_abs(v), 1), unit = "";
-    else if (how == K_GATE && p->d.flt < .5f)
+    else if (how == K_BOTH) {
+        if (g_abs(v) >= .005f)
+            n = put(to, n, size, v < 0 ? '-' : '+');
+        n = put_dec(to, n, size, g_abs(v) * 100.0f, 0);
+    } else if (how == K_GATE && p->d.flt < .5f)
         unit = "Off";
     else
         n = v < 1.0f ? put_dec(to, n, size, v * 1000.0f, 0) : put_dec(to, n, size, v, 2), unit = v < 1.0f ? "ms" : "s";

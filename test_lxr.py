@@ -398,6 +398,7 @@ check("lxr_load_tick_b2 builds Synth button (id=0x1f0)", btn_id == 0x1F0, hex(bt
 
 SMSG = 0xC0183000
 e.uc.mem_write(SMSG, struct.pack("<HHIHHI", 2, 0, 0x080CFBA4, 0, 0, 0x1F0))
+e.stub(e.sym["rack_load_ask"] & ~1, value=2)          # "LXR" was picked in the list Synth opens (that by touch: test_goatins.py)
 e.call("lxr_load_msg_b2", MEM, SCR4, SMSG, count=5_000_000)
 handled_s = ret()
 v6 = e.uc.mem_read(DYN_LXR_VOICE + 6, 1)[0]

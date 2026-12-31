@@ -443,11 +443,7 @@ unsigned insert_info(uint8_t *app)
             *cell = keep;
             return 0;
         }
-        uint16_t sel = ((uint16_t (*)(uint8_t *))FN(0x080b886cu))(view);
-        int can = app[APP_CAN_MOD] || sel == 0x164u || sel == 0x165u || sel == 0x168u
-                  || sel == 0x1aau || sel == 0x1aeu || sel == 0x1bau || sel == 0x1beu
-                  || sel == 0x13cu || sel == 0x178u || sel == 0x17bu || sel == 0x19au;
-        if (can && padmod_key(0x0cu))
+        if (padmod_key(0x0cu))                          /* it knows which settings can be modulated */
             return 0;
     }
     return app[APP_CAN_MOD];

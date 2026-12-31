@@ -68,7 +68,7 @@ Offsets are DYN_ORIGIN + x. The two lines use **no overlapping areas**.
 | **0x4f010 .. 0x4f410** | **1,024** | **LXR (claimed 2026-12-29, LXR 1g)** | Synth Kit slots (synkit.h), 728 used |
 | **0x4f410 .. 0x4f810** | **1,024** | **LXR (claimed 2026-12-29, LXR 1g)** | LXR settings cache, moved from 0x43b80 because of two more knobs. DYN_END on LXR is now 0x4f810; GEN must not use this area |
 | **0x4f810 .. 0x4fc10** | **1,024** | **LXR (claimed 2026-12-30, LXR 1j)** | instrument files (instr.h), 416 used (GOAT 1a2: 888, the drum that waits for its block). DYN_END on LXR 1j..GOAT 1a2 is 0x4fc10; GEN must not use this area |
-| **0x4fc10 .. 0x53410** | **14,336** | **LXR (claimed 2026-12-31, GOAT 1b, PC build)** | GOAT drums as loaded, 16 pads, and the pulse being read from the card (goat.h, struct goat_keep); magic cleared at boot in master.c. DYN_END on LXR is now 0x53410; GEN must not use this area |
+| **0x4fc10 .. 0x53410** | **14,336** | **LXR (claimed 2026-12-31, GOAT 1b, committed 9df38a0)** | GOAT drums as loaded, 16 pads, and the pulse being read from the card (goat.h, struct goat_keep); magic cleared at boot in master.c. DYN_END on LXR is now 0x53410; GEN must not use this area |
 | LFO block tail | 0x100 + 0x874 | GEN | drum lanes, GEN patterns B-D |
 | repeat tail | 1,152 | GEN | Evolve state |
 | pianostrip tail | 0x138 + 0x48 | GEN | GEN page, MUT screen |
@@ -82,6 +82,8 @@ Offsets are DYN_ORIGIN + x. The two lines use **no overlapping areas**.
 Free tails on GEN: seqmod 736, repeat 544, keys 44, arp 32 (test_layout.py, Follow thread). After Follow's claim the sequence page tail is full,
 except for 212 B behind padmod and 60 B in the macro matrix part.
 Heap, not permanent: LXR takes one more 16 KB block (DYN_LXR) while a pad uses LXR.
+GOAT 1c (2026-12-31, PC build): no new setting ids. In the modulation slots of a GOAT pad eight LXR numbers mean the drum's knobs: 0xd1 TUNE, 0x178 FM, 0x19a MIX FOLD, 0xee SUB, 0x188 DECAY, 0x186 PITCH ENV, 0x13c POSITION, 0x194 HARD (goat.h goat_mod_ids). Widget ids on the pad screen: 0x7f5 pulse button, 0x7f6 Pitch page.
+
 GOAT 1a2 (2026-12-30): one more heap block, 115,712 B (DYN_GOAT), while a pad's model is GOAT. No new setting ids: model 7 of `lxrvoice`, stock's 0xa0 `polymode`. No new hooks.
 Pad store: LXR uses 109 of 112 entries, so three are left for new pad settings after a merge.
 

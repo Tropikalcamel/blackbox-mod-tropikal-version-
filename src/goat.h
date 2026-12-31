@@ -29,7 +29,9 @@ struct goat_drum {
     float tune, decay, tilt, thick, glide, rough, sat, bfreq, couple, bring, air, cfreq, cring, clay, ratio, fm, am, growl, cfm,
           ceil, mfold, buzz, sdet, sring, sdly, fold, size, cbuzz, fbk, shkt, shake, shkr, hum, rise, cont, wall, sfold, fpath,
           gsk, shi, sht, sub, sbt, sbd, lpd, lpc, mft, msy,
-          flt;                       /* the filter: 0 = off (Roi, 2026-12-30: all drums), 1 = the low pass gate */
+          flt, gld, gsl;             /* flt, the filter: 0 = off (Roi, 2026-12-30: all drums), 1 = the low pass gate. gld: glide's
+                                        time constant in s, 0 = a quarter of decay as the emulator page has it. gsl: glide's
+                                        slope, 0 = exponential, -1 = a straight fall, 1 = a click first */
 };
 struct goat_stroke {
     float pos, hard, noise, mute, mdr, exl, exlp, nzlp, nzt, xc, wgt, bnc, ht, xln, xst, xsp;
@@ -80,6 +82,7 @@ struct goat_voice {
     uint32_t rng, nr, hr0;
     float last, nf1, nf2, nzs, exs, hPr, hP, hx1, hx2, hy1, hy2, hl, hdk, hold, p1, p2, p3, e1, e2, e3, fp, bp, dp, h1, h2, rh[2],
           rv[2], yo, rl, ctg, hd, suP, shp, lv, li1, li2;
+    float mod[4], is, mf0, suK, bend;   /* goat_move */
     int hiOn, suOn, ntOn, opOn, sf, exOn, nzOn, ctOn, m259, lpg, lon, still;
     struct goat_ex ex;
     float dl[2][GOAT_DL], W[GOAT_WL];
@@ -115,7 +118,15 @@ struct goat_bank {
     int16_t pcm[GOAT_PCM];
 };
 
+/* The mod matrix' targets (Roi, 2026-12-31: a short list, most sources are LFOs). The first four move a hit while it sounds, the others
+ * are read when it begins. In a pad's slots each has the number of an LXR knob, so the project and instrument files know its name;
+ * the audio engine passes these numbers over (test_engine_ids.py). An amount of 100 % is the knob's whole way. */
+enum { GM_TUNE, GM_FM, GM_MFOLD, GM_SUB, GM_LIVE, GM_DECAY = GM_LIVE, GM_PENV, GM_POS, GM_HARD, GM_COUNT };
+extern const uint16_t goat_mod_ids[GM_COUNT];
+unsigned goat_target(unsigned page, unsigned k);                                                    /* the knob's number there, 0 = it is no target */
+
 /* goat_dsp.c */
+void goat_move(struct goat_voice *v, const float *m, int now);   /* audio task, each block: m[GM_LIVE], -1 .. 1 of a knob's way; now = at once */
 void goat_hit(struct goat_voice *v, const struct goat_drum *d, const struct goat_stroke *s, float vel, int seed, const struct goat_pulse *p);      /* p: Sample's, 0 = not there: the plain pulse */
 float goat_pulse_energy(const struct goat_stroke *s, const struct goat_pulse *p);               /* GUI task: up to 350,000 instructions */
 void goat_run(struct goat_voice *v, float *out, int n);          /* adds nothing: writes n samples, v->on = 0 at the end */
@@ -125,8 +136,8 @@ int goat_tones(const struct goat_drum *d, const struct goat_stroke *s, struct go
 
 /* goat.c, bank 2. bank: the DYN_GOAT block or 0 */
 struct goat_bank *goat_of(uint8_t *mem);
-void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int voices);          /* audio task */
-void goat_render(struct goat_bank *b, unsigned q, float gain, float *l, float *r, int n);           /* audio task */
+void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int voices, const float *mod);     /* audio task; mod[GM_COUNT] */
+void goat_render(struct goat_bank *b, unsigned q, float gain, float *l, float *r, int n, const float *mod);     /* audio task */
 void goat_quiet(struct goat_bank *b, unsigned q);                                                   /* audio task: the pad is no GOAT any more */
 int goat_busy(const struct goat_bank *b, unsigned q);
 void goat_default(struct goat_patch *p);
@@ -172,9 +183,11 @@ void goat_pulse_disk(uint8_t *mem);                                             
 int goat_pulse_set(uint8_t *mem, unsigned q, unsigned stroke, const char *path);                    /* 0 = the path is too long */
 int goat_pulse_state(uint8_t *mem, unsigned q, unsigned stroke);                                    /* GF_FREE = none asked for, -1 = no drum there yet */
 int goat_x(float hz);                                                                               /* its column */
-/* the knobs, GUI task. page 0 to 4: the GOAT tab (Skin, Strings, Tone, Hit, Exciter); GOAT_MAIN: Main's last five. Values run 0 .. 1000 */
+/* the knobs, GUI task. page 0 to 5: the GOAT tab (Skin, Strings, Tone, Hit, Exciter, Pitch); GOAT_MAIN: Main's last five. Values run 0 .. 1000 */
+#define GOAT_HIT  3u
 #define GOAT_EXC  4u
-#define GOAT_MAIN 5u
+#define GOAT_PITCH 5u
+#define GOAT_MAIN 6u
 const char *goat_knob_name(unsigned page, unsigned k);                                              /* 0 = there is none */
 int goat_knob_get(const struct goat_patch *p, unsigned page, unsigned k, unsigned stroke);
 void goat_knob_text(const struct goat_patch *p, unsigned page, unsigned k, unsigned stroke, char *to, unsigned size);

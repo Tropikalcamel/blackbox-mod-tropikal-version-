@@ -234,7 +234,8 @@ uc.mem_write(MSG, b"\x4c")                                    # empty pads as st
 for q in (PC_, E_, 4, 7):
     e.call(0x08094A1C, store(q), MSG)
 goto(PC_, 4)
-touch(268, 200)                                              # Synth
+touch(268, 200)                                              # Synth, then LXR in its list
+touch(250, 158)
 frame(n=5)
 check("an LXR pad", page() == WAVE and e.r8(LXRV + PC_) == 1, (hex(page()), e.r8(LXRV + PC_)))
 picture("i7-lxr")

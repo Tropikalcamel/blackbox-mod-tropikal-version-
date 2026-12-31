@@ -43,6 +43,7 @@ struct in_state {
     uint8_t goat_page, goat_stroke;  /* the GOAT tab: its page, and the stroke of its Hit and Exc pages */
     uint8_t load_on, load_say;       /* that tab's file button is built; what it says for a while (rack.c LOADED_) */
     uint32_t load_until;
+    uint8_t pitch[0xa0];             /* that tab's sixth button */
     uint8_t load[0xa0];              /* the button: the stroke's pulse file, a tap opens the browser */
 };
 _Static_assert(sizeof(struct in_state) <= IN_BYTES, "in_state exceeds its part of the permanent block");

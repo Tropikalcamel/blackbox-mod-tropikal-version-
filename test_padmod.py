@@ -24,6 +24,7 @@ def test_unit_logic():
     def set_r0(v): e.uc.reg_write(ac.UC_ARM_REG_R0, v & 0xFFFFFFFF)
 
     e.stub(0x08088D20, lambda: set_r0(now[0]))
+    e.uc.mem_write(APP + 0x8CC6, b"\x01")     # stock: the selected setting can be modulated
     e.stub(0x080B886C, lambda: set_r0(0x02))  # selected_param = 2 (Level)
 
     # Simulated 3 mod slots: slot 0 = LFO (4) +450, slot 1 = VEL (0xd) +200, slot 2 = None (0) 0

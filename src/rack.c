@@ -910,6 +910,54 @@ void rack_load_tick(uint8_t *mem, uint8_t *view)
         fw_btn_text(view + LP_CHOICE, t);           /* stock's refresh writes 1x */
 }
 
+/* Synth on the load page (Roi, 2026-12-31): the page's own list asks LXR or GOAT. LXR is a drum voice at once, GOAT is a drum from
+ * a file: it opens the browser (its back arrow comes back here). */
+int rack_load_ask(uint8_t *mem, uint8_t *view, const uint16_t *msg, unsigned id)
+{
+    static const char *const two[2] = { "LXR", "GOAT" };
+    struct rack_state *r = rack_get(mem);
+    int q = q_of(view + LP_REF);
+    const uint32_t *arg = (const uint32_t *)(const void *)msg;
+    if (!r || q < 0 || view[LP_BUSY])
+        return 0;
+    if (msg[0] == 2u && arg[3] == id) {
+        unsigned v = DYN_LXR_VOICE(mem)[q];
+        uint32_t m[6] = { arg[0], arg[1], arg[2], 0xe6u, arg[4], arg[5] };
+        if (view[LP_LIST + 0x30u] || r->load_ask)        /* else 1x's list is open: it becomes this one */
+            fw_view_msg(view, m);
+        r->load_ask = !view[LP_LIST + 0x30u];
+        if (r->load_ask) {
+            fw_list_fill(view + LP_LIST, two, 2);
+            fw_list_lit(view + LP_LIST, v ? v == GOAT_MODEL : -1);
+            for (unsigned i = 0; i < 2u; i++) {          /* under Synth instead of under 1x */
+                uint8_t *b = view + LP_LIST + 0x34u + i * 0xa0u;
+                int32_t rc[4] = { 180, *(const int32_t *)(b + 8), 140, *(const int32_t *)(b + 16) };
+                fw_rect(b, rc);
+            }
+            fw_btn_lit(view + LP_CHOICE, 0);
+        }
+    } else if (r->load_ask && !view[LP_LIST + 0x30u] && (msg[0] == 0x3cu || msg[0] == 0x3du) && arg[4] == P_1X_MULTI) {
+        uint32_t m[6] = { arg[0], arg[1], arg[2], view[LP_MULTI] ? 1u : 0u, arg[4], arg[5] };
+        r->load_ask = 0;
+        fw_view_msg(view, m);                            /* it closes; 1x or Multi stays as it was */
+        if (arg[3] == 0u)
+            return 2;
+        r->load_cell = 0;
+        ins_tap(mem, r, (unsigned)q, IN_PAD, view + LOAD_TO_WAVE, 1);
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+int rack_load_asks(uint8_t *mem, const uint8_t *view)
+{
+    struct rack_state *r = rack_get(mem);
+    if (r && view[LP_LIST + 0x30u])
+        r->load_ask = 0;
+    return r && r->load_ask;
+}
+
 int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     struct rack_state *r = rack_get(mem);
@@ -918,6 +966,7 @@ int rack_load_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     if (!r || q < 0 || view[LP_BUSY])
         return 0;
     if (msg[0] == 2u && arg[3] == 0xe6u) {
+        r->load_ask = 0;
         fw_view_msg(view, msg);
         const char *const *n = fw_names(P_1X_MULTI);
         if (view[LP_LIST + 0x30u] || !n)

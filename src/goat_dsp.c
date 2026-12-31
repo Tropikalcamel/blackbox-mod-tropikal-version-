@@ -364,7 +364,7 @@ void goat_hit(struct goat_voice *v, const struct goat_drum *dd, const struct goa
     v->ntau = g_exp(-1.0f / (SR * (.002f + .006f * (1.0f - hard))));
     v->ne = s->noise * v14;
     v->rng = seedmix(seed, 1, 0);
-    v->gt = d->decay * .25f;
+    v->gt = d->gld > 0 ? g_max(d->gld, .001f) : d->decay * .25f;
     v->gl = d->glide * vel * vel;
     /* strings */
     v->drive = 1.0f + 7.0f * d->fold;
@@ -387,6 +387,11 @@ void goat_hit(struct goat_voice *v, const struct goat_drum *dd, const struct goa
     /* operators: the bend stops where its highest tone reaches Ceiling */
     float top = d->ceil * g_exp2(vel - .8f), IS = max_bend(fb, fs, top), IC = max_bend(fb, d->cfreq, top);
     v->i1 = d->fm * IS;
+    v->is = IS;
+    v->mf0 = d->mfold;
+    v->bend = 0;
+    for (int i = 0; i < GM_LIVE; i++)
+        v->mod[i] = 0;
     v->i3 = d->cfm * IC;
     v->I2 = d->growl * g_min(1.0f, max_bend(fs, fb, top));
     v->opOn = v->i1 > 0 || v->i3 > 0 || d->am > 0;
@@ -454,6 +459,7 @@ void goat_hit(struct goat_voice *v, const struct goat_drum *dd, const struct goa
     }
     v->suW = G_2PI * g_min(1000.0f, g_max(18.0f, fb * g_exp2(d->sbt / 12.0f))) * ISR;
     v->suA = v->suOn ? 3.0f * d->sub * v14 * s->exl * g_max(0.0f, gain_at(0, s->pos) / N0) : 0.0f;
+    v->suK = v->suOn ? v->suA / d->sub : 0.0f;
     v->suE = v->suD = 1.0f;
     v->gfm = 1.0f + g_min(1.0f, d->mfold * 4.0f);
     v->lpg = d->flt >= .5f;
@@ -525,6 +531,46 @@ void goat_hit(struct goat_voice *v, const struct goat_drum *dd, const struct goa
     v->on = 1;
 }
 
+/* The mod matrix on a hit that sounds. The strings and the wall keep their pitch, as with the pitch envelope. A step (LFO Square) is
+   rounded over a few blocks. goat_note gives a target at 0 a trace of it, so that its part of the voice runs. */
+void goat_move(struct goat_voice *v, const float *m, int now)
+{
+    struct goat_drum *d = &v->d;
+    for (int i = 0; i < GM_LIVE; i++) {
+        float x = v->mod[i], y = now ? m[i] : x + (m[i] - x) * .3f;
+        if (g_abs(m[i] - y) < 1e-4f)
+            y = m[i];
+        if (y == x)
+            continue;
+        v->mod[i] = y;
+        if (i == GM_TUNE) {
+            v->bend = y * 4.5443942f;                   /* 30 .. 700 Hz */
+            if (v->bend == 0.0f)
+                v->bend = 1e-6f;                        /* the tones have to be set back */
+        } else if (i == GM_FM) {
+            v->i1 = g_lim(d->fm + y, 0.0f, 1.0f) * v->is;
+        } else if (i == GM_MFOLD) {
+            d->mfold = g_lim(v->mf0 + y, 0.0f, 1.0f);
+            v->mg = .4f + 2.6f * d->mfold * g_sqrt(d->mfold);
+            v->mn = 2.1f / g_pow(v->mg, .6f);
+            v->gfm = 1.0f + g_min(1.0f, d->mfold * 4.0f);
+        } else {
+            v->suA = v->suK * g_lim(d->sub + y, 0.0f, 1.0f);
+        }
+    }
+}
+
+/* the pitch envelope at x time constants, 1 .. 0. Slope 0: exponential. To -1: bends into a straight line that is down at 1.58; every
+   one of them has 37 % left at x = 1. To 1: more and more of the drop (.8) goes six times as fast, the rest as at 0 */
+static float falling(float x, float slope)
+{
+    if (slope > 0.0f)
+        return .8f * slope * g_exp(-6.0f * x) + (1.0f - .8f * slope) * g_exp(-x);
+    if (slope > -.01f)
+        return g_exp(-x);
+    return g_pow(g_max(0.0f, 1.0f + (g_exp(slope) - 1.0f) * x), -1.0f / slope);
+}
+
 /* what only changes every 32 samples */
 static float control(struct goat_voice *v)
 {
@@ -554,8 +600,8 @@ static float control(struct goat_voice *v)
     if (v->suOn)
         v->suD = g_exp(-(v->suS + mu) * ISR);
     float em = g_exp(-mu * ISR);
-    if (v->gl != 0.0f) {
-        fm = g_exp2(v->gl * g_exp(-at / v->gt) / 12.0f);
+    if (v->gl != 0.0f || v->bend != 0.0f) {             /* above four octaves up the operators' phases would run over */
+        fm = g_exp2(g_lim(v->gl * falling(at / v->gt, d->gsl) * (1.0f / 12.0f) + v->bend, -5.0f, 4.0f));
         for (int k = 0; k < v->M; k++) {
             float om = v->w[k] * fm * ISR, sn, c, r = v->rb[k] * em;
             if (om < 2.9f) {

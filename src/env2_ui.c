@@ -77,6 +77,7 @@ typedef void (*list_add_fn)(void *list, unsigned param, int val);
 #define ID_LOOP       0x7f2u
 #define ID_ENV2       0x7f3u
 #define ID_ENV1       0x7f4u
+#define ID_PITCH      0x7f6u       /* GOAT's sixth page */
 #define ID_PULSE      0x7f5u       /* GOAT's Exc page: the pulse's file (instr.h `load`) */
 
 static const uint16_t env1_ids[4] = {0x3cu, 0x3eu, 0x3fu, 0x40u};
@@ -116,6 +117,35 @@ static void text_if_new(uint8_t *t, const char *s)
         fw_text_set(t, s);
 }
 
+/* the little squares of a knob's three modulation slots */
+static void knob_cubes(uint8_t *view, unsigned k, uint16_t ref, unsigned pid)
+{
+    typedef int  (*mod_read_fn)(uint8_t *app, const void *cref, uint16_t param, int slot, void *out);
+    typedef void (*cubes_set_fn)(uint8_t *cubes, const uint16_t *slots);
+    struct { int32_t amt; uint16_t src, dst; int16_t slot, pad; } rec;
+    uint32_t cref[2] = { 0, ref };
+    uint8_t *cubes = view + VIEW_KNOBS + 0x2a80u + k * 0xdcu;
+    uint16_t slots[3] = { 0, 0, 0 };
+    for (unsigned sl = 0; sl < 3u; sl++) {
+        rec.src = 0;
+        if (((mod_read_fn)FN(0x0809a518u))((uint8_t *)0x24020088u, cref, (uint16_t)pid, (int)sl, &rec))
+            slots[sl] = rec.src;
+    }
+    ((cubes_set_fn)FN(0x080b7d78u))(cubes, slots);
+    fw_set_hidden(cubes, 0);
+}
+
+/* padmod2.c, INFO: is the selected knob one of a GOAT pad's drum? Then *target = its number in the slots (goat.h), 0 = none */
+int goat_sel(uint8_t *mem, const uint8_t *view, unsigned pid, unsigned *target)
+{
+    const struct env2_state *s = (const struct env2_state *)(mem + ENV2_OFFSET);
+    int page = *(const int32_t *)(view + VIEW_PAGE), i = goat_idx(pid);
+    if (s->magic != ENV2_MAGIC || s->ui_lxr_on != 2u || i < 0 || (page != 0 && s->ui_eligible != 4u))
+        return 0;
+    *target = goat_target(page ? in_get(mem)->goat_page : GOAT_MAIN, (unsigned)i);
+    return 1;
+}
+
 static void goat_knobs(uint8_t *mem, unsigned q, uint8_t *view, unsigned page)
 {
     const struct goat_patch *p = in_drum(mem, q);
@@ -128,6 +158,9 @@ static void goat_knobs(uint8_t *mem, unsigned q, uint8_t *view, unsigned page)
         text_if_new(knob + KNOB_NAME, goat_knob_name(page, (unsigned)i));
         goat_knob_text(p, page, (unsigned)i, in_get(mem)->goat_stroke, t, sizeof t);
         text_if_new(knob + KNOB_TEXT, t);
+        unsigned pid = goat_target(page, (unsigned)i);
+        if (pid)
+            knob_cubes(view, k, *(const uint16_t *)(view + VIEW_CELL), pid);
     }
 }
 
@@ -204,6 +237,15 @@ static void build_ui(struct env2_state *s, uint8_t *view)
         fw_set_rect(b, rects[i]);
         fw_set_hidden(b, 1);
     }
+    uint8_t *six = in_get((uint8_t *)s - ENV2_OFFSET)->pitch;
+    static const int32_t six_r[4] = {152, 156, 64, 26};
+    fw_btn_ctor(six);
+    *(int32_t *)(six + BTN_ID) = (int32_t)ID_PITCH;
+    fw_set_text(six, "Pitch");
+    fw_add_child(view, six);
+    fw_to_front(view, six);
+    fw_set_rect(six, six_r);
+    fw_set_hidden(six, 1);
     uint8_t *t = view + VIEW_TAB(TAB_LXR);
     *(int32_t *)(t + BTN_ID) = (int32_t)ID_TAB_LXR;
     fw_set_text(t, "LXR");
@@ -236,7 +278,7 @@ static struct lxr_state *lxr_of(uint8_t *mem)
 
 static void apply_layout(struct env2_state *s, uint8_t *view, int eligible)
 {
-    int goat = eligible == 4 && s->ui_lxr_on == 2u;    /* GOAT's five pages, the first button is the last one: always open, no "..." */
+    int goat = eligible == 4 && s->ui_lxr_on == 2u;    /* GOAT's six pages, the first button is the last one, Pitch has its own: always open, no "..." */
     int has_more = (eligible == 1 || eligible == 2 || (eligible == 4 && !goat)), open = goat || (has_more && s->ui_open);
     static const int32_t more_r[4] = {226, 182, 46, 38};
     int32_t name_r[4]  = {87, 182, has_more ? 138 : 185, 38};
@@ -250,14 +292,15 @@ static void apply_layout(struct env2_state *s, uint8_t *view, int eligible)
     int rack = eligible == 1 && kit_of(mem, s->ui_pad);   /* the drum rack: Choke in place of Sync and Loop */
     int32_t first_r[4] = {0, 156, rack ? 160 : 80, 26};
     fw_set_rect(s->btns[1], first_r);
+    static const int16_t gx[5] = {0, 0, 52, 98, 216}, gw[5] = {0, 52, 46, 54, 50};      /* Skin Str Tone, Pitch's own, Hit */
     for (unsigned i = 1; i < 5; i++) {
-        int32_t four[4] = {80 * (int32_t)i, 156, 80, 26}, five[4] = {64 * (int32_t)(i - 1u), 156, 64, 26};
+        int32_t four[4] = {80 * (int32_t)i, 156, 80, 26}, five[4] = {gx[i], 156, gw[i], 26};
         four[0] -= 80;
         if (goat || i > 1u)
             fw_set_rect(s->btns[i], goat ? five : four);
     }
     if (goat) {
-        static const int32_t last_r[4] = {256, 156, 64, 26};
+        static const int32_t last_r[4] = {266, 156, 54, 26};
         fw_set_rect(s->btns[0], last_r);
     }
     if (rack) {
@@ -283,6 +326,7 @@ static void apply_layout(struct env2_state *s, uint8_t *view, int eligible)
     }
     for (unsigned i = 1; i < 5; i++)
         fw_set_hidden(s->btns[i], !open || (rack && i == 2u));
+    fw_set_hidden(in_get(mem)->pitch, !goat);
     fw_knobs_rect(view + VIEW_KNOBS, knobs_r);
 }
 
@@ -423,13 +467,10 @@ void env2_ui_tick_b2(struct env2_state *s, uint8_t *view)
     } else if (eligible == 4 && is_lxr == 2) {
         for (unsigned i = 0; i < 5u; i++)
             fw_set_lit(s->btns[(1u + i) % 5u], in_get(mem)->goat_page == i);
+        fw_set_lit(in_get(mem)->pitch, in_get(mem)->goat_page == GOAT_PITCH);
         goat_knobs(mem, p, view, in_get(mem)->goat_page);
     } else if (eligible == 4) {
-        typedef int  (*lxr_mod_read_fn)(uint8_t *app, const void *cref, uint16_t param, int slot, void *out);
-        typedef void (*lxr_cubes_set_fn)(uint8_t *cubes, const uint16_t *slots);
         static const char *const mnames[7] = {"Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat", "GOAT"};
-        struct { int32_t amt; uint16_t src, dst; int16_t slot, pad; } rec;
-        uint32_t cref[2] = { 0, ref };
         uint8_t *knobs = view + VIEW_KNOBS;
         for (unsigned k = 0; k < 8u; k++) {
             uint8_t *knob = knobs + KNOB_BASE + k * KNOB_STRIDE;
@@ -438,15 +479,7 @@ void env2_ui_tick_b2(struct env2_state *s, uint8_t *view)
             uint16_t pid = *(const uint16_t *)(knob + 0x94u);
             if (pid != P_LXR_PWM && pid != P_LXR_FM_AMT && pid != P_LXR_FM_FRQ && pid != P_LXR_DRIVE)
                 continue;
-            uint8_t *cubes = knobs + 0x2a80u + k * 0xdcu;
-            uint16_t slots[3] = { 0, 0, 0 };
-            for (unsigned sl = 0; sl < 3u; sl++) {
-                rec.src = 0;
-                if (((lxr_mod_read_fn)FN(0x0809a518u))((uint8_t *)0x24020088u, cref, pid, (int)sl, &rec))
-                    slots[sl] = rec.src;
-            }
-            ((lxr_cubes_set_fn)FN(0x080b7d78u))(cubes, slots);
-            fw_set_hidden(cubes, 0);
+            knob_cubes(view, k, ref, pid);
         }
         if (s->ui_open) {
             unsigned mv = DYN_LXR_VOICE(mem)[p];
@@ -605,7 +638,7 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
         if (v == GOAT_MODEL) {
             const struct in_state *in = in_get(mem);
             fw_list_clear(list);
-            for (unsigned k = 0; k < 8u; k++)
+            for (unsigned k = 0; k < 8u && goat_knob_name(in->goat_page, k); k++)
                 fw_list_add(list, goat_ids[k], goat_knob_get(in_drum(mem, (unsigned)q), in->goat_page, k, in->goat_stroke));
             return;
         } else if (v == 4u) {
@@ -696,7 +729,7 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
         if (msg[0] == MSG_EDIT || msg[0] == 0x3cu || msg[0] == 0x3du) {
             int k = goat_idx(msg[0] == MSG_EDIT ? m32[3] : m32[4]), v = (int)(msg[0] == MSG_EDIT ? m32[4] : m32[3]);
             if (k >= 0 && (tab || *(const int32_t *)(view + VIEW_PAGE) == 0)) {
-                if (tab && in->goat_page >= 3u && k == 0) {
+                if (tab && (in->goat_page == GOAT_HIT || in->goat_page == GOAT_EXC) && k == 0) {
                     unsigned st = (unsigned)(v < 0 ? 0 : v > 999 ? 999 : v) / 250u;
                     if (st != in->goat_stroke) {
                         in->goat_stroke = (uint8_t)st;
@@ -708,9 +741,9 @@ int env2_ui_msg_b2(struct env2_state *s, uint8_t *view, const uint16_t *msg)
                 return 1;
             }
         }
-        if (tab && (unsigned)(msg[0] - 1u) <= 1u && id >= ID_MORE && id <= ID_ENV1) {
+        if (tab && (unsigned)(msg[0] - 1u) <= 1u && ((id >= ID_MORE && id <= ID_ENV1) || id == ID_PITCH)) {
             if (msg[0] == 2u) {
-                in->goat_page = (uint8_t)(id == ID_MORE ? GOAT_EXC : id - ID_SYNC);
+                in->goat_page = (uint8_t)(id == ID_PITCH ? GOAT_PITCH : id == ID_MORE ? GOAT_EXC : id - ID_SYNC);
                 fw_pad_refresh(view);
             }
             return 1;

@@ -113,16 +113,17 @@ NAMES = {}
 KN = lambda k: PV + 0xA5E8 + 0x40 + k * 0x3D0
 read = lambda a: bytes(uc.mem_read(a, 16)).split(b"\0")[0].decode()
 names = lambda: [read(KN(k) + 0x1F8 + 0x31) for k in range(8) if not e.r8(KN(k) + 0x30)]
+fl_ = lambda b: struct.unpack(f"<{PSZ // 4}f", b)
 moved = lambda a, b: [([*DK] + [f"{k}{i}" for i in range(4) for k in SK_])[i] for i, (u, w) in enumerate(zip(struct.unpack(f"<{PSZ // 4}f", a), struct.unpack(f"<{PSZ // 4}f", b))) if u != w]
 was_ = pad(1)
-for i, x in enumerate((32, 96, 160, 224, 288)):              # the five pages; the lit block's knob 0 turned on each
+for i, x in ((0, 26), (1, 75), (2, 125), (5, 184), (3, 241), (4, 293)):      # the six pages; the lit block's knob 0 turned on each
     touch(x, 169)
     frame(n=3)
     NAMES[i] = names()
     picture(f"p{4 + i}-goat")
-check("GOAT tab: five pages of eight knobs", [len(v) for v in NAMES.values()] == [8] * 5 and len({n for v in NAMES.values() for n in v}) == 39, NAMES)
+check("GOAT tab: six pages of eight knobs, Tone six", [len(NAMES[i]) for i in range(6)] == [8, 8, 6, 8, 8, 8] and len({n for v in NAMES.values() for n in v}) == 45, NAMES)
 check("looking at them changes nothing", pad(1) == was_, moved(was_, pad(1)))
-touch(224, 169)
+touch(241, 169)
 frame(n=3)
 steps_ = []
 for _ in range(60):
@@ -142,7 +143,7 @@ frame(n=3)
 now = pad(1)
 turn(2, 400)
 check("Main: Tune", moved(now, pad(1)) == ["tune"] and e.r8(APP + 0x8CC4) == 1, (moved(now, pad(1)), e.r8(APP + 0x8CC4)))
-for page_ in range(6):                                       # every knob: what is set is what it shows
+for page_ in range(7):                                       # every knob: what is set is what it shows
     for k in range(8):
         e.call("goat_knob_name", page_, k)
         if not uc.reg_read(UC_ARM_REG_R0) or (page_, k) in ((3, 0), (4, 0)):
@@ -157,6 +158,68 @@ for page_ in range(6):                                       # every knob: what 
             NAMES.setdefault("off", []).extend([(page_, k, v, r)] if abs(r - v) > (500 // few + 1 if few else 1) else [])
 check("every knob reads back what it was set to", not NAMES.get("off"), NAMES.get("off", [])[:6])
 uc.mem_write(GB + 16 + PADSZ, was_)                          # the Bendir again
+
+# ---- 1b2. the Pitch page and the mod matrix ----
+def shown_(page_, k):                                        # a knob's text
+    e.w32(STACK, sp0 - 0x400)
+    e.w32(STACK + 4, 12)
+    e.call("goat_knob_text", GB + 16 + PADSZ, page_, k, 0)
+    return read(sp0 - 0x400)
+
+
+def key(k):
+    e.call("padmod_key", k)
+    r_ = uc.reg_read(UC_ARM_REG_R0)
+    frame(n=4)
+    return r_
+
+
+def routes(q=1):
+    s_ = store(q)
+    return [struct.unpack("<iHHh", uc.mem_read((e.r32(s_ + 0x10) & 0xFFFFFFFF) + 12 * i, 10)) for i in range(e.r16(s_ + 0x14))]
+
+
+goto(1, 0x18)
+touch(288, 19)
+frame(n=3)
+touch(184, 169)
+frame(n=3)
+decay_ = fl_(pad(1))[1]
+check("Pitch: ENV TIME starts at a quarter of DECAY, no drop on the Bendir", [shown_(5, k) for k in (1, 2, 5)] == ["0.0st", "%dms" % round(250 * decay_), "-12.0"] and shown_(5, 3) == "0%", ([shown_(5, k) for k in range(8)], decay_))
+turn(1, 3000)
+OPEN = lambda: e.r8(MEM + 0x56800 + 0x43E00 + 8)
+uc.mem_write(APP + 0x14, b"\x01\0")
+asked = []
+for tab_, x, k in ((288, 125, 0), (288, 125, 1), (288, 125, 2), (288, 184, 0), (288, 184, 1), (288, 184, 2), (288, 184, 3), (288, 241, 0), (288, 241, 1), (288, 241, 2)):
+    touch(tab_, 19)
+    frame(n=2)
+    touch(x, 169)
+    frame(n=2)
+    turn(k, 200)                                             # it is the selected knob now
+    r_ = key(0x0C)
+    asked.append((names()[k], r_, OPEN()))
+    if OPEN():
+        key(0x0C)
+        asked[-1] += (OPEN(),)
+check("INFO opens the modulation of a knob that is a target, and of no other", asked == [(n, 1, 1, 0) if n in ("FM", "TUNE", "PITCH ENV", "POSITION", "HARD") else (n, 0, 0) for n, *_ in asked], asked)
+tgt_ = []
+for k in range(8):
+    e.call("goat_target", 5, k)
+    tgt_.append(uc.reg_read(UC_ARM_REG_R0))
+check("Pitch page: TUNE, PITCH ENV, SUB and DECAY are targets", tgt_ == [0xD1, 0x186, 0, 0, 0xEE, 0, 0, 0x188], tgt_)
+touch(184, 169)
+frame(n=3)
+turn(1, 200)
+key(0x0C)
+turn(1, 1200)                                                # its source: LFO
+turn(3, 900)
+picture("g9-mod")
+key(0x0C)
+check("a source and an amount: a route to PITCH ENV's number (lxrpamt)", [r_ for r_ in routes() if r_[2] == 0x186] == [(90, 4, 0x186, 0)], routes())
+uc.mem_write(GB + 16 + PADSZ, was_)
+goto(1, 0x18)
+touch(30, 19)
+frame(n=3)
 
 # ---- 1c. the gate on Main; Reset; the project file ----
 val = lambda k: read(KN(k) + 0xA0 + 0x31)
@@ -176,7 +239,7 @@ check("the file's drum is kept as loaded", KPAD(1) == patch(P["Bendir"]) and e.r
 def knob(k, v):
     e.w32(STACK, 0)
     e.w32(STACK + 4, v)
-    e.call("goat_knob_set", MEM, 1, 5, k)
+    e.call("goat_knob_set", MEM, 1, 6, k)
     frame(n=2)
 
 
@@ -272,7 +335,7 @@ uc.mem_write(GB + 16 + PADSZ * 5 + PSZ + 64, NAME_)
 e.call("lxr_save_xml_b2", 0x1234, MEM, 0, count=50_000_000)
 LX = next(t for t in tree if t[0] == "lxr")
 lp = {c[1].get("p"): c for c in LX[2] if c[1]["v"] == 7}
-check("the project file: a <goat> in each GOAT pad's <lpad>, 113 numbers and the names", sorted(lp) == [1, 5] and [c[2][0][0] for c in lp.values()] == ["goat"] * 2
+check("the project file: a <goat> in each GOAT pad's <lpad>, 114 numbers and the names", sorted(lp) == [1, 5] and [c[2][0][0] for c in lp.values()] == ["goat"] * 2
       and [len(lp[q][2][0][1]) for q in (1, 5)] == [PSZ // 4, PSZ // 4 + 1] and lp[5][2][0][1]["pulse2"] == NAME_ and lp[1][2][0][1]["tune"] == round(fl(edited)[0] * 1e6), ([t[0] for t in tree], LX[2][0][1], list(lp), [(len(c[1]), [x[0] for x in c[2]]) for c in LX[2]]))
 uc.mem_write(LXRV, bytes(16))                                # the project is opened: the block is gone, comes a second later
 e.call("goat_forget", MEM)
@@ -318,9 +381,35 @@ frame(n=3)
 check("Reset again: the drum as it was loaded", pad(1) == patch(P["Bendir"]) and "as it was loaded" in say(), (moved(pad(1), patch(P["Bendir"])), say()))
 frame(n=30)
 
+LIST_ = lambda: e.r8(ROOT + 0x3010 + 0xB16C + 0x30)            # 1 = hidden
+
 # ---- 2. over an LXR and a sample pad; two pads two drums; save and load ----
 goto(2, 4)
+touch(268, 200)                                              # Synth: a list asks which one
+frame(n=3)
+picture("s1-synth")
+ask_ = [(page(), model(2), LIST_())]
+touch(268, 200)                                              # again: it closes
+frame(n=3)
+ask_ += [(page(), model(2), LIST_())]
+touch(75, 200)                                               # 1x: its own list, not ours
+frame(n=3)
+touch(100, 159)
+frame(n=3)
+ask_ += [(page(), model(2), LIST_())]
+check("Synth asks LXR or GOAT, a second tap closes it, 1x keeps its own list", ask_ == [(4, 0, 0), (4, 0, 1), (4, 0, 1)] or ask_ == [(0x3010, 0, 0), (0x3010, 0, 1), (0x3010, 0, 1)], ask_)
 touch(268, 200)
+frame(n=3)
+touch(250, 115)                                              # GOAT: the browser
+frame(n=3)
+check("GOAT opens the drum files, the pad is still empty", page() not in (WAVE, 0x3010) and model(2) == 0, (hex(page()), model(2)))
+pick("Fold kick.ins")
+frame(n=5)
+check("... and the drum is on the pad", page() == WAVE and model(2) == 7 and pad(2) != pad(1), (hex(page()), model(2)))
+goto(2, 4)
+touch(268, 200)
+frame(n=3)
+touch(250, 158)                                              # LXR
 frame(n=5)
 check("(an LXR pad)", 1 <= model(2) <= 6 and shown() == [0] * 4, (model(2), shown()))
 load("Naqqara.ins")
@@ -556,7 +645,7 @@ e.call(0x0809EAEC, APP, 6, 0, 0, count=400_000_000)          # the browser's bac
 frame(n=3)
 settle(20)
 check("left by its back arrow: the Exc page again", page() == 0x732D8 and names_of(1) == save_ and e.r8(RACK + RKKIT) == 0, hex(page()))
-touch(224, 169)
+touch(241, 169)
 frame(n=3)
 picture("e4-hit")
 check("the Hit page has the pad's name again, no file button", e.r8(INS + LOADB + 0x30) == 1)

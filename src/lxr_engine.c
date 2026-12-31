@@ -932,8 +932,10 @@ void lxr_load_tick_b2(uint8_t *mem, uint8_t *view)
         return;
     rack_load_tick(mem, view);
     struct lxr_load_ui *ui = (struct lxr_load_ui *)(mem + DYN_LXR_LOAD_UI_OFFSET);
-    if (ui->magic == LXR_MAGIC && ui->view_ptr == (uint32_t)view)
+    if (ui->magic == LXR_MAGIC && ui->view_ptr == (uint32_t)view) {
+        ((void (*)(void *, int))FN(0x080a3e00))(ui->btn, rack_load_asks(mem, view));     /* lit while its list is open */
         return;
+    }
     /* Split Load (116..320) into Load (116..217) + 1px gap + Synth (218..320) */
     int32_t r_load[4]  = {116, 182, 101, 38};
     int32_t r_synth[4] = {218, 182, 102, 38};
@@ -951,15 +953,14 @@ int lxr_load_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     if (!mem || !view || !msg)
         return 0;
-    if (rack_load_msg(mem, view, msg))
-        return 1;
-    if (msg[0] != 2u || *(const uint32_t *)(msg + 6) != LXR_SYNTH_BTN_ID)
-        return 0;
+    int ask = rack_load_ask(mem, view, msg, LXR_SYNTH_BTN_ID);
+    if (ask != 2)
+        return ask || rack_load_msg(mem, view, msg);
     uint16_t cell = *(const uint16_t *)(view + LXR_LOAD_CELL);
     unsigned row = (cell >> 4) & 0xfu, col = cell & 0xfu;
     if (row < 4u && col < 4u) {
         unsigned q = row * 4u + col;
-        if (DYN_LXR_VOICE(mem)[q] == 0u) {
+        if (DYN_LXR_VOICE(mem)[q] == 0u || DYN_LXR_VOICE(mem)[q] == GOAT_MODEL) {
             uint32_t used = 0u;
             for (unsigned i = 0; i < 16u; i++) {
                 unsigned mv = DYN_LXR_VOICE(mem)[i];

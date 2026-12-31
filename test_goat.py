@@ -15,6 +15,7 @@ import os
 import struct
 import subprocess
 import sys
+import tempfile
 
 import numpy as np
 
@@ -202,8 +203,10 @@ for q in range(16):
     uc.mem_write(STATE + 0x90 + q, b"\x07")
 quiet()
 poly(1)
+uc.mem_write(TXT, bytes(32))                                 # no modulation
 for q in (0, 0, 1, 1, 2):
     e.w32(STACK, 2)
+    e.w32(STACK + 4, TXT)
     e.call("goat_note", GB, q, 60, 100, count=5_000_000)
 v = voices()
 check("four at once over all pads, the oldest gives way", live_() == 4 and sorted(x[1] for x in v) == [0, 1, 1, 2], v)
@@ -263,6 +266,98 @@ uc.mem_write(STATE + 0x90, b"\x01")
 ticks()
 check("another model on the pad: its hits are over", live_() == 0, voices())
 uc.mem_write(STATE + 0x90, b"\x07")
+
+# ---- 2b. the pitch envelope, the mod matrix' eight targets ----
+with tempfile.TemporaryDirectory() as t_:                   # places in struct goat_voice, from the compiler
+    f_ = ("t", "i1", "is", "suA", "suK", "gl", "gt", "bend")
+    open(t_ + "/o.c", "w").write('#include "goat.h"\nconst uint32_t at[] = {%s};' % ", ".join("__builtin_offsetof(struct goat_voice, %s)" % x for x in f_))
+    subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-mfloat-abi=hard", "-I", "src", "-c", t_ + "/o.c", "-o", t_ + "/o.o"], check=True)
+    subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", "-j", ".rodata", t_ + "/o.o", t_ + "/o.bin"], check=True)
+    AT = dict(zip(f_, struct.unpack("<%dI" % len(f_), open(t_ + "/o.bin", "rb").read())))
+ROUTES = 0xC2213000
+e.w32(MEM + 0x56800 + 0x4A810, 0x32564E45)                            # the modulation sources' state is set up (env2_dsp.c)
+TGT = {"TUNE": 0xD1, "FM": 0x178, "MIX FOLD": 0x19A, "SUB": 0xEE, "DECAY": 0x188, "PITCH ENV": 0x186, "POSITION": 0x13C, "HARD": 0x194}
+drum_ = dict(P["Taarija"]["d"], tune=60, size=1, fm=.2, mfold=.1)
+strokes_ = [dict(s_, mdr=0) for s_ in P["Taarija"]["s"]]
+
+
+def route(*r):                                               # (target, source, amount) in thousandths
+    uc.mem_write(ROUTES, b"".join(struct.pack("<iHHhH", a, src, dst, i, 0) for i, (dst, src, a) in enumerate(r)))
+    e.w32(APP_PADS + 0x10, ROUTES)
+    uc.mem_write(APP_PADS + 0x14, struct.pack("<H", len(r)))
+
+
+def hit(vel=127, **kw):
+    quiet()
+    uc.mem_write(GB + 16, patch({"d": dict(drum_, **kw), "s": strokes_}))
+    note(60, vel)
+    x_ = block()
+    i = [x[0] for x in voices()].index(1)
+    return VB + i * VSZ, x_
+
+
+fv = lambda a: struct.unpack("<f", uc.mem_read(a, 4))[0]
+step_ = lambda v_: math.atan2(fv(v_ + AT["t"] + 4), fv(v_ + AT["t"])) * 48000 / 2 / math.pi       # the lowest tone, Hz now
+dv = lambda v_, k: fv(v_ + 4 * DK.index(k))
+sv = lambda v_, k: fv(v_ + 4 * (len(DK) + SK_.index(k)))
+quiet()
+poly(0)
+route()
+v_, plain = hit()
+f0_, g0_, i0_ = step_(v_), fv(v_ + AT["gt"]), fv(v_ + AT["i1"]) / fv(v_ + AT["is"])       # (a hard hit has more FM by itself)
+check("ENV TIME 0 is a quarter of Decay", abs(g0_ - drum_["decay"] / 4) < 1e-6, g0_)
+v_, _x = hit(glide=36, gld=.03)
+run_ = [step_(v_)]
+for _ in range(60):
+    block()
+    run_.append(step_(v_))
+want_ = [3 * math.exp(-((k + 1) * N - 16) / 48000 / .03) for k in range(61)]       # octaves; set every 32 samples
+check("PITCH ENV 36, ENV TIME 30 ms: from three octaves up down to TUNE", all(abs(math.log2(r / f0_) - w) < .05 for r, w in zip(run_, want_)), [(round(math.log2(r / f0_), 2), round(w, 2)) for r, w in zip(run_, want_)][::6])
+for sl_, want_ in ((-1, lambda x: max(0, 1 - (1 - math.exp(-1)) * x)), (-.5, lambda x: max(0, 1 - (1 - math.exp(-.5)) * x) ** 2), (.5, lambda x: .4 * math.exp(-6 * x) + .6 * math.exp(-x)), (1, lambda x: .8 * math.exp(-6 * x) + .2 * math.exp(-x))):
+    v_, _x = hit(glide=36, gld=.03, gsl=sl_)
+    got_ = [math.log2(step_(v_) / f0_) / 3]
+    for _ in range(14):
+        block()
+        got_.append(math.log2(step_(v_) / f0_) / 3)
+    want_ = [want_(((k + 1) * N - 32) / 48000 / .03) for k in range(15)]
+    check("SLOPE %+d %%" % (100 * sl_), all(abs(g - w) < .02 for g, w in zip(got_, want_)), [(round(g, 2), round(w, 2)) for g, w in zip(got_, want_)])
+_v, soft_ = hit(vel=40, glide=36, gld=.03)
+check("a soft hit falls less", step_(_v) < .5 * run_[0], (step_(_v), run_[0]))
+v_, x_ = hit(glide=48, sub=1, sbt=12, tune=700)
+x_ += block(10)
+check("the most of everything: no number runs away", all(math.isfinite(a) for a in x_) and max(map(abs, x_)) < 4, max(map(abs, x_)))
+got = {}
+for n_, dst in TGT.items():
+    route((dst, 0x0D, 500))                                  # VEL, 50 %
+    v_, x_ = hit()
+    got[n_] = {"TUNE": step_(v_) / f0_ / 2 ** (4.5443942 / 2), "FM": fv(v_ + AT["i1"]) / ((i0_ + .5) * fv(v_ + AT["is"])), "MIX FOLD": dv(v_, "mfold") / .6,
+               "SUB": fv(v_ + AT["suA"]) / (.5 * fv(v_ + AT["suK"]) or 9e9), "DECAY": dv(v_, "decay") / min(3, drum_["decay"] * 60 ** .5), "PITCH ENV": fv(v_ + AT["gl"]) / 24,
+               "POSITION": sv(v_, "pos") / (strokes_[0]["pos"] + .47), "HARD": sv(v_, "hard") / min(1, strokes_[0]["hard"] + .5)}[n_]
+    got[n_] = got[n_] if x_ != plain else 0
+check("each of the eight targets moves its own number, 50 % = half the knob's way", all(abs(x - 1) < .03 for x in got.values()), got)
+route(*[(dst, 0x0D, 0) for dst in TGT.values()], (0x178, 0x0D, 0))
+one_ = hit()[1]
+route()
+check("routes at 0 % change nothing", len(one_) == len(plain) and rms([a - b for a, b in zip(one_, hit()[1])]) < .25 * rms(plain), 0)
+for k_, v in ((8, 0), (9, 1000), (0xB, 1000), (0xC, 0)):     # LFO 1: a saw of 13 Hz, all of its depth; the smoothing rounds it to about +-60 %
+    e.call(0x08093ECC, APP_PADS, k_, v)
+route((TGT["TUNE"], 4, 100), (TGT["SUB"], 4, 500), (TGT["FM"], 4, 300), (TGT["MIX FOLD"], 4, 300))
+v_, _x = hit(decay=3, sub=.5)
+run_, subs_ = [], []
+for _ in range(90):
+    block()
+    run_.append(math.log2(step_(v_) / f0_))
+    subs_.append(fv(v_ + AT["suA"]) / fv(v_ + AT["suK"]))
+check("an LFO moves TUNE and SUB while the drum sounds, up and down, without a jump", max(run_) > .25 and min(run_) < -.15 and max(abs(a - b) for a, b in zip(run_, run_[1:])) < .25
+      and max(subs_) > .75 and min(subs_) < .35, (round(max(run_), 2), round(min(run_), 2), max(abs(a - b) for a, b in zip(run_, run_[1:])), max(subs_), min(subs_)))
+count = [0]
+hk = uc.hook_add(UC_HOOK_CODE, lambda *a: count.__setitem__(0, count[0] + 1))
+block()
+uc.hook_del(hk)
+print("    instructions per sample with an LFO on the four live targets: %.0f" % (count[0] / N))
+route()
+quiet()
+uc.mem_write(GB + 16, patch(P["Taarija"]))
 
 # ---- cost ----
 count = [0]

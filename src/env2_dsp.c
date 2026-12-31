@@ -141,6 +141,22 @@ float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid)
     return sum;
 }
 
+/* The same for a list of targets in one pass over the pad's slots (GOAT, each block). */
+void env2_mod_list_b2(uint8_t *mem, const void *store, unsigned q, const uint16_t *pid, unsigned n, float *out)
+{
+    struct env2_state *s = (struct env2_state *)(mem + ENV2_OFFSET);
+    const struct { int32_t amt; uint16_t src, dst; int16_t slot, _r; } *m = *(void *const *)((const uint8_t *)store + 0x10u);
+    unsigned have = *(const uint16_t *)((const uint8_t *)store + 0x14u);
+    for (unsigned i = 0; i < n; i++)
+        out[i] = 0.0f;
+    if (!m || s->magic != ENV2_MAGIC || have > 12u)
+        return;
+    for (; have; have--, m++)
+        for (unsigned i = 0; m->amt && i < n; i++)
+            if (m->dst == pid[i] && (unsigned)m->slot < 3u)
+                out[i] += (float)m->amt * 0.001f * read_mod_src(s, q, m->src);
+}
+
 static void refresh_pad_cfg(struct env2_state *s, unsigned q)
 {
     const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);

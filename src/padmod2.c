@@ -8,6 +8,8 @@
 #include "keystrip.h"
 #include "dyn.h"
 
+int goat_sel(uint8_t *mem, const uint8_t *view, unsigned pid, unsigned *target);    /* env2_ui.c */
+
 #define FN(a) ((a) | 1u)
 
 struct mod_rec {
@@ -32,6 +34,7 @@ typedef void     (*w_int_fn)(uint8_t *w, int v);
 
 #define APP          ((uint8_t *)0x24020088u)
 #define APP_PAD_CELL 0x14u
+#define APP_CAN_MOD  0x8cc6u                    /* stock: the selected setting can be modulated */
 #define KEYS_OFFSET  (0x56800u + 0x44110u)
 
 #define MENU_ITEMS   0x34u
@@ -91,6 +94,19 @@ static void ensure_init(struct padmod *p)
         p->raw_src[i] = 0;
     }
     p->magic = PADMOD_MAGIC;
+}
+
+/* the selected knob's number in the modulation slots, 0 = it cannot be modulated */
+static unsigned target_of(uint8_t *mem, uint8_t *view)
+{
+    static const uint16_t ours[] = {0x164u, 0x165u, 0x168u, 0x1aau, 0x1aeu, 0x1bau, 0x1beu, 0x13cu, 0x178u, 0x17bu, 0x19au};
+    unsigned sel = fw_sel_param(view), own;
+    if (goat_sel(mem, view, sel, &own))
+        return own;
+    for (unsigned i = 0; i < sizeof ours / sizeof ours[0]; i++)
+        if (sel == ours[i])
+            return sel;
+    return APP[APP_CAN_MOD] ? sel : 0u;
 }
 
 static uint8_t code_to_idx(uint16_t code)
@@ -197,7 +213,7 @@ static void popup_open(uint8_t *mem, struct padmod *p, uint8_t *view)
     uint8_t *box = ks->box;
 
     p->cell = *(const uint16_t *)(APP + APP_PAD_CELL);
-    p->param = fw_sel_param(view);
+    p->param = (uint16_t)target_of(mem, view);
     read_slots(p);
 
     if (ks->magic == KS_MAGIC) {
@@ -224,6 +240,8 @@ int padmod2_key(uint8_t *mem, unsigned key)
     struct padmod *p = state(mem);
     ensure_init(p);
     if (strip_now() - p->seen > SEEN_MS)
+        return 0;
+    if (key == 0x0cu && !p->open && !target_of(mem, p->view))
         return 0;
     if (key == 0x0cu || (key == 0x8cu && p->open)) {
         p->want_info = 1;
