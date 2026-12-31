@@ -654,7 +654,7 @@ void goat_draw(const struct goat_patch *p, uint8_t *buf, int cw, int ch)
 
 /* ---- the knobs ---- */
 
-enum { K_PCT, K_HZ, K_TIME, K_X, K_SIZE, K_MS, K_LEN, K_STROKE, K_GATE, K_KIND, K_HAND, K_SEMI, K_DROP, K_FALL, K_BOTH };      /* how a knob runs and reads; HZ, TIME, X, SIZE and FALL in equal steps by ear */
+enum { K_PCT, K_HZ, K_TIME, K_X, K_SIZE, K_MS, K_LEN, K_STROKE, K_GATE, K_KIND, K_HAND, K_SEMI, K_DROP, K_FALL, K_BOTH, K_FOLD };      /* how a knob runs and reads; HZ, TIME, X, SIZE and FALL in equal steps by ear */
 #define D_(f) (__builtin_offsetof(struct goat_drum, f) / 4u)
 #define S_(f) (GOAT_DN + __builtin_offsetof(struct goat_stroke, f) / 4u)
 static const struct { char name[10]; uint8_t f, how; } g_knobs[7][8] = {       /* in the grid's order: left block down, down, then the right one */
@@ -663,14 +663,15 @@ static const struct { char name[10]; uint8_t f, how; } g_knobs[7][8] = {       /
     {{"RATIO", D_(ratio), K_X}, {"STR DEC", D_(sring), K_TIME}, {"FOLD", D_(fold), K_PCT}, {"CONTACT", D_(cont), K_PCT},
      {"FEEDBACK", D_(fbk), K_PCT}, {"SUSTAIN", D_(shkt), K_TIME}, {"PHASE", D_(sdly), K_MS}, {"HUM", D_(hum), K_PCT}},
     {{"FM", D_(fm), K_PCT}, {"AM", D_(am), K_PCT}, {"CEILING", D_(ceil), K_HZ}, {"STR GROWL", D_(growl), K_PCT},
-     {"MIX FOLD", D_(mfold), K_PCT}, {"SOFT FOLD", D_(sfold), K_PCT}},
+     {"FOLD TYPE", D_(mft), K_FOLD}, {"SOFT FOLD", D_(sfold), K_PCT}},
     {{"STROKE", 0, K_STROKE}, {"POSITION", S_(pos), K_PCT}, {"HARD", S_(hard), K_PCT}, {"MUTE", S_(mute), K_PCT},
      {"LEVEL", S_(exl), K_PCT}, {"CUTOFF", S_(exlp), K_HZ}, {"NOISE", S_(noise), K_PCT}, {"NOISE LEN", S_(nzt), K_LEN}},
     {{"STROKE", 0, K_STROKE}, {"EXCITER", S_(xc), K_KIND}, {"LENGTH", S_(xln), K_TIME}, {"START", S_(xst), K_PCT},
      {"SPEED", S_(xsp), K_SEMI}, {"HAND", S_(ht), K_HAND}, {"WEIGHT", S_(wgt), K_PCT}, {"BOUNCE", S_(bnc), K_PCT}},
     {{"TUNE", D_(tune), K_HZ}, {"PITCH ENV", D_(glide), K_DROP}, {"ENV TIME", D_(gld), K_FALL}, {"SLOPE", D_(gsl), K_BOTH},
      {"SUB", D_(sub), K_PCT}, {"SUB PITCH", D_(sbt), K_SEMI}, {"SUB DEC", D_(sbd), K_TIME}, {"DECAY", D_(decay), K_TIME}},
-    {{"TUNE", D_(tune), K_HZ}, {"DECAY", D_(decay), K_TIME}, {"GATE", D_(lpd), K_GATE}, {"SIZE", D_(size), K_SIZE}, {"STRINGS", D_(buzz), K_PCT}}
+    {{"TUNE", D_(tune), K_HZ}, {"DECAY", D_(decay), K_TIME}, {"LPG", D_(lpd), K_GATE}, {"SIZE", D_(size), K_SIZE}, {"STRINGS", D_(buzz), K_PCT},
+     {"MIX FOLD", D_(mfold), K_PCT}, {"SYMMETRY", D_(msy), K_PCT}}
 };
 
 const uint16_t goat_mod_ids[GM_COUNT] = {P_LXR_COARSE, P_LXR_FM_AMT, P_LXR_DRIVE, P_LXR_MOD, P_LXR_P_DEC, P_LXR_P_AMT, P_LXR_PWM, P_LXR_CLICK};
@@ -732,7 +733,7 @@ void goat_knob_set(uint8_t *mem, unsigned q, unsigned page, unsigned k, unsigned
     struct goat_pad *a = &b->pad[q];
     const struct range *r = range_of(page, k);
     float x = g_lim((float)v * .001f, 0.0f, 1.0f);
-    if (g_knobs[page][k].how == K_KIND || g_knobs[page][k].how == K_HAND)       /* one of a few: equal parts of the turn */
+    if (g_knobs[page][k].how == K_KIND || g_knobs[page][k].how == K_FOLD || g_knobs[page][k].how == K_HAND)       /* one of a few: equal parts of the turn */
         x = g_min(g_floor(x * (r->hi + 1.0f)), r->hi) / r->hi;
     x = by_ear(g_knobs[page][k].how) ? r->lo * g_pow(r->hi / r->lo, x) : r->lo + (r->hi - r->lo) * x;
     if (g_knobs[page][k].how == K_GATE) {
@@ -777,6 +778,8 @@ void goat_knob_text(const struct goat_patch *p, unsigned page, unsigned k, unsig
         unit = g_hits[stroke & 3u];
     else if (how == K_KIND)
         unit = g_kinds[(unsigned)g_lim(g_round(v), 0.0f, 3.0f)];
+    else if (how == K_FOLD)
+        unit = v < .5f ? "Triangle" : "Buchla";
     else if (how == K_HAND)
         unit = g_types[(unsigned)g_lim(g_round(v), 0.0f, 4.0f)];
     else if (how == K_DROP)

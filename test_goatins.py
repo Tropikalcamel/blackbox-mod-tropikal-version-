@@ -90,7 +90,7 @@ def conf(q=1):                                               # the Conf tab's ro
 goto(1, 0x18)
 picture("p1-main")
 ids = [e.r16(PV + 0xA5E8 + 0x40 + k * 0x3D0 + 0x94) for k in range(8) if not e.r8(PV + 0xA5E8 + 0x40 + k * 0x3D0 + 0x30)]
-check("Main: LEVEL, FILTER and RES of the pad, five of the drum, no envelope, no Pitch", len(ids) == 8 and [ids[0], ids[1], ids[3]] == [4, 0xC8, 0x11] and not set(ids) & {0x3C, 0x3E, 0x3F, 0x40}, [hex(i) for i in ids])
+check("Main: LEVEL of the pad, seven of the drum, no FILTER and RES, no envelope, no Pitch", len(ids) == 8 and ids[0] == 4 and not set(ids) & {0xC8, 0x11, 0x3C, 0x3E, 0x3F, 0x40}, [hex(i) for i in ids])
 touch(224, 19)
 frame(n=3)
 check("Conf has Poly Mode, Mono", "Poly Mode: Mono" in conf(), conf())
@@ -121,7 +121,7 @@ for i, x in ((0, 26), (1, 75), (2, 125), (5, 184), (3, 241), (4, 293)):      # t
     frame(n=3)
     NAMES[i] = names()
     picture(f"p{4 + i}-goat")
-check("GOAT tab: six pages of eight knobs, Tone six", [len(NAMES[i]) for i in range(6)] == [8, 8, 6, 8, 8, 8] and len({n for v in NAMES.values() for n in v}) == 45, NAMES)
+check("GOAT tab: six pages of eight knobs, the pad's FILTER and RES at Tone's end", [len(NAMES[i]) for i in range(6)] == [8] * 6 and NAMES[2][6:] == ["FILTER", "RES"] and len({n for v in NAMES.values() for n in v}) == 47, NAMES)
 check("looking at them changes nothing", pad(1) == was_, moved(was_, pad(1)))
 touch(241, 169)
 frame(n=3)
@@ -154,10 +154,42 @@ for page_ in range(7):                                       # every knob: what 
             e.call("goat_knob_set", MEM, 1, page_, k)
             e.call("goat_knob_get", GB + 16 + PADSZ, page_, k, 1)
             r = uc.reg_read(UC_ARM_REG_R0)
-            few = {1: 3, 5: 4}.get(k) if page_ == 4 else None  # EXCITER and HAND: one of a few
+            few = {(4, 1): 3, (4, 5): 4, (2, 4): 1}.get((page_, k))      # EXCITER, HAND, FOLD TYPE: one of a few
             NAMES.setdefault("off", []).extend([(page_, k, v, r)] if abs(r - v) > (500 // few + 1 if few else 1) else [])
 check("every knob reads back what it was set to", not NAMES.get("off"), NAMES.get("off", [])[:6])
 uc.mem_write(GB + 16 + PADSZ, was_)                          # the Bendir again
+
+# ---- 1b1. the pad's FILTER and RES on the Tone page ----
+goto(1, 0x18)
+touch(288, 19)
+frame(n=3)
+touch(125, 169)
+frame(n=3)
+touch(290, 120)                                              # the right block
+frame(n=3)
+fr_ = [getv(store(1), 0xC8), getv(store(1), 0x11)]
+now = pad(1)
+turn(2, 900)
+turn(3, 900)
+fr2 = [getv(store(1), 0xC8), getv(store(1), 0x11)]
+check("Tone: FILTER and RES set the pad's own, the drum stays", all(b > a for a, b in zip(fr_, fr2)) and pad(1) == now, (fr_, fr2, moved(now, pad(1))))
+picture("p6b-filter")
+e.call("padmod_key", 0x0C)
+frame(n=4)
+on_ = e.r8(MEM + 0x56800 + 0x43E00 + 8)
+turn(1, 1200)
+turn(3, 900)
+e.call("padmod_key", 0x0C)
+frame(n=4)
+on_ = on_, e.r8(MEM + 0x56800 + 0x43E00 + 8)
+s_ = store(1)
+rt_ = [struct.unpack("<iHHh", uc.mem_read((e.r32(s_ + 0x10) & 0xFFFFFFFF) + 12 * i, 10)) for i in range(e.r16(s_ + 0x14))]
+check("... and INFO there routes an LFO to the one selected", on_ == (1, 0) and [r_[2] for r_ in rt_ if r_[1] == 4] == [0x11], (on_, rt_))
+for i_, v in ((0xC8, fr_[0]), (0x11, fr_[1])):
+    e.call(0x08093ECC, s_, i_, v & 0xFFFFFFFF)
+uc.mem_write(s_ + 0x14, bytes(2))                            # no routes again
+touch(40, 120)                                               # the left block
+frame(n=3)
 
 # ---- 1b2. the Pitch page and the mod matrix ----
 def shown_(page_, k):                                        # a knob's text
@@ -224,12 +256,12 @@ frame(n=3)
 # ---- 1c. the gate on Main; Reset; the project file ----
 val = lambda k: read(KN(k) + 0xA0 + 0x31)
 NM = names()
-gate = NM.index("GATE")
+gate = NM.index("LPG")
 lpd = lambda: (struct.unpack_from("<f", pad(1), 4 * [*DK].index("flt"))[0], struct.unpack_from("<f", pad(1), 4 * [*DK].index("lpd"))[0])
 goto(1, 0x18)
 touch(30, 19)
 frame(n=3)
-check("Main: GATE is Off as the files have it", val(gate) == "Off" and lpd()[0] == 0, (NM, val(gate), lpd()))
+check("Main: LPG is Off as the files have it", NM == ["LEVEL", "LPG", "TUNE", "DECAY", "MIX FOLD", "SYMMETRY", "SIZE", "STRINGS"] and val(gate) == "Off" and lpd()[0] == 0, (NM, val(gate), lpd()))
 KP = MEM + 0x56800 + 0x4FC10
 W_, K_ = KP + 4, KP + 8
 KPAD = lambda q: bytes(uc.mem_read(KP + 12 + FSZ * q, PSZ))
@@ -245,9 +277,9 @@ def knob(k, v):
 
 knob(2, 500)
 t5 = val(gate)
-check("GATE at the middle: the gate is on, 390 ms", lpd()[0] == 1 and t5 == "387ms", (lpd(), t5))
+check("LPG at the middle: the gate is on, 390 ms", lpd()[0] == 1 and t5 == "387ms", (lpd(), t5))
 knob(2, 1000)
-touch(200, 70)                                               # the right block, and the knob GATE by hand
+touch(40, 70)                                                # the left block, and the knob LPG by hand
 turned = []
 for i in range(4):
     b_ = pad(1)
@@ -256,7 +288,7 @@ for i in range(4):
     if "flt" in turned[-1]:
         break
 picture("p8-gate")
-check("GATE turned by hand from Off: the gate is on", lpd()[0] == 1 and val(gate) != "Off", (turned, val(gate), lpd()))
+check("LPG turned by hand from Off: the gate is on", lpd()[0] == 1 and val(gate) != "Off", (turned, val(gate), lpd()))
 knob(2, 500)
 knob(2, 1000)
 check("... and Off at the right end, the time stays", val(gate) == "Off" and lpd()[0] == 0 and abs(lpd()[1] - .387) < .001, (val(gate), lpd()))

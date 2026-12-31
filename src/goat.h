@@ -183,7 +183,8 @@ void goat_pulse_disk(uint8_t *mem);                                             
 int goat_pulse_set(uint8_t *mem, unsigned q, unsigned stroke, const char *path);                    /* 0 = the path is too long */
 int goat_pulse_state(uint8_t *mem, unsigned q, unsigned stroke);                                    /* GF_FREE = none asked for, -1 = no drum there yet */
 int goat_x(float hz);                                                                               /* its column */
-/* the knobs, GUI task. page 0 to 5: the GOAT tab (Skin, Strings, Tone, Hit, Exciter, Pitch); GOAT_MAIN: Main's last five. Values run 0 .. 1000 */
+/* the knobs, GUI task. page 0 to 5: the GOAT tab (Skin, Strings, Tone, Hit, Exciter, Pitch); GOAT_MAIN: Main's seven after LEVEL. Values run 0 .. 1000 */
+#define GOAT_TONE 2u
 #define GOAT_HIT  3u
 #define GOAT_EXC  4u
 #define GOAT_PITCH 5u

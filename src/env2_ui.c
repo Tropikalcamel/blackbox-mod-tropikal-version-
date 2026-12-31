@@ -94,10 +94,11 @@ static const uint16_t env2_ids[4] = {P_ENV2_ATK, P_ENV2_DEC, P_ENV2_SUS, P_ENV2_
 #define P_INS_GATE  0x1c2u
 #define P_INS_TR    0x170u
 
-/* A GOAT pad's knobs: Main's last five and the GOAT tab's eight. Stock's grid needs a number for each: the LXR's 0 .. 1000 ones, which this
+/* A GOAT pad's knobs: Main's seven and the GOAT tab's eight. Stock's grid needs a number for each: the LXR's 0 .. 1000 ones, which this
  * pad does not use, stand in; name, value and what a turn does are goat.c's. */
 static const uint16_t goat_ids[8] = {P_LXR_P_DEC, P_LXR_CLICK, P_LXR_SNAP, P_LXR_MOD, P_LXR_DECIM, P_LXR_OSC_NOI, P_LXR_P_SLP, P_LXR_FLT_DRV};
-static const uint8_t goat_main[8] = {8, 8, 0, 8, 1, 2, 3, 4};    /* LEVEL FILTER Tune RES, then the four on the right; 8 = the pad's own */
+static const uint8_t goat_main[8] = {8, 2, 0, 1, 5, 6, 3, 4};    /* LEVEL LPG TUNE DECAY, then MIX FOLD SYMMETRY SIZE STRINGS; 8 = the pad's own */
+static const uint16_t goat_filter[2] = {0xc8u, 0x11u};           /* the pad's FILTER and RES: the last two of the Tone page */
 
 static int goat_idx(unsigned pid)
 {
@@ -140,6 +141,10 @@ int goat_sel(uint8_t *mem, const uint8_t *view, unsigned pid, unsigned *target)
 {
     const struct env2_state *s = (const struct env2_state *)(mem + ENV2_OFFSET);
     int page = *(const int32_t *)(view + VIEW_PAGE), i = goat_idx(pid);
+    if (s->magic == ENV2_MAGIC && s->ui_lxr_on == 2u && page != 0 && s->ui_eligible == 4u && (pid == goat_filter[0] || pid == goat_filter[1])) {
+        *target = pid;
+        return 1;
+    }
     if (s->magic != ENV2_MAGIC || s->ui_lxr_on != 2u || i < 0 || (page != 0 && s->ui_eligible != 4u))
         return 0;
     *target = goat_target(page ? in_get(mem)->goat_page : GOAT_MAIN, (unsigned)i);
@@ -153,6 +158,9 @@ static void goat_knobs(uint8_t *mem, unsigned q, uint8_t *view, unsigned page)
         uint8_t *knob = view + VIEW_KNOBS + KNOB_BASE + k * KNOB_STRIDE;
         int i = goat_idx(*(const uint16_t *)(knob + 0x94u));
         char t[12];
+        uint16_t pid0 = *(const uint16_t *)(knob + 0x94u);
+        if (page == GOAT_TONE && !knob[0x30u] && (pid0 == goat_filter[0] || pid0 == goat_filter[1]))
+            knob_cubes(view, k, *(const uint16_t *)(view + VIEW_CELL), pid0);
         if (knob[0x30u] || i < 0 || !goat_knob_name(page, (unsigned)i))
             continue;
         text_if_new(knob + KNOB_NAME, goat_knob_name(page, (unsigned)i));
@@ -542,13 +550,12 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
             eff_page = DYN_LXR_VOICE(mem)[q] == GOAT_MODEL ? 6 : 5;
     }
     if (eff_page == 0 && is_lxr && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL) {
-        static const uint16_t own[4] = {0x4u, 0xc8u, 0u, 0x11u};     /* GOAT has no envelope: LEVEL, FILTER, RES and five of the drum's */
         const struct goat_patch *gp = in_drum(mem, (unsigned)q);
         fw_list_clear(list);
-        for (unsigned k = 0; k < 8u; k++) {
+        for (unsigned k = 0; k < sizeof goat_main; k++) {           /* GOAT has no envelope: LEVEL and seven of the drum's */
             unsigned i = goat_main[k];
             if (i == 8u)
-                fw_list_add(list, own[k], fw_setting(cell, own[k]));
+                fw_list_add(list, 0x4u, fw_setting(cell, 0x4u));
             else
                 fw_list_add(list, goat_ids[i], goat_knob_get(gp, GOAT_MAIN, i, 0));
         }
@@ -640,6 +647,8 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
             fw_list_clear(list);
             for (unsigned k = 0; k < 8u && goat_knob_name(in->goat_page, k); k++)
                 fw_list_add(list, goat_ids[k], goat_knob_get(in_drum(mem, (unsigned)q), in->goat_page, k, in->goat_stroke));
+            for (unsigned k = 0; k < 2u && in->goat_page == GOAT_TONE; k++)
+                fw_list_add(list, goat_filter[k], fw_setting(cell, goat_filter[k]));
             return;
         } else if (v == 4u) {
             ids = p2 ? snare_p2 : snare_p1;
