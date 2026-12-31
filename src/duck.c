@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "macro.h"
+#include "auto.h"
 int b2_live(void);                               /* cpu.c */
 uint8_t *master_block(void);                     /* master.c: the boot-time SDRAM block, or 0 */
 
@@ -146,8 +147,10 @@ int duck_block(uint8_t *engine, void *a, void *b)
         D->timer[i] = timer;
         *(float *)(engine + value_off[i]) = v;
     }
-    if (b2_live())
+    if (b2_live()) {
         macro_feed(engine, master_block(), step); /* macro2.c: Macro 1 .. 8 into their source objects, the morph (macro.h) */
+        auto_play_tick(engine, master_block());   /* AUT 1b: pad and macro rows, after the macros so a row wins */
+    }
     lfo_tick(now);
     env2_block_tick(engine, now);
     insert_tick();
@@ -157,14 +160,18 @@ int duck_block(uint8_t *engine, void *a, void *b)
 #ifdef CPU_PROF
     uint32_t t1 = CYC;
     int r = fw_process(engine, a, b);
-    if (b2_live())
+    if (b2_live()) {
         macro_cc_flush_b2(master_block(), (void *)b);
+        auto_cc_flush(master_block(), (void *)b);  /* AUT 1b: the MIDI CC rows */
+    }
     prof_ctl(t1 - t0, CYC - t1, starts);
     return r;
 #else
     int r = fw_process(engine, a, b);
-    if (b2_live())
+    if (b2_live()) {
         macro_cc_flush_b2(master_block(), (void *)b);
+        auto_cc_flush(master_block(), (void *)b);  /* AUT 1b: the MIDI CC rows */
+    }
     return r;
 #endif
 }

@@ -48,8 +48,8 @@ def _boot_init(self, image, *a, **k):
 emu.Emu.__init__ = _boot_init
 
 PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
-if PAGE not in ("keys", "roll", "gen", "drum", "euclid", "mut", "matrix", "follow", "dots", "auto"):
-    sys.exit("--page keys | roll | gen | drum | euclid | mut | auto")
+if PAGE not in ("keys", "roll", "gen", "drum", "euclid", "mut", "matrix", "follow", "dots", "auto", "padmod"):
+    sys.exit("--page keys | roll | gen | drum | euclid | mut | auto | padmod")
 
 
 def setup(test, cut):
@@ -65,7 +65,16 @@ def setup(test, cut):
     return gl
 
 
-if PAGE == "keys":
+if PAGE == "padmod":
+    # The pad parameter pop-up over stock's real PadView, with AUT 1b's fourth row. test_padmod.py's gui_rig builds
+    # the view, the registry and the pop-up; only the drawing is added here.
+    sys.argv = [sys.argv[0]]                          # the rig reads none of our flags
+    import test_padmod                                # noqa: E402
+    R = test_padmod.gui_rig()
+    e, VIEW, GUI = R["e"], R["PADVIEW"], R["GUI"]
+    img = R["img"]
+    TITLE_TEXT = "Pad 1"
+elif PAGE == "keys":
     # stock's Keys view with the strip on it, as test_keystrip.py builds it (registry, view, refresh, first frame)
     g = setup("test_keystrip.py", "# ---- ARP and Latch ----")
     e, VIEW, GUI = g["e"], g["VIEW"], g["GUI"]
@@ -92,7 +101,8 @@ data = img[DATA_SRC - 0x08040000: DATA_SRC - 0x08040000 + DATA_LEN]
 
 # the title bar's update (every frame) copies the page's title in: here straight from the page's
 TITLE = GUI + 0x280 + 0x3C + 0x13C
-e.uc.mem_write(TITLE + 0x31, TITLE_TEXT.encode() + bytes(1))
+if PAGE != "padmod":
+    e.uc.mem_write(TITLE + 0x31, TITLE_TEXT.encode() + bytes(1))
 
 if PAGE in ("matrix", "follow"):
     # the parameter registry, as the app's init builds it (FUN_0808c158, bl @0x08097814, seqmod_register inside)
@@ -102,7 +112,8 @@ if PAGE in ("matrix", "follow"):
     g["note"](0x66, cell=0x100)
 
 W, H = 320, 240
-e.uc.mem_map(0x70000000, 0x20000)                 # the picture: memory of its own, clear of the heap
+if PAGE != "padmod":                              # the rig already mapped it
+    e.uc.mem_map(0x70000000, 0x20000)             # the picture: memory of its own, clear of the heap
 CANVAS, CTX, BUF = 0x70000000, 0x70000100, 0x70001000
 e.uc.mem_write(CANVAS, struct.pack("<IHHBB", BUF, W, H, 5, 1) + bytes(6))
 e.uc.mem_write(CTX, bytes([1, 1, 0, 0]) + struct.pack("<I", CANVAS))
@@ -154,7 +165,8 @@ def screen(theme="Stock", passes=False):
         e.uc.mem_write(CTX, bytes([0, 1]))
         draw(VIEW)
         e.uc.mem_write(CTX, bytes([1, 1]))
-    draw(GUI + 0x280 + 0x3C)
+    if PAGE != "padmod":                            # that rig builds no root title bar
+        draw(GUI + 0x280 + 0x3C)
     rgb, px = colours(theme), bytes(e.uc.mem_read(BUF, W * H))
     return [[rgb[c] for c in px[y * W:(y + 1) * W]] for y in range(H)]
 
@@ -281,6 +293,25 @@ if __name__ == "__main__":
         sys.exit(0)
     use_font(font)
     tag = theme.replace(" ", "").lower() + ("" if font == "stock" else "-" + font)
+    if PAGE == "padmod":
+        # The pop-up as it stands when INFO is pressed on a pad parameter: three modulation rows and, since AUT 1b,
+        # "Automate". Then the same after a real tap on that row, which is what the row says afterwards.
+        BOX, PTICK = R["BOX"], R["PTICK"]
+        def pm_frame():
+            e.call(PTICK, VIEW, 0x2407F000, count=20_000_000)
+            e.uc.mem_write(BOX + 0x32, bytes([1]))
+            draw(VIEW)
+        pm_frame()
+        shot(f"preview/padmod-rows-{tag}.png", theme)
+        MSG = 0x2407E000
+        e.uc.mem_write(MSG, struct.pack("<8H", 2, 0, 0, 0, 0, 0, 0x823, 0))
+        e.call(0x080AED15, BOX + 0x34 + 0xA0 * 3, MSG, count=20_000_000)   # a real tap on the Automate row
+        pm_frame()
+        shot(f"preview/padmod-automate-{tag}.png", theme)
+        e.uc.mem_write(BOX + 0x34 + 0xA0 * 3 + 0x65, b"Row 1 added\0")   # the row as it reads with a sequence open
+        pm_frame()
+        shot(f"preview/padmod-added-{tag}.png", theme)
+        sys.exit(0)
     if PAGE in ("drum", "euclid", "dots", "auto"):
         # The drum view (drumpage2.c, bank 2: run with BANK2_NEW=1) on sequence 1. Real: the roll view, its header, its
         # mode button and list (stock's refresh and pop-up, through our hooks), the registry with the 4th name, the
@@ -372,6 +403,40 @@ if __name__ == "__main__":
             e.uc.mem_write(PGA + 60, bytes([0])); e.uc.mem_write(PGA + 61, bytes([0])); e.uc.mem_write(PGA + 62, bytes([0])); e.uc.mem_write(PGA + 63, bytes([0]))
             frame(30060)
             shot(f"preview/auto-rubato-{tag}.png", theme)
+            # the picker (AUT 1b). Stock's page builder FUN_08098D40 is handed the Sample pad's own tables
+            # (0x080EFAB0 + page * 0x48, trace 9) out of the image itself, so the names are the real ones.
+            def page_rows():
+                lst, page = e.arg(2), e.arg(3)
+                base = 0x080EFAB0 + page * 0x48
+                ids = []
+                for i in range(40):
+                    v = e.r16(base + 2 * i)
+                    if not v:
+                        break
+                    ids.append(v)
+                e.uc.mem_write(lst, struct.pack("<I", len(ids)))
+                for i, pid in enumerate(ids):
+                    e.uc.mem_write(lst + 4 + 12 * i, struct.pack("<4HI", pid, 0, 0, 0, 0))
+                e.ret(1)
+            e.stub(0x08098D40, page_rows)
+            e.uc.mem_write(VIEW + 0xB49C, struct.pack("<H", 0x11))      # the roll is on pad 6 (row 1, column 1)
+            for grp, nm in ((0, "main"), (6, "macros")):
+                e.uc.mem_write(PGA + 70, bytes([3])); e.uc.mem_write(PGA + 79, bytes([grp])); e.uc.mem_write(PGA + 80, bytes([0]))
+                e.uc.mem_write(PGA + 60, bytes([0])); e.uc.mem_write(PGA + 61, bytes([0])); e.uc.mem_write(PGA + 62, bytes([0])); e.uc.mem_write(PGA + 63, bytes([0]))
+                frame(30080)
+                shot(f"preview/auto-pick-{nm}-{tag}.png", theme)
+            # a target another sequence already has, and a table of eight rows scrolled to the last
+            e.uc.mem_write(PGA + 96, b"taken by a seq\0")
+            e.uc.mem_write(PGA + 70, bytes([3])); e.uc.mem_write(PGA + 79, bytes([6])); e.uc.mem_write(PGA + 80, bytes([2]))
+            e.uc.mem_write(PGA + 60, bytes([0])); e.uc.mem_write(PGA + 61, bytes([0])); e.uc.mem_write(PGA + 62, bytes([0])); e.uc.mem_write(PGA + 63, bytes([0]))
+            frame(30100)
+            shot(f"preview/auto-pick-taken-{tag}.png", theme)
+            for t2 in (0x30, 0x31, 0x32):
+                e.call(e.sym["auto_alloc"], POOL, KEY, 2, t2, count=50_000_000)
+            e.uc.mem_write(PGA + 70, bytes([1])); e.uc.mem_write(PGA + 71, bytes([6]))
+            e.uc.mem_write(PGA + 60, bytes([0])); e.uc.mem_write(PGA + 61, bytes([0])); e.uc.mem_write(PGA + 62, bytes([0])); e.uc.mem_write(PGA + 63, bytes([0]))
+            frame(30120)
+            shot(f"preview/auto-table-scrolled-{tag}.png", theme)
         if PAGE == "euclid":
             # The Euclid Pads view (euclidpage2.c, bank 2), sequence 1: P_DRUM = 2. Rings, cubes, value rows, ticker.
             # (a) lanes 16/4 rot 0, 12/5 rot 2, 7/3 rot 0, 32/13 rot 4, lane 4 picked, ticker at k = 21; (b) lane 1

@@ -113,8 +113,11 @@ def test_unit_logic():
     assert e.uc.mem_read(MEM + PADMOD_OFF + 8, 1)[0] == 0, "popup did not close on second INFO"
 
 
-def test_real_gui_roundtrip():
-    """Full PadView + KeysView + Menu::msg + APP 0x71 regression (Keys cycle, row tap, commit)."""
+def gui_rig():
+    """Builds the real PadView with the mod pop-up open and hands back what the caller needs.
+
+    Its own function so preview.py --page padmod can draw the pop-up with stock's drawing code.
+    """
     e = Emu(str(BIN), str(ELF), align_check=True)
     uc = e.uc
     img = BIN.read_bytes()
@@ -190,6 +193,19 @@ def test_real_gui_roundtrip():
     e.call(PTICK, PADVIEW, 0x2407F000, count=10_000_000)
     assert uc.mem_read(PM + 8, 1)[0] == 1
     assert struct.unpack("<I", uc.mem_read(KS, 4))[0] == 0x4B535431, "PadMod clobbered ks->magic"
+
+    return {"e": e, "uc": uc, "img": img, "word": word, "GUI": GUI, "PADVIEW": PADVIEW, "KEYSVIEW": KEYSVIEW,
+            "PM": PM, "KS": KS, "BOX": BOX, "PTICK": PTICK, "PNOTE": PNOTE, "CTX": CTX, "CANVAS": CANVAS,
+            "BUF": BUF, "APP": APP, "KTICK": KTICK, "KDRAW": KDRAW}
+
+
+def test_real_gui_roundtrip():
+    """Full PadView + KeysView + Menu::msg + APP 0x71 regression (Keys cycle, row tap, commit)."""
+    r = gui_rig()
+    e, uc, img, word = r["e"], r["uc"], r["img"], r["word"]
+    GUI, PADVIEW, KEYSVIEW = r["GUI"], r["PADVIEW"], r["KEYSVIEW"]
+    PM, KS, BOX, PTICK, PNOTE = r["PM"], r["KS"], r["BOX"], r["PTICK"], r["PNOTE"]
+    KTICK, KDRAW, CTX, MSG_ADDR = r["KTICK"], r["KDRAW"], r["CTX"], 0x2407E000
 
     # Real Menu::msg -> fw_post row tap selects row 1 without hiding box
     MSG = 0x2407E000

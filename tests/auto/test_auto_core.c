@@ -152,8 +152,14 @@ int main(void)
     /* a fresh rubato row is the middle everywhere: the step keeps its own length */
     for (unsigned s = 0; s < len; s++) {
         uint32_t t = auto_step_ticks(&pool, rb, len, s, base);
-        CK(t > base - 6 && t < base + 6, "a flat middle curve leaves the step alone: %u vs %u", t, base);
+        CK(t == base, "a flat middle curve leaves the step alone: %u vs %u", t, base);
     }
+    /* EXACTLY, for every base: the first cut rounded per point and lost up to 4 ticks a step, which moved the
+       grid under a neutral row (found 2026-12-31) */
+    for (uint32_t b = 1; b < 4000u; b += 7u)
+        CK(auto_step_ticks(&pool, rb, len, 0, b) == b, "a neutral row keeps base %u", b);
+    { uint32_t b2 = 0x3ffffu;
+      CK(auto_step_ticks(&pool, rb, len, 0, b2) == b2, "... and the biggest base too: %u", b2); }
     /* 2x everywhere halves the step, 0.5x doubles it */
     auto_clear(&pool, rb, 255);
     uint32_t fast = auto_step_ticks(&pool, rb, len, 0, base);
@@ -177,7 +183,7 @@ int main(void)
        "Amount 0 pins row 0 to Min (0.5x here): %u", none);
     rb->lo = AUTO_MID; rb->hi = AUTO_MID; rb->amount = 255;
     uint32_t pinned = auto_step_ticks(&pool, rb, len, 0, base);
-    CK(pinned > base - 6 && pinned < base + 6, "Min = Max = middle leaves the clock alone: %u", pinned);
+    CK(pinned == base, "Min = Max = middle leaves the clock alone: %u", pinned);
 
     /* the prefix table: every step starts where the one before it ended */
     rb->lo = 0; rb->hi = 255; rb->amount = 255;
@@ -196,6 +202,31 @@ int main(void)
     CK(total == acc && tab[len] == total, "the cycle is the sum of its steps");
     /* the bend is real: this cycle is not the plain one */
     CK(total != base * len, "a drawn curve changes the cycle's length");
+
+    /* ---- the rubato table the clock reads (AUT 1b) ---- */
+    {
+        uint32_t cyc = 0;
+        auto_clear(&pool, rb, AUTO_MID);                 /* neutral: the plain grid does, so no table */
+        CK(auto_grid_of(&pool, 1, len, base, &cyc) == 0, "a neutral row 0 needs no table");
+        auto_clear(&pool, rb, 255);                      /* 2x everywhere */
+        const uint32_t *tab = auto_grid_of(&pool, 1, len, base, &cyc);
+        CK(tab != 0, "a bent row 0 gives a table");
+        CK(tab[0] == 0, "it starts at 0");
+        CK(cyc == tab[len], "the cycle is its last point");
+        CK(cyc < base * len, "2x everywhere makes the cycle shorter");
+        const uint32_t *again = auto_grid_of(&pool, 1, len, base, &cyc);
+        CK(again == tab, "the same table comes back without a rebuild");
+        uint32_t was = tab[1];
+        auto_draw(&pool, rb, len, 0, 0, 0);              /* an edit must be seen */
+        tab = auto_grid_of(&pool, 1, len, base, &cyc);
+        CK(tab && tab[1] > was, "an edit rebuilds the table");
+        CK(auto_grid_of(&pool, 99, len, base, &cyc) == 0, "a pattern with no row 0 has no table");
+        for (unsigned i = 0; i < AUTO_GRIDS + 2u; i++) { /* more patterns than slots: still answers */
+            struct auto_row *r2 = auto_alloc(&pool, 100 + i, AUTO_K_RUBATO, 0);
+            auto_clear(&pool, r2, 10);
+            CK(auto_grid_of(&pool, 100 + i, 16, base, &cyc) != 0, "pattern %u gets a table", 100 + i);
+        }
+    }
 
     printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

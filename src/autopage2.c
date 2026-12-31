@@ -42,7 +42,7 @@ typedef uint8_t *(*heap_alloc_fn)(uint32_t bytes);
 #define REG_ENTRY     28u
 #define POOL_LOW      (*(volatile uint32_t *)0x2400008cu)
 #define POOL_HIGH     (*(volatile uint32_t *)0x24000088u)
-#define AUTO_PTR      (0x56800u + 0x37730u)                       /* REGISTRY.md: the block's address */
+#define AUTO_PTR      AUTO_PTR_OFFSET                             /* REGISTRY.md: the block's address (auto.h) */
 #define DYN_RESERVE_B 0x100000u
 #define VIEW_SEQ      0xb494
 #define VIEW_MENU     0xbc10
@@ -69,6 +69,7 @@ enum { C_BAR = 1, C_TEXT = 3, C_ORANGE = 4, C_BLUE = 5, C_GREEN = 11, C_DIM = 9,
 #define BTN_H         26
 #define BTN_W         80
 /* the curve area */
+#define TABLE_SHOW    5u                                           /* rows the table draws at once */
 #define CV_Y          92
 #define CV_H          95
 #define CV_X          0
@@ -230,17 +231,23 @@ static void draw_table(struct auto_page *pg, struct auto_pool *pl, void *cv)
     text(180, 61, 60, 12, "Type", C_TEXT, cv, 0);
     text(236, 61, 60, 12, "Curve", C_TEXT, cv, 0);
     unsigned n = pl ? auto_rows_of(pl, pg->key) : 0u;
-    for (unsigned i = 0; i < 5u; i++) {
+    unsigned first = 0;                                    /* five fit; the lit row is always one of them */
+    if (n > TABLE_SHOW && pg->sel >= TABLE_SHOW) {
+        first = pg->sel - (TABLE_SHOW - 1u);
+        if (first + TABLE_SHOW > n)
+            first = n - TABLE_SHOW;
+    }
+    for (unsigned i = 0; i < TABLE_SHOW; i++) {
         int yd = 76 + 25 * (int)i;
-        if (i >= n)
+        if (first + i >= n)
             break;
-        struct auto_row *r = auto_find(pl, pg->key, i);
+        struct auto_row *r = auto_find(pl, pg->key, first + i);
         if (!r)
             continue;
-        int lit = i == pg->sel;
+        int lit = first + i == pg->sel;
         rect(0, yd, 320, 24, lit ? C_BLUE : C_BAR, cv);
         char buf[40];
-        num(buf, (int)i);
+        num(buf, (int)(first + i));
         text(4, yd + 5, 20, 14, buf, C_TEXT, cv, 0);
         row_name(r, buf);
         text(28, yd + 5, 150, 14, buf, C_TEXT, cv, 0);
@@ -249,8 +256,8 @@ static void draw_table(struct auto_page *pg, struct auto_pool *pl, void *cv)
     }
     if (!n)
         text(28, 110, 280, 14, "no rows yet", C_DIM, cv, 0);
-    text(10, 202, 300, 11, "rows are added by sending a parameter to Automate", C_TEXT, cv, 0);
-    static const char *const names[4] = {"Open", "Remove", "Import", "Back"};
+    text(10, 202, 300, 11, "Add puts any pad parameter here", C_TEXT, cv, 0);
+    static const char *const names[4] = {"Add", "Open", "Remove", "Back"};
     for (int i = 0; i < 4; i++) {
         rect(i * BTN_W, BTN_Y, BTN_W - 1, BTN_H, C_CELL, cv);
         text(i * BTN_W + 4, BTN_Y + 7, BTN_W - 8, 14, names[i], C_TEXT, cv, 0);
@@ -370,6 +377,157 @@ static void draw_curve(struct auto_page *pg, struct auto_pool *pl, void *cv)
 
 /* ---- the widget ---- */
 
+/* ---- the picker: every parameter of the sequence's pad, grouped as the pad pages group them ---- */
+
+/*
+ * Trace 9 (/mnt/project-files/automation/TRACE-pad-param-tables.md): FUN_08098D40(app, cell ref, list, page) is what
+ * builds a pad page's rows. It appends (id, value) pairs to a plain list with FUN_080A5038: count at + 0, then
+ * entries of 12 B from + 4 with the setting id at their start, at most 47. Handing it a list of our own gives the
+ * exact ids that tab shows, for whatever class the pad is, without copying stock's dispatch.
+ */
+#define V_PAD         0xb49c                       /* u16 pad id on the roll view (row << 4 | col) */
+#define CELL_REF      0x080eaf38u                  /* the pad ref tag (pianoslice2.c) */
+#define PICK_MAX      47u
+#define PICK_SHOW     7u                           /* parameters visible at once */
+#define P_FX1_SEND    0xd9
+#define P_FX2_SEND    0xda
+#define P_MACRO1      0x113
+#define P_MACRO6      0x140
+
+typedef int (*page_rows_fn)(uint8_t *app, const void *ref, void *list, int page);
+#define fw_page_rows  ((page_rows_fn)FN(0x08098d40))
+
+struct pick_list {
+    uint32_t n;
+    struct { uint16_t id, a, b, c; uint32_t v; } e[PICK_MAX];
+};
+static unsigned pick_pad(const uint8_t *view)
+{
+    unsigned id = *(const uint16_t *)(const void *)(view + V_PAD);
+    unsigned row = (id & 0xffu) >> 4, col = id & 0xfu;
+    return row < 4u && col < 4u ? row * 4u + col : 0u;
+}
+
+/* the ids of one group, in the pad page's own order */
+static unsigned pick_ids(const uint8_t *view, unsigned g, uint16_t *out, unsigned max)
+{
+    unsigned n = 0;
+    if (g == AUTO_GRP_SEND) {
+        if (max >= 2u) {
+            out[0] = P_FX1_SEND;
+            out[1] = P_FX2_SEND;
+            return 2u;
+        }
+        return 0u;
+    }
+    if (g == AUTO_GRP_MACRO) {
+        for (unsigned i = 0; i < 8u && n < max; i++)
+            out[n++] = (uint16_t)(i < 5u ? P_MACRO1 + i : P_MACRO6 + (i - 5u));
+        return n;
+    }
+    if (!view || g >= AUTO_GRP_PAGES)
+        return 0u;
+    unsigned id = *(const uint16_t *)(const void *)(view + V_PAD);
+    struct { uint32_t tag; uint16_t id, r; } ref = { CELL_REF, (uint16_t)id, 0 };
+    struct pick_list pick_buf;                     /* 568 B on the stack: bank 2 has no .bss */
+    pick_buf.n = 0;
+    fw_page_rows(APP, &ref, &pick_buf, (int)g);
+    unsigned cnt = pick_buf.n;
+    if (cnt > PICK_MAX)
+        cnt = PICK_MAX;
+    for (unsigned i = 0; i < cnt && n < max; i++) {
+        uint16_t pid = pick_buf.e[i].id;
+        if (pid && label_of(pid))
+            out[n++] = pid;
+    }
+    return n;
+}
+
+static unsigned pick_first(const struct auto_page *pg, unsigned n)
+{
+    if (n <= PICK_SHOW || pg->pick < PICK_SHOW)
+        return 0u;
+    unsigned f = pg->pick - (PICK_SHOW - 1u);
+    return f + PICK_SHOW > n ? n - PICK_SHOW : f;
+}
+
+static void draw_pick(struct auto_page *pg, void *cv)
+{
+    static const char *const gnames[AUTO_GROUPS] = {"Main", "Sound", "LFO", "Env 2", "FX", "Sends", "Macros"};
+    rect(0, 58, 320, 182, C_BAR, cv);
+    rect(0, 58, 320, 17, C_CELL, cv);
+    text(4, 61, 100, 12, "Add a row", C_TEXT, cv, 0);
+    for (unsigned g = 0; g < AUTO_GROUPS; g++) {
+        int yd = 78 + 19 * (int)g;
+        rect(0, yd, 94, 18, g == pg->grp ? C_BLUE : C_CELL, cv);
+        text(6, yd + 3, 86, 12, gnames[g], C_TEXT, cv, 0);
+    }
+    uint16_t ids[PICK_MAX];
+    unsigned n = pick_ids(pg->view, pg->grp, ids, PICK_MAX);
+    if (!n) {
+        text(106, 110, 200, 14, "nothing on this tab", C_DIM, cv, 0);
+    } else {
+        unsigned first = pick_first(pg, n);
+        for (unsigned i = 0; i < PICK_SHOW && first + i < n; i++) {
+            unsigned k = first + i;
+            int yd = 78 + 19 * (int)i;
+            rect(100, yd, 220, 18, k == pg->pick ? C_BLUE : C_CELL, cv);
+            const char *lb = pg->grp == AUTO_GRP_MACRO ? 0 : label_of(ids[k]);
+            char buf[28];
+            if (!lb) {
+                char *q = put(buf, pg->grp == AUTO_GRP_MACRO ? "Macro " : "id ");
+                num(q, pg->grp == AUTO_GRP_MACRO ? (int)k + 1 : (int)ids[k]);
+            } else {                                   /* the registry's labels end in a colon */
+                char *q = buf;
+                for (unsigned c = 0; c < 26u && lb[c] && lb[c] != ':'; c++)
+                    *q++ = lb[c];
+                *q = 0;
+            }
+            text(106, yd + 3, 210, 12, buf, C_TEXT, cv, 0);
+        }
+        char buf[16], *q = num(buf, (int)pg->pick + 1);
+        q = put(q, " / ");
+        num(q, (int)n);
+        text(266, 61, 50, 12, buf, C_TEXT, cv, 0);
+    }
+    if (pg->msg[0]) {                                  /* why Add did nothing, in the head row */
+        rect(120, 58, 200, 17, C_CELL, cv);
+        text(126, 61, 190, 12, pg->msg, C_ORANGE, cv, 0);
+    }
+    static const char *const names[4] = {"Add", "Import", "", "Back"};
+    for (int i = 0; i < 4; i++) {
+        rect(i * BTN_W, BTN_Y, BTN_W - 1, BTN_H, C_CELL, cv);
+        text(i * BTN_W + 4, BTN_Y + 7, BTN_W - 8, 14, names[i], C_TEXT, cv, 0);
+    }
+}
+
+/* the picked parameter becomes a row of this pattern's table */
+static void pick_add(struct auto_page *pg, struct auto_pool *pl)
+{
+    uint16_t ids[PICK_MAX];
+    unsigned n = pick_ids(pg->view, pg->grp, ids, PICK_MAX);
+    pg->msg[0] = 0;
+    if (!pl || pg->pick >= n)
+        return;
+    unsigned macro = pg->grp == AUTO_GRP_MACRO;
+    unsigned kind = macro ? AUTO_K_MACRO : AUTO_K_PAD;
+    unsigned target = macro ? pg->pick : ids[pg->pick];
+    unsigned pad = pick_pad(pg->view);
+    struct auto_row *own = auto_owner(pl, kind, target, pad);
+    if (own && own->key != pg->key) {                      /* one target, one sequence (Roi) */
+        put(pg->msg, "taken by a seq");
+        return;
+    }
+    struct auto_row *r = auto_alloc(pl, pg->key, kind, target);
+    if (!r) {
+        put(pg->msg, "table is full");
+        return;
+    }
+    r->pad = (uint8_t)pad;
+    pg->sel = r->index;
+    pg->screen = AUTO_SCREEN_TABLE;
+}
+
 static uint8_t *page_mem(struct auto_page *pg)
 {
     return (uint8_t *)pg - AUTO_PG_OFFSET;
@@ -384,6 +542,8 @@ static void ap_draw(uint8_t *w, uint8_t *dc)
     struct auto_pool *pl = auto_pool_get(page_mem(pg), 0);
     if (pg->screen == AUTO_SCREEN_CURVE)
         draw_curve(pg, pl, cv);
+    else if (pg->screen == AUTO_SCREEN_PICK)
+        draw_pick(pg, cv);
     else
         draw_table(pg, pl, cv);
 }
@@ -430,12 +590,25 @@ static void ap_down(uint8_t *w, const int32_t *pt)
         unsigned b = (unsigned)x / BTN_W;
         if (b > 3)
             b = 3;
+        if (pg->screen == AUTO_SCREEN_PICK) {
+            if (b == 0)
+                pick_add(pg, pl);
+            else if (b == 3)
+                pg->screen = AUTO_SCREEN_TABLE;
+            pg->sum = 0;
+            return;
+        }
         if (pg->screen == AUTO_SCREEN_TABLE) {
-            if (b == 0 && auto_rows_of(pl, pg->key)) {
+            if (b == 0) {
+                pg->grp = 0;
+                pg->pick = 0;
+                pg->msg[0] = 0;
+                pg->screen = AUTO_SCREEN_PICK;
+            } else if (b == 1 && auto_rows_of(pl, pg->key)) {
                 pg->row = pg->sel;
                 pg->page = 0;
                 pg->screen = AUTO_SCREEN_CURVE;
-            } else if (b == 1) {
+            } else if (b == 2) {
                 struct auto_row *r = auto_find(pl, pg->key, pg->sel);
                 if (r && r->kind != AUTO_K_RUBATO)         /* row 0 is the pattern's own clock: it stays */
                     auto_row_free(pl, r);
@@ -457,10 +630,33 @@ static void ap_down(uint8_t *w, const int32_t *pt)
         pg->sum = 0;
         return;
     }
+    if (pg->screen == AUTO_SCREEN_PICK) {
+        if (yd >= 78 && yd < 78 + 19 * AUTO_GROUPS && x < 94) {
+            pg->grp = (uint8_t)((yd - 78) / 19);
+            pg->pick = 0;
+            pg->msg[0] = 0;
+        } else if (yd >= 78 && yd < 78 + 19 * (int)PICK_SHOW && x >= 100) {
+            uint16_t ids[PICK_MAX];
+            unsigned n = pick_ids(pg->view, pg->grp, ids, PICK_MAX);
+            unsigned k = pick_first(pg, n) + (unsigned)(yd - 78) / 19u;
+            if (k < n) {
+                pg->pick = (uint8_t)k;
+                pg->msg[0] = 0;
+            }
+        }
+        pg->sum = 0;
+        return;
+    }
     if (pg->screen == AUTO_SCREEN_TABLE) {
         if (yd >= 76 && yd < 201) {
-            unsigned i = (unsigned)(yd - 76) / 25u;
-            if (i < auto_rows_of(pl, pg->key)) {
+            unsigned n = auto_rows_of(pl, pg->key), first = 0;
+            if (n > TABLE_SHOW && pg->sel >= TABLE_SHOW) {
+                first = pg->sel - (TABLE_SHOW - 1u);
+                if (first + TABLE_SHOW > n)
+                    first = n - TABLE_SHOW;
+            }
+            unsigned i = first + (unsigned)(yd - 76) / 25u;
+            if (i < n) {
                 pg->sel = (uint8_t)i;
                 pg->sum = 0;
             }
@@ -590,21 +786,6 @@ void auto_page_open(uint8_t *mem, uint8_t *view)
     show(pg, view, 1);
 }
 
-/* the pad mod pop-up's Automate row: the parameter goes to the pattern the roll is showing */
-int auto_send(uint8_t *mem, unsigned cell, unsigned param)
-{
-    struct auto_page *pg = page_of(mem);
-    struct auto_pool *pl = auto_pool_get(mem, 1);
-    if (!pl || pg->widget[0] != (uint32_t)(uintptr_t)ap_vtable)
-        return 0;                                          /* no sequence has been looked at yet */
-    struct auto_row *r = auto_alloc(pl, pg->key, AUTO_K_PAD, param);
-    if (!r)
-        return 0;
-    r->pad = (uint8_t)(((cell >> 8) & 3u) * 4u + (cell & 3u));
-    pg->sum = 0;
-    return 1;
-}
-
 int auto_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     (void)view;
@@ -620,6 +801,22 @@ int auto_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg)
     if (!n)
         return 1;
     unsigned rows = auto_rows_of(pl, pg->key);
+    if (pg->screen == AUTO_SCREEN_PICK) {                  /* knob 1 walks the groups, knob 2 the parameters */
+        if (k == 0) {
+            int g = (int)pg->grp + n;
+            pg->grp = (uint8_t)(g < 0 ? 0 : g >= AUTO_GROUPS ? AUTO_GROUPS - 1 : g);
+            pg->pick = 0;
+            pg->msg[0] = 0;
+        } else if (k == 1) {
+            uint16_t ids[PICK_MAX];
+            unsigned cnt = pick_ids(pg->view, pg->grp, ids, PICK_MAX);
+            int i = (int)pg->pick + n;
+            pg->pick = (uint8_t)(i < 0 ? 0 : cnt && (unsigned)i >= cnt ? cnt - 1u : (unsigned)i);
+            pg->msg[0] = 0;
+        }
+        pg->sum = 0;
+        return 1;
+    }
     if (pg->screen == AUTO_SCREEN_TABLE) {                 /* the table: knob 1 walks the rows */
         if (k == 0 && rows) {
             int s = (int)pg->sel + n;
@@ -657,6 +854,7 @@ int auto_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg)
             v = v < 0 ? 0 : v > 255 ? 255 : v;
             for (unsigned pt = 0; pt < AUTO_PTS; pt++)
                 pl->pts[r->slot][(pg->step % (pg->len ? pg->len : 1u)) * AUTO_PTS + pt] = (uint8_t)v;
+            pl->ver++;                                     /* the rubato table has to be built again */
             break;
         }
     } else {
@@ -666,6 +864,7 @@ int auto_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg)
         case 2: v = (int)r->rotate + n; r->rotate = (int8_t)(v < -64 ? -64 : v > 64 ? 64 : v); break;
         default: v = (int)r->amount + n * 4; r->amount = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); break;
         }
+        pl->ver++;                                         /* Min / Max / Rotate / Amount bend row 0 too */
     }
     pg->sum = 0;
     return 1;
@@ -682,7 +881,7 @@ int auto_page_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 static uint32_t look(struct auto_page *pg, struct auto_pool *pl)
 {
     uint32_t s = pg->screen * 7u + pg->sel * 31u + pg->row * 131u + pg->page * 521u + pg->step * 17u +
-                 pg->knobs * 3u + pg->len * 2003u + pg->key * 11u;
+                 pg->knobs * 3u + pg->len * 2003u + pg->key * 11u + pg->grp * 61u + pg->pick * 7u;
     if (!pl)
         return s;
     struct auto_row *r = auto_find(pl, pg->key, pg->screen == AUTO_SCREEN_CURVE ? pg->row : pg->sel);

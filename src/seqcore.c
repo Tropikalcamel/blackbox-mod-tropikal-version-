@@ -7,8 +7,10 @@
  */
 #include <stdint.h>
 #include "seqmod.h"
+#include "auto.h"
 
 #define FN(addr) ((addr) | 1u)
+#define SEQMOD_OFFSET (0x56800u + 0x3e110u)            /* seqmod.c: the state's place in the master block */
 
 /*
  * Stage 0c: the step grid. Stock's player (FUN_0805d8c4), each time a step falls due, puts it on the nearest
@@ -47,15 +49,60 @@ static int64_t step_exact(seqmod_state_t *s, uint8_t *seq, uint32_t step, int64_
     return (int32_t)step;
 }
 
-static int64_t grid_point(int64_t k, int64_t num, int64_t den)  /* step k's time: k x num / den, rounded once */
+/*
+ * Rubato (AUT 1b): row 0 of the pattern's automation table bends the step length, smoothly - a step is the
+ * integral of 1 / factor over its eight points (auto.c). The bend lives in the SAME two functions as the ratio
+ * grid, so everything that works on step indices (arp, live GEN, Euclid, drum, launch, pattern change) follows
+ * it without knowing. `tab` holds each step's start inside one pass, in 1/den ticks, `cycle` the whole pass;
+ * with no bend `tab` is 0 and this is stock's exact ratio grid, to the tick.
+ */
+struct grid {
+    int64_t num, den;                                    /* one step is num / den ticks */
+    const uint32_t *tab;                                 /* the pattern's rubato table, or 0 */
+    int64_t cycle;                                       /* the whole pattern, in 1/den ticks */
+    int64_t len;                                         /* its steps */
+};
+
+static void grid_in(seqmod_state_t *s, uint8_t *seq, uint32_t step, struct grid *g)
 {
-    return floor_div(2 * k * num + den, 2 * den);
+    g->num = step_exact(s, seq, step, &g->den);
+    g->tab = 0;
+    g->cycle = 0;
+    g->len = 0;
+    if (g->num > 0 && g->num <= (int64_t)AUTO_BASE_MAX) {
+        unsigned len = 0;
+        uint32_t cycle = 0;
+        const uint32_t *t = auto_grid_for((uint8_t *)s - SEQMOD_OFFSET, seq, (uint32_t)g->num, &len, &cycle);
+        if (t && len && cycle) {
+            g->tab = t;
+            g->len = (int64_t)len;
+            g->cycle = (int64_t)cycle;
+        }
+    }
 }
 
-static int64_t grid_snap(int64_t t, int64_t num, int64_t den, int64_t *kout)
+static int64_t grid_point(int64_t k, const struct grid *g)  /* step k's time, rounded once, never accumulated */
 {
-    int64_t k = floor_div(t * den, num);
-    int64_t lo = grid_point(k, num, den), hi = grid_point(k + 1, num, den);
+    if (!g->tab)
+        return floor_div(2 * k * g->num + g->den, 2 * g->den);
+    int64_t c = floor_div(k, g->len), i = k - c * g->len;
+    int64_t x = c * g->cycle + (int64_t)g->tab[i];
+    return floor_div(2 * x + g->den, 2 * g->den);
+}
+
+static int64_t grid_snap(int64_t t, const struct grid *g, int64_t *kout)
+{
+    int64_t k;
+    if (!g->tab) {
+        k = floor_div(t * g->den, g->num);
+    } else {
+        int64_t x = t * g->den, c = floor_div(x, g->cycle), rem = x - c * g->cycle;
+        int64_t i = 0;
+        while (i < g->len && (int64_t)g->tab[i + 1] <= rem)
+            i++;
+        k = c * g->len + i;
+    }
+    int64_t lo = grid_point(k, g), hi = grid_point(k + 1, g);
     if (t - lo >= hi - t) {
         lo = hi;
         k++;
@@ -86,10 +133,11 @@ static int last_get(seqmod_state_t *s, const void *seq, int64_t *t)
 
 int64_t seqcore_snap_time(seqmod_state_t *s, uint8_t *seq, uint32_t step, int64_t t)
 {
-    int64_t den, num = step_exact(s, seq, step, &den);
-    if (num <= 0)
+    struct grid g;
+    grid_in(s, seq, step, &g);
+    if (g.num <= 0)
         return t;                                        /* stock leaves a zero step alone */
-    t = grid_snap(t, num, den, 0);
+    t = grid_snap(t, &g, 0);
     last_set(s, seq, t);
     return t;
 }
@@ -120,16 +168,17 @@ int64_t seqcore_pattern_time(seqmod_state_t *s, uint8_t *seq, int64_t now)
     int count = *(const int32_t *)(pat + PAT_COUNT);
     if (count < 1 || count > 512 || idx >= count)
         return SEQ_STOCK;
-    int64_t step, den;
+    int64_t step;
     seqmod_step_in(s, &step, seq);                       /* the step the player uses: base x D / N, rounded */
-    int64_t num = step_exact(s, seq, (uint32_t)step, &den);
-    if (num <= 0)
+    struct grid g;
+    grid_in(s, seq, (uint32_t)step, &g);
+    if (g.num <= 0)
         return SEQ_STOCK;
     int64_t k;
-    grid_snap(last, num, den, &k);
-    int64_t end = grid_point(k + (count - idx), num, den);
+    grid_snap(last, &g, &k);
+    int64_t end = grid_point(k + (count - idx), &g);
     while (end <= now)                                   /* not expected (a step falls due every block): one loop on */
-        end += grid_point(k + 2 * count, num, den) - grid_point(k + count, num, den);
+        end += grid_point(k + 2 * count, &g) - grid_point(k + count, &g);
     return end;
 }
 
@@ -149,24 +198,27 @@ int64_t seqcore_launch_time(seqmod_state_t *s, uint8_t *seq, int64_t now)
     int count = *(const int32_t *)(pat + PAT_COUNT);
     if (count < 1 || count > 512)
         return SEQ_STOCK;
-    int64_t step, den;
+    int64_t step;
     seqmod_step_in(s, &step, seq);
-    int64_t num = step_exact(s, seq, (uint32_t)step, &den);
-    if (num <= 0)
+    struct grid g;
+    grid_in(s, seq, (uint32_t)step, &g);
+    if (g.num <= 0)
         return SEQ_STOCK;
-    int64_t k = floor_div(now * den + num - 1, num);    /* the first grid index at or after now */
-    while (grid_point(k, num, den) < now)
+    int64_t k = floor_div(now * g.den + g.num - 1, g.num);  /* the first grid index at or after now */
+    if (g.tab)
+        grid_snap(now, &g, &k);                          /* a bent grid is not evenly spaced: find it properly */
+    while (grid_point(k, &g) < now)
         k++;
     if (mode == LAUNCH_CYCLE) {
         k = floor_div(k + count - 1, count) * count;
-        while (grid_point(k, num, den) < now)
+        while (grid_point(k, &g) < now)
             k += count;
     }
     if (mode == LAUNCH_CONT) {
         if (li >= 0)
             s->last[li].pending = 1;                /* seqmod_step_enter picks the step when it plays */
     }
-    return grid_point(k, num, den);
+    return grid_point(k, &g);
 }
 
 /*
@@ -235,9 +287,11 @@ int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int 
         return SHOWN(idx, idx);
     int k = idx, enter = idx == 0;
     int i = seqmod_lane_in(s, seq, 1);
-    int64_t den, step;
+    int64_t step;
     seqmod_step_in(s, &step, seq);
-    int64_t num = step_exact(s, seq, (uint32_t)step, &den);
+    struct grid g;
+    grid_in(s, seq, (uint32_t)step, &g);
+    int64_t num = g.num;
     if (i >= 0 && s->last[i].rephase) {                 /* 0g: a speed hold let go */
         s->last[i].rephase = 0;
         int32_t st0 = step > 0 && step < 0x7fffffff ? (int32_t)step : 240;
@@ -249,7 +303,7 @@ int seqcore_step_enter(seqmod_state_t *s, uint8_t *seq, int idx, int64_t t, int 
         if (s->last[i].pending) {
             s->last[i].pending = 0;
             int64_t kk;
-            grid_snap(t, num, den, &kk);
+            grid_snap(t, &g, &kk);
             k = (int)(kk - floor_div(kk, count) * count);
             enter = 1;
         } else if (s->last[i].realign && idx != 0 && s->last[i].has_t) {

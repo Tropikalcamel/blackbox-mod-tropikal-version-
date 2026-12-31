@@ -64,6 +64,24 @@ struct auto_row *auto_find(struct auto_pool *p, unsigned key, unsigned index)
     return 0;
 }
 
+/*
+ * Who already has this target. A macro, a send or a pad parameter belongs to one pattern only (Roi, 2026-12-31:
+ * "a macro can be used only by one seq ... if not I believe it will be a mess"), so the picker asks first.
+ * Pad rows carry the pad they write, so the same parameter on another pad is another target.
+ */
+struct auto_row *auto_owner(struct auto_pool *p, unsigned kind, unsigned target, unsigned pad)
+{
+    if (kind == AUTO_K_FREE || kind == AUTO_K_RUBATO)
+        return 0;
+    for (unsigned i = 0; i < AUTO_MAX_ROWS; i++) {
+        struct auto_row *r = &p->row[i];
+        if (r->kind == (uint8_t)kind && r->target == (uint16_t)target &&
+            (kind != AUTO_K_PAD || r->pad == (uint8_t)pad))
+            return r;
+    }
+    return 0;
+}
+
 struct auto_row *auto_alloc(struct auto_pool *p, unsigned key, unsigned kind, unsigned target)
 {
     if (kind == AUTO_K_FREE)
@@ -100,7 +118,8 @@ struct auto_row *auto_alloc(struct auto_pool *p, unsigned key, unsigned kind, un
         r->rotate = 0;
         r->pad = 0;
         r->slot = (uint8_t)i;
-        r->last = 0xff;
+        r->last = 0;
+        r->sent = 0;
         r->index = (uint8_t)index;
         p->used++;
         auto_clear(p, r, kind == AUTO_K_RUBATO ? AUTO_MID : 0u);
@@ -113,6 +132,7 @@ void auto_row_free(struct auto_pool *p, struct auto_row *r)
 {
     if (!r || r->kind == AUTO_K_FREE)
         return;
+    p->ver++;
     unsigned key = r->key, index = r->index;
     r->kind = AUTO_K_FREE;
     r->key = AUTO_FREE_KEY;
@@ -177,11 +197,13 @@ unsigned auto_value(const struct auto_pool *p, const struct auto_row *r, unsigne
 uint32_t auto_step_ticks(const struct auto_pool *p, const struct auto_row *r, unsigned len, unsigned step,
                          uint32_t base_ticks)
 {
-    /* the step's length is the integral of 1 / factor over its points: each point owns 1/8 of the step.
-       All of it in 32 bits: the firmware has no 64-bit divide (TRACE-clock-rubato.md), and base_ticks is
-       clamped to 0x3ffff so that base << 13 still fits (a step of 262,143 ticks is 4.5 minutes at 120 bpm). */
+    /* The step's length is the integral of 1 / factor over its points: each point owns 1/8 of the step.
+       The division is done ONCE PER POINT ON A CONSTANT, not on the step: u = 2^29 / factor is exactly 8192 at
+       1x, so eight neutral points sum to 65536 and the step comes back as base_ticks exactly. Rounding the
+       ticks per point instead (the first cut) lost up to 4 ticks a step on a neutral row, which moved the grid.
+       Only the last step is 64 bit, a multiply and a shift: the firmware has no 64-bit divide. */
     uint32_t sum = 0;
-    uint32_t b = base_ticks > 0x3ffffu ? 0x3ffffu : base_ticks;
+    uint32_t b = base_ticks > AUTO_BASE_MAX ? AUTO_BASE_MAX : base_ticks;
     for (unsigned pt = 0; pt < AUTO_PTS; pt++) {
         unsigned raw = auto_point(p, r, len, step, pt);
         /* Min / Max / Amount act on row 0 too, around the middle (no change) */
@@ -191,9 +213,10 @@ uint32_t auto_step_ticks(const struct auto_pool *p, const struct auto_row *r, un
         if (v > 255u)
             v = 255u;
         uint32_t f = auto_factor_q16(v);
-        sum += ((b << 13) + (f >> 1)) / f;        /* base / 8 / (f / 65536) */
+        sum += ((1u << 29) + (f >> 1)) / f;       /* 8192 at 1x: an eighth of the step, Q16 */
     }
-    return sum ? sum : 1u;
+    uint32_t t = (uint32_t)(((uint64_t)b * sum + 32768u) >> 16);
+    return t ? t : 1u;
 }
 
 uint32_t auto_prefix(const struct auto_pool *p, const struct auto_row *r, unsigned len, uint32_t base_ticks,
@@ -209,11 +232,58 @@ uint32_t auto_prefix(const struct auto_pool *p, const struct auto_row *r, unsign
     return acc;
 }
 
+/*
+ * The rubato table for a pattern, in 1/den ticks. Rebuilt only when the pool changed (any edit bumps p->ver) or
+ * the pattern's length or base step did; a neutral row 0 answers 0, so the plain grid is used and nothing is
+ * recomputed. The caller is the clock, in the audio task: no allocation and no division here beyond the rebuild.
+ */
+const uint32_t *auto_grid_of(struct auto_pool *p, unsigned key, unsigned len, uint32_t base, uint32_t *cycle)
+{
+    if (!p || p->magic != AUTO_MAGIC || !base || base > AUTO_BASE_MAX)
+        return 0;
+    len = clamp_len(len);
+    struct auto_row *r = auto_find(p, key, 0);
+    if (!r || r->kind != AUTO_K_RUBATO)
+        return 0;
+    struct auto_grid *g = 0, *free_slot = 0;
+    for (unsigned i = 0; i < AUTO_GRIDS; i++) {
+        if (p->grid[i].used && p->grid[i].key == (uint16_t)key) {
+            g = &p->grid[i];
+            break;
+        }
+        if (!free_slot && !p->grid[i].used)
+            free_slot = &p->grid[i];
+    }
+    if (!g)
+        g = free_slot ? free_slot : &p->grid[key % AUTO_GRIDS];
+    if (g->key != (uint16_t)key || g->ver != p->ver || g->base != base || g->len != (uint8_t)len || !g->used) {
+        g->key = (uint16_t)key;
+        g->ver = p->ver;
+        g->base = base;
+        g->len = (uint8_t)len;
+        g->cycle = auto_prefix(p, r, len, base, g->tab);
+        g->used = 1;
+        for (unsigned sx = 0; sx < len; sx++)            /* a row that bends nothing: let the plain grid do it */
+            if (g->tab[sx + 1] - g->tab[sx] != base) {
+                g->used = 1;
+                goto bent;
+            }
+        g->used = 2;
+bent:;
+    }
+    if (g->used != 1)
+        return 0;
+    if (cycle)
+        *cycle = g->cycle;
+    return g->tab;
+}
+
 void auto_draw(struct auto_pool *p, struct auto_row *r, unsigned len, unsigned step, unsigned pt,
                unsigned value)
 {
     len = clamp_len(len);
     unsigned s = step % len;
+    p->ver++;
     if (value > 255u)
         value = 255u;
     if (r->type) {                       /* Step rows hold one value over the whole step */
@@ -228,6 +298,7 @@ void auto_draw(struct auto_pool *p, struct auto_row *r, unsigned len, unsigned s
 
 void auto_clear(struct auto_pool *p, struct auto_row *r, unsigned value)
 {
+    p->ver++;
     if (value > 255u)
         value = 255u;
     for (unsigned i = 0; i < AUTO_ROW_PTS; i++)

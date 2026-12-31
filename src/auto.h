@@ -25,6 +25,11 @@
 #define AUTO_ROW_PTS    (AUTO_STEPS * AUTO_PTS)        /* 512 B a row */
 #define AUTO_MID        128u          /* the point value that means "no change" on row 0 */
 
+/* REGISTRY.md: the pool's address and its flags, in struct dyn_state's tail. Bank 1 reads the pointer to tell,
+   without a bank 2 call, whether this project has any automation at all. */
+#define AUTO_PTR_OFFSET (0x56800u + 0x37730u)
+#define AUTO_FLG_OFFSET (0x56800u + 0x37734u)
+
 /* what a row writes */
 enum {
     AUTO_K_FREE = 0,
@@ -46,9 +51,45 @@ struct auto_row {                     /* 16 B */
     int8_t   rotate;                  /* the curve is read this many steps earlier */
     uint8_t  pad;                     /* row * 4 + column of the pad it writes (AUTO_K_PAD) */
     uint8_t  slot;                    /* its place in the pool's curves */
-    uint8_t  last;                    /* the 7-bit value last sent (a post only on a change) */
+    uint8_t  last;                    /* the value last sent (a post only on a change) */
     uint8_t  index;                   /* the number shown in the table: 0 = rubato */
+    uint8_t  sent;                    /* 0 = `last` means nothing yet, so the first value always goes out */
+    uint8_t  _r;
+};
+
+/*
+ * What the player sampled (AUT 1b). seqmod_ratchet_tick runs once a block for each sequence that plays and knows
+ * the exact tick window (TRACE-player-placement.md); it only writes the position down here. duck_block reads it
+ * the next block and does the writing, where the setting queue is safe to post into.
+ */
+#define AUTO_LIVE       8u            /* sequences playing automation at once */
+struct auto_live {
+    const uint8_t *seq;               /* the engine's sequence object (CC rows need its port and channel) */
+    uint16_t key;                     /* the pattern's cell key */
+    uint8_t  len;                     /* the pattern's step count, clamped to AUTO_STEPS */
+    uint8_t  step;                    /* the step the window starts in */
+    uint8_t  frac;                    /* how far into it, in 1/256 */
+    uint8_t  on;                      /* 2 = sampled this block, 0 = the lane went quiet */
     uint16_t _r;
+};
+
+/*
+ * The rubato grid (AUT 1b). The player's clock asks for a step's time thousands of times a minute, so the
+ * cumulative table is kept here and rebuilt only when something about row 0 changes (p->ver), or the pattern's
+ * length or its base step does. The times are in 1/den ticks, den being the ratio's N, so the exact ratio grid
+ * and the bend live in the same number.
+ */
+#define AUTO_BASE_MAX   0x7fffffu     /* the biggest base step a table may be built on, in 1/den ticks */
+#define AUTO_GRIDS      4u            /* sequences bending their clock at once */
+struct auto_grid {
+    uint16_t key;                     /* the pattern's cell key */
+    uint16_t ver;                     /* the pool's version this was built from */
+    uint32_t base;                    /* the step's own length in 1/den ticks */
+    uint32_t cycle;                   /* the whole pattern, same units */
+    uint8_t  len;                     /* steps */
+    uint8_t  used;                    /* 0 = never used, 1 = a bend, 2 = neutral (the plain grid does) */
+    uint16_t _r;
+    uint32_t tab[AUTO_STEPS + 1];
 };
 
 struct auto_pool {
@@ -58,6 +99,10 @@ struct auto_pool {
     uint8_t  _r;
     struct auto_row row[AUTO_MAX_ROWS];
     uint8_t  pts[AUTO_MAX_ROWS][AUTO_ROW_PTS];
+    struct auto_live live[AUTO_LIVE];
+    uint16_t ver;                     /* bumped by every change a grid has to see */
+    uint16_t _r2;
+    struct auto_grid grid[AUTO_GRIDS];
 };
 #define AUTO_MAGIC      0x41555431u   /* "AUT1" */
 #define AUTO_POOL_BYTES ((uint32_t)sizeof(struct auto_pool) + 0x100u)
@@ -75,6 +120,9 @@ uint32_t auto_factor_q16(unsigned point);
 void auto_pool_start(struct auto_pool *p);
 struct auto_row *auto_find(struct auto_pool *p, unsigned key, unsigned index);
 struct auto_row *auto_alloc(struct auto_pool *p, unsigned key, unsigned kind, unsigned target);
+struct auto_row *auto_owner(struct auto_pool *p, unsigned kind, unsigned target, unsigned pad);
+/* the pattern's rubato table, or 0 when row 0 is missing or neutral. base and the times are in 1/den ticks. */
+const uint32_t *auto_grid_of(struct auto_pool *p, unsigned key, unsigned len, uint32_t base, uint32_t *cycle);
 void auto_row_free(struct auto_pool *p, struct auto_row *r);
 unsigned auto_rows_of(struct auto_pool *p, unsigned key);
 
@@ -96,5 +144,17 @@ uint32_t auto_prefix(const struct auto_pool *p, const struct auto_row *r, unsign
 void auto_draw(struct auto_pool *p, struct auto_row *r, unsigned len, unsigned step, unsigned pt,
                unsigned value);
 void auto_clear(struct auto_pool *p, struct auto_row *r, unsigned value);
+
+/* ---- the player (autoplay.c, bank 2) ---- */
+/* the audio task, from seqmod_ratchet_tick: write down where this sequence's window starts */
+void auto_sample(uint8_t *mem, const uint8_t *seq, const int64_t *win);
+/* the audio task, from duck_block after macro_feed: pad and macro rows */
+void auto_play_tick(uint8_t *engine, uint8_t *mem);
+/* the audio task, from duck_block after fw_process, beside macro_cc_flush_b2: MIDI CC rows */
+void auto_cc_flush(uint8_t *mem, void *midi_q);
+/* a project load hands the pool back: forget what was playing */
+void auto_live_drop(struct auto_pool *p);
+/* the clock's way in (autoplay.c): this sequence's rubato table, in 1/den ticks, or 0 */
+const uint32_t *auto_grid_for(uint8_t *mem, const uint8_t *seq, uint32_t base, unsigned *len, uint32_t *cycle);
 
 #endif

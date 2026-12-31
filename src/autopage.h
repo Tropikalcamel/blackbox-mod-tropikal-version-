@@ -28,7 +28,13 @@
 #define AUTO_ID_LAST    (AUTO_ID_FIRST + AUTO_BUTTONS - 1)
 #define AUTO_ID_BOX     (AUTO_ID_FIRST + AUTO_BUTTONS)
 
-enum { AUTO_SCREEN_OFF = 0, AUTO_SCREEN_TABLE, AUTO_SCREEN_CURVE };
+enum { AUTO_SCREEN_OFF = 0, AUTO_SCREEN_TABLE, AUTO_SCREEN_CURVE, AUTO_SCREEN_PICK };
+
+/* the picker's groups: the pad's five page tabs, then the two sends, then the macros */
+#define AUTO_GRP_PAGES  5
+#define AUTO_GRP_SEND   AUTO_GRP_PAGES
+#define AUTO_GRP_MACRO  (AUTO_GRP_PAGES + 1)
+#define AUTO_GROUPS     (AUTO_GRP_PAGES + 2)
 
 #define AUTO_PAGE_STEPS 16u                        /* steps on one page of the curve screen */
 
@@ -48,6 +54,8 @@ struct auto_page {
     uint8_t  knobs;                                /* 0 = the left four (Row, Page, Step, Value), 1 = the right four */
     uint8_t  drawing;                              /* a finger is down in the curve area */
     uint8_t  panel_hid;                            /* the Event bar was up and we hid it */
+    uint8_t  grp;                                  /* the picker's group */
+    uint8_t  pick;                                 /* the picker's parameter inside that group */
     uint8_t  _r;
     int16_t  acc[4];                               /* knob counts not yet a detent */
     uint32_t msg_until;                            /* a message on the value row until this ms */
@@ -64,7 +72,5 @@ void auto_page_open(uint8_t *mem, uint8_t *view);          /* the "..." menu's A
 void auto_page_close(uint8_t *mem, uint8_t *view);
 int  auto_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg);   /* 1 = the knob is ours */
 int  auto_page_msg(uint8_t *mem, uint8_t *view, const uint16_t *msg);    /* 1 = the message is ours */
-/* the pad mod pop-up's Automate row: send this pad parameter to the shown sequence's table */
-int  auto_send(uint8_t *mem, unsigned cell, unsigned param);
 
 #endif

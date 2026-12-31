@@ -54,6 +54,7 @@
  */
 #include <stdint.h>
 #include "seqmod.h"
+#include "auto.h"
 #include "gen.h"
 #include "drum.h"
 #include "mut.h"
@@ -407,14 +408,20 @@ void seqmod_ratchet_tick(uint8_t *seq, uint8_t *clock, int32_t a3, int32_t a4, u
         return;
     uint8_t *mem = master_block();
     arp_state_t *a = arp_state(mem);              /* SEQ 0n: the arp's steps first, then every hit due (theirs too) */
-    if (!s->hits_used && !s->drum && !(a && (a->used || a->live.replace || a->gen_live)))   /* 0n.3: replace runs in arp_tick too */
+    /* AUT 1b: the automation player takes its position from this window (TRACE-player-placement.md). The pool's
+       pointer answers "does this project automate anything" without a bank 2 call, so a project with none
+       costs one load. */
+    int autom = mem && b2_live() && *(const volatile uint32_t *)(mem + AUTO_PTR_OFFSET) != 0u;
+    if (!autom && !s->hits_used && !s->drum && !(a && (a->used || a->live.replace || a->gen_live)))   /* 0n.3: replace runs in arp_tick too */
         return;
     int64_t now = *(const int64_t *)clock + a3 + a4, limit;
     groove_s2t(&limit, clock, (uint32_t)now, (int32_t)(now >> 32));
-    if (s->drum || (a && a->gen_live)) {         /* batch 7 / GEN 1e: the window [start, end) of this segment, in ticks */
+    if (autom || s->drum || (a && a->gen_live)) {   /* batch 7 / GEN 1e: the window [start, end) of this segment, in ticks */
         int64_t win[2], from = *(const int64_t *)clock + a3;
         groove_s2t(&win[0], clock, (uint32_t)from, (int32_t)(from >> 32));
         win[1] = limit;
+        if (autom)
+            auto_sample(mem, seq, win);          /* autoplay.c: only writes the step and the fraction down */
         if (s->drum)
             drum_tick(s, seq, clock, a3, a5, win);
         if (a && a->gen_live)
