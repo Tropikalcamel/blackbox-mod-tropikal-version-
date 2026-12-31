@@ -894,9 +894,12 @@ void drum_page_clear(uint8_t *mem, int all)
 /* a knob on the roll view, {0x32, tag, 0, knob, counts}: 1 = ours. With Event down only the first is (the step's note),
    the others are stock's (the bar edits the bound note); the roll under us never gets one: it would scroll, or change notes nobody sees. */
 int euclid_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg);   /* euclidpage2.c: the Euclid Pads view's */
+int auto_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg);     /* autopage2.c: the Automate screens' */
 
 int drum_page_knob(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
+    if (auto_page_knob(mem, view, msg))       /* AUT 1a: it is over every mode, so it asks first */
+        return 1;
     if (euclid_page_knob(mem, view, msg))
         return 1;
     struct drum_page *pg = &((struct drum_state *)(mem + DRUM_OFFSET))->page;

@@ -48,8 +48,8 @@ def _boot_init(self, image, *a, **k):
 emu.Emu.__init__ = _boot_init
 
 PAGE = sys.argv[sys.argv.index("--page") + 1] if "--page" in sys.argv else "matrix"
-if PAGE not in ("keys", "roll", "gen", "drum", "euclid", "mut", "matrix", "follow", "dots"):
-    sys.exit("--page keys | roll | gen | drum | euclid | mut")
+if PAGE not in ("keys", "roll", "gen", "drum", "euclid", "mut", "matrix", "follow", "dots", "auto"):
+    sys.exit("--page keys | roll | gen | drum | euclid | mut | auto")
 
 
 def setup(test, cut):
@@ -72,7 +72,7 @@ if PAGE == "keys":
     img = open(g["IMG"], "rb").read()
     e.call(0x080AB614, GUI + 0x280 + 0x3C, count=50_000_000)     # the root's title bar, built by its own constructor
     TITLE_TEXT = "Keys"
-elif PAGE in ("roll", "gen", "drum", "euclid", "mut", "dots"):
+elif PAGE in ("roll", "gen", "drum", "euclid", "mut", "dots", "auto"):
     # stock's piano roll view with the strip on it, as test_pianostrip.py builds it (constructor, first frame)
     g = setup("test_pianostrip.py", 'check("a later frame does not build again"')
     e, VIEW, GUI = g["e"], g["V"], 0x24100000
@@ -281,7 +281,7 @@ if __name__ == "__main__":
         sys.exit(0)
     use_font(font)
     tag = theme.replace(" ", "").lower() + ("" if font == "stock" else "-" + font)
-    if PAGE in ("drum", "euclid", "dots"):
+    if PAGE in ("drum", "euclid", "dots", "auto"):
         # The drum view (drumpage2.c, bank 2: run with BANK2_NEW=1) on sequence 1. Real: the roll view, its header, its
         # mode button and list (stock's refresh and pop-up, through our hooks), the registry with the 4th name, the
         # drawing. Stand-ins: the app's stores (PARAMS, by cell), the pads' names, the pattern's notes.
@@ -330,6 +330,48 @@ if __name__ == "__main__":
             e.uc.mem_write(g["MSG"], struct.pack("<HHIHHiii", 0x66, 0, 0x080CFBA4, 0x100, 0, 1, 0, 0))
             e.call(struct.unpack_from("<I", img, 0x080F168C - 0x08040000)[0], VIEW, g["MSG"], count=50_000_000)
         refresh()
+        if PAGE == "auto":
+            # The Automate screens (AUT 1a, autopage2.c): the table of a pattern's rows, then one curve.
+            SD = g["SDRAM"]
+            POOL, PTR, PGA = 0x70100000, SD + 0x56800 + 0x37730, SD + 0x56800 + 0x43E00 + 0x40
+            e.uc.mem_map(POOL, 0x10000)
+            e.uc.mem_write(0x2400008C, struct.pack("<I", 0x24100000))
+            e.uc.mem_write(0x24000088, struct.pack("<I", 0x26000000))
+            e.stub(0x08044404, lambda: None, value=POOL)
+            frame(30000)
+            e.call(e.sym["auto_page_open"], SD, VIEW, count=50_000_000)
+            KEY = e.r16(PGA + 68)
+            for kind, target in ((1, 0), (2, 0x4C), (3, 0), (2, 0x1C7)):   # rubato, Cutoff, Macro 1, a send
+                e.call(e.sym["auto_alloc"], POOL, KEY, kind, target, count=50_000_000)
+            rows, pts = POOL + 8, POOL + 8 + 32 * 16
+            import math
+            for i in range(4):                                # something to look at in every row
+                slot = e.r8(rows + i * 16 + 11)
+                for n in range(64 * 8):
+                    x = n / (64 * 8)
+                    if i == 0:
+                        v = 128 + 110 * math.sin(2 * math.pi * x)
+                    elif i == 1:
+                        v = 128 + 120 * math.sin(4 * math.pi * x) * (1 - x)
+                    elif i == 2:
+                        v = 255 * ((n // 32) % 4) / 3
+                    else:
+                        v = 255 * (x * 3 % 1.0)
+                    e.uc.mem_write(pts + slot * 512 + n, bytes([max(0, min(255, int(v)))]))
+            e.uc.mem_write(rows + 1 * 16 + 5, bytes([0]))     # row 1 Draw
+            e.uc.mem_write(rows + 2 * 16 + 5, bytes([1]))     # row 2 Step
+            e.uc.mem_write(PGA + 60, bytes([0])); e.uc.mem_write(PGA + 61, bytes([0])); e.uc.mem_write(PGA + 62, bytes([0])); e.uc.mem_write(PGA + 63, bytes([0]))   # sum = 0: draw again
+            frame(30020)
+            shot(f"preview/auto-table-{tag}.png", theme)
+            e.uc.mem_write(PGA + 71, bytes([1]))                                 # the lit row
+            e.uc.mem_write(PGA + 72, bytes([1])); e.uc.mem_write(PGA + 70, bytes([2]))              # Open row 1: the curve screen
+            e.uc.mem_write(PGA + 60, bytes([0])); e.uc.mem_write(PGA + 61, bytes([0])); e.uc.mem_write(PGA + 62, bytes([0])); e.uc.mem_write(PGA + 63, bytes([0]))
+            frame(30040)
+            shot(f"preview/auto-curve-{tag}.png", theme)
+            e.uc.mem_write(PGA + 72, bytes([0])); e.uc.mem_write(PGA + 74, bytes([5]))              # row 0, the rubato curve, step 6 lit
+            e.uc.mem_write(PGA + 60, bytes([0])); e.uc.mem_write(PGA + 61, bytes([0])); e.uc.mem_write(PGA + 62, bytes([0])); e.uc.mem_write(PGA + 63, bytes([0]))
+            frame(30060)
+            shot(f"preview/auto-rubato-{tag}.png", theme)
         if PAGE == "euclid":
             # The Euclid Pads view (euclidpage2.c, bank 2), sequence 1: P_DRUM = 2. Rings, cubes, value rows, ticker.
             # (a) lanes 16/4 rot 0, 12/5 rot 2, 7/3 rot 0, 32/13 rot 4, lane 4 picked, ticker at k = 21; (b) lane 1

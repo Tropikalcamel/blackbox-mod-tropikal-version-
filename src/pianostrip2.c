@@ -173,6 +173,8 @@ static void mut_tick(struct strip *p, uint8_t *mem, uint8_t *view)
 }
 
 int euclid_page_tick(uint8_t *mem, uint8_t *view);   /* euclidpage2.c, as the next two */
+int auto_page_tick(uint8_t *mem, uint8_t *view);     /* autopage2.c (AUT 1a): the Automate table and curve */
+void auto_page_open(uint8_t *mem, uint8_t *view);
 int euclid_page_up(uint8_t *mem);
 void euclid_page_reset(uint8_t *mem);
 
@@ -409,7 +411,7 @@ static void dots_tick(struct strip *p, uint8_t *mem, uint8_t *view)
                     strip_hide(it, euc);                               /* Euclid: no EVENT row, the two below move up */
                 strip_label(it, i == 1 ? "EVENT" : i == 2 ? "FOLLOW" : i == 3 ? "AUTO" : euc ? "RESET" : drum ? "CLR" : "GEN");
                 set_pressed(it, 0);                                    /* (stock's pressed look sets the label colour: before ours) */
-                it[0x34 + 0x53] = i == 3 ? DOTS_GREY : 3;              /* AUTO: a dim label (the colour byte at label + 0x53) */
+                it[0x34 + 0x53] = 3;                                   /* AUTO is live from AUT 1a (the colour byte at label + 0x53) */
             } else {
                 strip_hide(it, 1);
             }
@@ -469,6 +471,10 @@ void ps_tick_b2(uint8_t *mem, uint8_t *roll)
     if (f != p->fold) {
         p->fold = (uint8_t)f;
         strip_label(p->btn[B_FOLD], fold_names[f]);
+    }
+    if (auto_page_tick(mem, view)) {              /* AUT 1a: the Automate table / curve, over whatever the mode is */
+        dots_tick(p, mem, view);
+        return;
     }
     if (euclid_page_tick(mem, view)) {            /* Euclid Pads: its own view (euclidpage2.c), no GEN, no Drum */
         dots_tick(p, mem, view);                  /* the "..." menu: RESET, FOLLOW, AUTO */
@@ -569,7 +575,11 @@ int ps_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
                 stock(view, 0xcc);                /* stock's Event toggle (FUN_080c0a40, id 0xcc); its button is hidden */
             } else if (id == ID_DOTS_FOLLOW) {
                 follow_open(p, mem, view);
-            }                                     /* AUTO: nothing yet */
+            } else {                              /* AUTO: the Automate table of this pattern */
+                close_edit(view);
+                close_menus(p);
+                auto_page_open(mem, view);
+            }
         }
         return 1;
     }

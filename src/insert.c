@@ -36,14 +36,22 @@ typedef int (*buf_chans_fn)(void *buf, float **left, float **right);
 #define fw_buf_chans     ((buf_chans_fn)FN(0x0804d944))
 
 #define TYPE_PCT 8
+#undef P_INS
 #define P_INS        0x1b6       /* Off, Phaser, Flanger */
+#undef P_INS_PH
 #define P_INS_PH     0x1b7       /* the phaser's model */
+#undef P_INS_FL
 #define P_INS_FL     0x1b8       /* the flanger's model */
+#undef P_INS_RATE
 #define P_INS_RATE   0x1b9       /* Phaser and Flanger share these six: 0x1b9 .. 0x1be (the last is Mix) */
+#undef P_INS_MIX
 #define P_INS_MIX    0x1be
+#undef P_INS_GATE
 #define P_INS_GATE   0x1c2       /* the Gate's own five: Thresh, Attack, Hold, Release, Floor. It borrows Mix,
                                     which means the same thing for every type, so its page is 0x1c2 .. 0x1c6 + Mix */
+#undef P_INS_IN
 #define P_INS_IN     0x1c7       /* "Input:" - the live audio input played through this pad */
+#undef P_INS_TR
 #define P_INS_TR     0x170       /* Transient's own seven: Model, Attack, Sustain, Speed, Length, Output, Mix
                                     (0x170 .. 0x176: unregistered by stock and never compared by it) */
 #define TYPE_BIPOLAR 9           /* -1000 .. 1000, shown as a signed percentage (stock's Pan, Amount) */
@@ -136,13 +144,6 @@ void insert_defaults(void *store)
 
 /* ---- the engine ---- */
 
-struct ins_bank {
-    uint32_t magic, scan;
-    struct ins_set set[16];
-    struct ins_state st[16];
-};
-#define INS_MAGIC  0x494e5333u   /* "INS3" (3.3.u: the Transient's state): bumped with the layout. The SDRAM keeps its contents through a reset and a
-                                    reflash, so an old magic would vouch for bytes an older build never wrote. */
 #include "dyn.h"
 _Static_assert(sizeof(struct ins_bank) <= DYN_INSERT_BYTES, "dynmem.c takes DYN_INSERT_BYTES for the bank");
 
@@ -173,90 +174,19 @@ static unsigned pad_index(const uint8_t *pad)
     return ((id >> 8) & 3) * 4 + (id & 3);
 }
 
-static float knob(const void *store, unsigned param)
-{
-    int v = fw_setting(store, param);
-    return (float)(v < 0 ? 0 : v > 1000 ? 1000 : v) * 0.001f;
-}
-
 static inline float clamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 float env2_mod_sum_b2(uint8_t *mem, const void *store, unsigned q, unsigned pid);
 uint8_t *master_block(void);
 
-/* duck_block calls this once per engine block: one pad's settings per call. */
+/* duck_block calls this once per engine block: one pad's settings per call. The body is bank 2's (insert2.c)
+   since AUT 1a, which is where the LXR line already has it: about 900 B of the cave. */
 void meter_tick(void);          /* meter.c: the meters' fall and liveness, once a block */
 void insert_tick(void)
 {
     meter_tick();
     struct ins_bank *b = bank();
-    if (!b)
-        return;
-    unsigned q = b->scan++ & 15;
-    const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3) * 0x30u);
-    struct ins_set *p = &b->set[q];
-    unsigned type = (unsigned)fw_setting(store, P_INS);
-    if (type >= INS_TYPES)
-        type = INS_OFF;
-    unsigned in = (unsigned)fw_setting(store, P_INS_IN);
-    /* A muted pad carries no input. Stock's mute acts on the pad's voices and the input joins the mix after them,
-       so on 3.2.x muting the pad left the line sounding (reported 2026-10-11). The app's own pad record is what
-       solo.c reads and writes, so MUTE, the Mixer's mute view and a solo on another pad all land here. */
-    if (in >= IN_SOURCES || APP_MUTED(q))
-        in = IN_OFF;
-    p->input = (uint8_t)in;
-    if (type == INS_OFF) {
-        p->type = INS_OFF;
-        b->st[q].type = INS_OFF;                             /* so it starts clean when it is switched on again */
-        return;
-    }
-    unsigned model = 0, models = 1;
-    if (type == INS_PHASER) {
-        model = (unsigned)fw_setting(store, P_INS_PH);
-        models = PH_MODELS;
-    } else if (type == INS_FLANGER) {
-        model = (unsigned)fw_setting(store, P_INS_FL);
-        models = FL_MODELS;
-    }
-    p->model = (uint8_t)(model < models ? model : 0);        /* the Gate has only one */
-    if (type == INS_TRANS) {
-        int m = fw_setting(store, P_INS_TR);
-        p->ts.model = (uint32_t)(m >= 0 && m < TS_MODELS ? m : TS_DIFFER);
-        int a = fw_setting(store, P_INS_TR + 1), su = fw_setting(store, P_INS_TR + 2);
-        p->ts.attack = (float)(a < -1000 ? -1000 : a > 1000 ? 1000 : a) * 0.001f;
-        p->ts.sustain = (float)(su < -1000 ? -1000 : su > 1000 ? 1000 : su) * 0.001f;
-        p->ts.speed = knob(store, P_INS_TR + 3);
-        p->ts.length = knob(store, P_INS_TR + 4);
-        int o = fw_setting(store, P_INS_TR + 5);
-        o = o < -12000 ? -12000 : o > 12000 ? 12000 : o;
-        p->ts.output = 0.5f + (float)o * (1.0f / 24082.4f);    /* transient.c: 2^((output - 0.5) x 4) */
-        p->ts.mix = knob(store, P_INS_TR + 6);
-        p->type = (uint8_t)type;
-        return;
-    }
-    p->mix = knob(store, P_INS_MIX);                     /* Phaser and Flanger share this one */
-    if (b2_live() && type != INS_GATE) {
-        uint8_t *mb = master_block();
-        p->mix = clamp01(p->mix + env2_mod_sum_b2(mb, store, q, P_INS_MIX));
-    }
-    if (type == INS_GATE) {
-        p->mix = 1.0f;                                   /* the Gate does not: the shared Mix comes up at 50 %, which
-                                                            left a closed gate only 6 dB down (the first try, "not
-                                                            hearing the gate"). Floor is its how-far-down knob. */
-        p->thresh = knob(store, P_INS_GATE);
-        p->attack = knob(store, P_INS_GATE + 1);
-        p->hold = knob(store, P_INS_GATE + 2);
-        p->release = knob(store, P_INS_GATE + 3);
-        p->floor = knob(store, P_INS_GATE + 4);
-    } else {
-        p->rate = knob(store, P_INS_RATE);
-        p->depth = knob(store, P_INS_RATE + 1);
-        if (b2_live())
-            p->depth = clamp01(p->depth + env2_mod_sum_b2(master_block(), store, q, P_INS_RATE + 1));
-        p->manual = knob(store, P_INS_RATE + 2);
-        p->fb = knob(store, P_INS_RATE + 3);
-        p->spread = knob(store, P_INS_RATE + 4);
-    }
-    p->type = (uint8_t)type;
+    if (b && b2_live())
+        insert_tick_b2(b, master_block());
 }
 
 /* insert_buf_a / _b: does this pad need its own mix buffer for an insert? No floating point in here: the thunks are

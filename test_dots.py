@@ -171,7 +171,7 @@ check("the other five stock items (Import, Clear Sel, the folds, Double) are hid
       all(hidden(item(i)) == 1 for i in range(4, 9)) and all(hidden(item(i)) == 0 for i in range(4)))
 check("rows: 116 x 31, right edge under \"...\" (x 162 .. 277), 35 apart from y 147 down",
       [rect(item(i)) for i in range(4)] == [(162, 147 - 35 * i, 116, 31) for i in range(4)], [rect(item(i)) for i in range(4)])
-check("AUTO is grey (label colour 9), the others normal (3)", [colour(item(i)) for i in range(4)] == [3, 3, 3, 9], [colour(item(i)) for i in range(4)])
+check("every row is a normal label (3): AUTO is live from AUT 1a", [colour(item(i)) for i in range(4)] == [3, 3, 3, 3], [colour(item(i)) for i in range(4)])
 check("the Fold, Copy, Clear and Double strip buttons are still there", all(hidden(G["BTN"] + 0xB4 * i) == 0 for i in range(4)))
 
 # ---------------------------------------------------------------- touch: "..." and the rows through stock's target search
@@ -203,10 +203,21 @@ touch(*centre(EDIT), now())
 frame(now())
 check("... and EVENT is not lit when it is reopened", lit(item(1)) == 0)
 
-# ---------------------------------------------------------------- AUTO: inert
+# ---------------------------------------------------------------- AUTO: the Automate table (AUT 1a, autopage2.c)
+PGA = G["SDRAM"] + 0x56800 + 0x43E00 + 0x40                  # autopage.h AUTO_PG_OFFSET
+POOL = 0x70100000
+if POOL not in [m[0] for m in e.uc.mem_regions()]:
+    e.uc.mem_map(POOL, 0x10000)
+e.uc.mem_write(0x2400008C, struct.pack("<I", 0x24100000))
+e.uc.mem_write(0x24000088, struct.pack("<I", 0x26000000))
+e.stub(0x08044404, lambda: None, value=POOL)
 touch(220, 55, now())
 frame(now())
-check("AUTO: nothing happens (the menu stays open, no message, no page)", menu_open() and not full and e.r8(V + 0xB8B2) == 0, full)
+check("AUTO opens the Automate table and shuts the menu", not menu_open() and e.r8(PGA + 70) == 1,
+      (menu_open(), e.r8(PGA + 70)))
+e.call(e.sym["auto_page_close"], G["SDRAM"], V, count=50_000_000)
+frame(now())
+check("... and it closes again", e.r8(PGA + 70) == 0, e.r8(PGA + 70))
 
 # ---------------------------------------------------------------- the stock items are not reachable, and a late release does nothing
 for (x, y) in ((100, 160), (230, 60), (20, 20)):
@@ -360,7 +371,7 @@ e.uc.mem_write(MSG, struct.pack("<H", BACK) + bytes(30))
 e.call(e.sym["ps_key"], APPB, MSG, count=50_000_000)
 frame(now())
 check("BACK in FOLLOW: the menu shuts, the four rows are GEN, EVENT, FOLLOW, AUTO again", not menu_open() and [text(item(i)) for i in range(4)] == ["GEN", "EVENT", "FOLLOW", "AUTO"]
-      and colour(item(3)) == 9 and rect(item(0)) == (162, 147, 116, 31), [text(item(i)) for i in range(4)])
+      and colour(item(3)) == 3 and rect(item(0)) == (162, 147, 116, 31), [text(item(i)) for i in range(4)])
 touch(*centre(EDIT), now())
 frame(now())
 touch(220, 90, now())

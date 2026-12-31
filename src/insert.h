@@ -44,6 +44,27 @@ struct ins_state {
 };
 
 /* One block, in place. r may be 0 (a mono mix). */
+/* the setting ids the tick reads (insert2.c, bank 2, needs them too) */
+#define P_INS        0x1b6
+#define P_INS_PH     0x1b7
+#define P_INS_FL     0x1b8
+#define P_INS_RATE   0x1b9
+#define P_INS_MIX    0x1be
+#define P_INS_GATE   0x1c2
+#define P_INS_IN     0x1c7
+#define P_INS_TR     0x170
+
+struct ins_bank {
+    uint32_t magic, scan;
+    struct ins_set set[16];
+    struct ins_state st[16];
+};
+#define INS_MAGIC  0x494e5333u   /* "INS3": bumped with the layout (the SDRAM keeps its contents through a reset) */
+
+/* AUT 1a: insert_tick's body lives in bank 2 now (insert2.c), as it already does on the LXR line. Bank 1 keeps a
+   stand-in that passes the bank and the permanent block in, so bank 2 still calls nothing in the cave. */
+void insert_tick_b2(struct ins_bank *b, uint8_t *mem);
+
 void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r, int n);
 int b2_live(void);               /* cpu.c: is flash bank 2, where ins_render lives, the matching payload */
 
