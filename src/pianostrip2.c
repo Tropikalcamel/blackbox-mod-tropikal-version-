@@ -175,6 +175,7 @@ static void mut_tick(struct strip *p, uint8_t *mem, uint8_t *view)
 int euclid_page_tick(uint8_t *mem, uint8_t *view);   /* euclidpage2.c, as the next two */
 int auto_page_tick(uint8_t *mem, uint8_t *view);     /* autopage2.c (AUT 1a): the Automate table and curve */
 void auto_page_open(uint8_t *mem, uint8_t *view);
+void auto_page_close(uint8_t *mem, uint8_t *view);
 int euclid_page_up(uint8_t *mem);
 void euclid_page_reset(uint8_t *mem);
 
@@ -567,8 +568,10 @@ int ps_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
                     euclid_page_reset(mem);
                 else if (drum_page_up(mem))
                     drum_page_clr(mem, !drum_page_clr(mem, -1));   /* CLR: its box (drum_clr) */
-                else
+                else {
+                    auto_page_close(mem, view);       /* AUT 1b.3: over GEN the page would stay and GEN never show */
                     gen_open_b2(mem, view);
+                }
             } else if (id == ID_DOTS_EVENT) {
                 close_edit(view);
                 close_menus(p);

@@ -53,7 +53,7 @@ e.uc.mem_write(CELL + 0x18, bytes(20))
 e.uc.mem_write(V + 0xB490, struct.pack("<IHH", 0x080CFBA4, 0x100, 0))
 
 # the heap block the pool lives in: the allocator hands out a fixed address, as dyn_poll's would
-POOL = 0x70100000
+POOL = 0xC2000000
 e.uc.mem_map(POOL, 0x10000)
 e.uc.mem_write(0x2400008C, struct.pack("<I", 0x24100000))        # POOL_LOW
 e.uc.mem_write(0x24000088, struct.pack("<I", 0x26000000))        # POOL_HIGH: room to spare
@@ -112,7 +112,7 @@ e.call(e.sym["auto_page_open"], SD, V, count=50_000_000)
 tick()
 check("AUTO opens the table", pg(PG_SCREEN) == 1, pg(PG_SCREEN))
 check("the pool is taken on the first open", pool() == POOL, hex(pool()))
-check("... and started clean", e.r32(POOL) & 0xFFFFFFFF == 0x41555431 and e.r16(POOL + 4) == 0,
+check("... and started clean, with row 0 alone in it", e.r32(POOL) & 0xFFFFFFFF == 0x41555431 and e.r16(POOL + 4) == 1,
       (hex(e.r32(POOL) & 0xFFFFFFFF), e.r16(POOL + 4)))
 check("the sequence's length is read (32 steps)", pg(PG_LEN) == 32, pg(PG_LEN))
 
@@ -120,7 +120,7 @@ t = draw()
 check("the table's heads are drawn", "Target" in t and "Type" in t and "Curve" in t, t[:8])
 check("the four boxes are Add / Open / Remove / Back", [x for x in t if x in ("Add", "Open", "Remove", "Back")] ==
       ["Add", "Open", "Remove", "Back"], t)
-check("an empty table says so", "no rows yet" in t, t)
+check("a table just opened lists its rubato row", "N:D / Time  rubato" in t and "no rows yet" not in t, t)
 
 # ---- rows ----
 KEY = 0                                                  # pattern A, sequence 0, 0 (fw_cell_param returns 0 for 0xC0)

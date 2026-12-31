@@ -7,9 +7,9 @@
  *   auto_sample      runs from seqmod_ratchet_tick, at the note player's entry, once a block for each sequence that
  *                    plays. It only writes down WHERE that sequence is: step and the fraction of the step, worked
  *                    out from the window in ticks exactly as gen_tick does it (TRACE-player-placement.md).
- *   auto_play_tick   runs from duck_block, before fw_process, and does the writing: pad settings through the call
- *                    the knobs use, macros where macro_feed writes. At most AUTO_POSTS_PER_BLOCK posts a block,
- *                    round robin over the rows, so the queue is never pushed near its 32.
+ *   auto_play_tick   runs from duck_block, before fw_process, and does the writing: pad settings through the engine's
+ *                    own message handler, macros where macro_feed writes. At most AUTO_POSTS_PER_BLOCK posts a block,
+ *                    round robin over the rows.
  *   auto_cc_flush    runs from duck_block after fw_process, beside macro_cc_flush_b2: the MIDI CC rows.
  * The cost is one audio block of lag, well under a millisecond, and no field read from disassembly alone.
  *
@@ -24,13 +24,12 @@
 
 #define FN(addr) ((addr) | 1u)
 typedef int64_t (*ldiv_fn)(int64_t num, int64_t den);
-typedef void (*send_fn)(void *engine, uint32_t cell, int param, int value, int zero, unsigned layer);
+typedef void (*apply_fn)(void *engine, const uint32_t *msg);
 typedef void (*midi_post_fn)(void *queue, const uint32_t *msg);
 #define fw_ldiv      ((ldiv_fn)FN(0x080c8494))
-#define fw_send      ((send_fn)FN(0x0804c59c))       /* app -> engine: one param of one cell layer */
+#define fw_apply     ((apply_fn)FN(0x080520ec))      /* the engine's own message handler, as its block calls it */
 #define fw_midi_post ((midi_post_fn)FN(0x0804f504))  /* as macro2.c's CC out */
 
-#define ENGINE_A      ((void *)0x2400a9c0u)
 #define SETTING_REG   (*(uint8_t *const volatile *)0x2401f4fcu)   /* 28 B an id (ADDRESSES s14) */
 #define REG_ENTRY     28u
 #define REG_IDS       500u
@@ -51,6 +50,7 @@ typedef void (*midi_post_fn)(void *queue, const uint32_t *msg);
 #define PAT_BASE      0x38             /* int64: this pass's loop start */
 #define SEQMOD_OFFSET (0x56800u + 0x3e110u)
 #define MSG_CC        0x53u
+#define MSG_PARAM     0x39u            /* one setting of one cell, what FUN_0804c59c posts */
 
 struct auto_pool *auto_pool_get(uint8_t *mem, int make);   /* autopage2.c: the heap block, 0 if there is none */
 
@@ -209,12 +209,20 @@ void auto_sample(uint8_t *mem, const uint8_t *seq, const int64_t *win)
 
 /* ---- the writing half ---- */
 
+/*
+ * AUT 1b.3: handed to the engine directly, NOT through FUN_0804c59c. That posts into the app's setting queue, whose
+ * push waits while more than 32 are unread, and the only reader is this very task, in fw_process right after us. A
+ * mode change (PADS / KEYS ..) posts 34 settings at once, so the app sits waiting at 33 and one post from here made
+ * the audio task wait for itself until the watchdog restarted the unit. The block's start (0x08053c46) reads a
+ * message and calls 0x080520ec(engine, msg); this does the same call with the same 24 bytes, a few lines earlier.
+ */
 static void write_pad(void *engine, const struct auto_row *r, unsigned v)
 {
     int lo, hi;
     range_of(r->target, &lo, &hi);
     uint32_t cell = (uint32_t)((r->pad & 3u) | ((r->pad >> 2) << 8));
-    fw_send(engine, cell, (int)r->target, scale_to(v, lo, hi), 0, 0);
+    uint32_t msg[6] = {MSG_PARAM, 0u, cell, r->target, (uint32_t)scale_to(v, lo, hi), 0u};
+    fw_apply(engine, msg);
 }
 
 static void write_macro(uint8_t *engine, const struct auto_row *r, unsigned v)
@@ -258,7 +266,8 @@ void auto_play_tick(uint8_t *engine, uint8_t *mem)
             p->rr = (uint8_t)i;                      /* the rest go out next block */
             return;
         }
-        write_pad(ENGINE_A, r, v);
+        if (engine)
+            write_pad(engine, r, v);
         r->last = (uint8_t)v;
         r->sent = 1;
         posts++;

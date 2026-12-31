@@ -36,6 +36,10 @@ uint32_t auto_factor_q16(unsigned point)
 
 void auto_pool_start(struct auto_pool *p)
 {
+    /* a heap block is whatever was there before: the lanes and the rubato tables have to read as unused */
+    volatile uint32_t *w = (volatile uint32_t *)(void *)p;
+    for (unsigned i = 0; i < sizeof *p / 4u; i++)
+        w[i] = 0;
     for (unsigned i = 0; i < AUTO_MAX_ROWS; i++) {
         p->row[i].key = AUTO_FREE_KEY;
         p->row[i].kind = AUTO_K_FREE;
@@ -109,7 +113,6 @@ struct auto_row *auto_alloc(struct auto_pool *p, unsigned key, unsigned kind, un
         if (r->kind != AUTO_K_FREE)
             continue;
         r->key = (uint16_t)key;
-        r->kind = (uint8_t)kind;
         r->target = (uint16_t)target;
         r->type = 0;
         r->lo = 0;
@@ -123,6 +126,8 @@ struct auto_row *auto_alloc(struct auto_pool *p, unsigned key, unsigned kind, un
         r->index = (uint8_t)index;
         p->used++;
         auto_clear(p, r, kind == AUTO_K_RUBATO ? AUTO_MID : 0u);
+        __asm__ volatile("" ::: "memory");       /* the kind last: the audio task must not play a half-made row */
+        r->kind = (uint8_t)kind;
         return r;
     }
     return 0;

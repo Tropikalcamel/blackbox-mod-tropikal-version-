@@ -30,6 +30,8 @@
 #include <stdint.h>
 #include "vhs.h"
 #include "dyn.h"
+#include "auto.h"
+#include "autopage.h"
 #include "gen.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
@@ -508,7 +510,8 @@ void master_alloc(int *line, int floats)
                                          DYN_TABLE_OFFSET + 4, DYN_TABLE_OFFSET + 8, DYN_TABLE_OFFSET + 12,
                                          0x56800u + 0x3e110u, 0x56800u + 0x3f110u, 0x56800u + 0x41d10u, 0x56800u + 0x42110u, 0x56800u + 0x43e00u, 0x56800u + 0x44110u,
                                          0x56800u + 0x46110u, 0x56800u + 0x48110u, 0x56800u + 0x49c10u, 0x56800u + 0x48f10u,
-                                         0x56800u + 0x49b10u, ENV2_OFFSET, GEN_OFFSET, GEN2_OFFSET, GEN2_OFFSET - 0x100u, 0x56800u + 0x437e0u, 0x56800u + 0x3e110u + 0xd20u, 0x56800u + 0x3c240u};   /* seqmod.h REP_MORE_OFFSET; + songstrip, tune.h, scales2.c's magic, mix2.c's (mix.h), macro2.c's (macro.h), env2, GEN patterns A and B-D (gen.h), the drum lanes (drum.h DRUM_OFFSET), the Follow block (follow.h FOLLOW_OFFSET) */
+                                         0x56800u + 0x49b10u, ENV2_OFFSET, GEN_OFFSET, GEN2_OFFSET, GEN2_OFFSET - 0x100u, 0x56800u + 0x437e0u, 0x56800u + 0x3e110u + 0xd20u, 0x56800u + 0x3c240u,
+                                         AUTO_PTR_OFFSET, AUTO_PG_OFFSET};   /* seqmod.h REP_MORE_OFFSET; + songstrip, tune.h, scales2.c's magic, mix2.c's (mix.h), macro2.c's (macro.h), env2, GEN patterns A and B-D (gen.h), the drum lanes (drum.h DRUM_OFFSET), the Follow block (follow.h FOLLOW_OFFSET), the automation pool's address and its page (AUT 1b.1: the audio block reads the address, and junk there restarted the unit for ever) */
         for (unsigned i = 0; i < sizeof clear / sizeof clear[0]; i++)
             *(volatile uint32_t *)(mem + clear[i]) = 0;      /* seqmod, pianostrip, seqpage, keystrip, arp, mix: built again */
     }

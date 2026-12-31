@@ -35,5 +35,8 @@ test_glitch.py
 test_repdraw.py
 test_euclid_save.py
 test_autopage.py
+test_autoboot.py
+test_autoreal.py
+test_autogen.py
 test_autoplay.py
 test_padmod.py

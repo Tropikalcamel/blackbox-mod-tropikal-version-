@@ -364,7 +364,7 @@ if __name__ == "__main__":
         if PAGE == "auto":
             # The Automate screens (AUT 1a, autopage2.c): the table of a pattern's rows, then one curve.
             SD = g["SDRAM"]
-            POOL, PTR, PGA = 0x70100000, SD + 0x56800 + 0x37730, SD + 0x56800 + 0x43E00 + 0x40
+            POOL, PTR, PGA = 0xC2000000, SD + 0x56800 + 0x37730, SD + 0x56800 + 0x43E00 + 0x40
             e.uc.mem_map(POOL, 0x10000)
             e.uc.mem_write(0x2400008C, struct.pack("<I", 0x24100000))
             e.uc.mem_write(0x24000088, struct.pack("<I", 0x26000000))
@@ -372,6 +372,8 @@ if __name__ == "__main__":
             frame(30000)
             e.call(e.sym["auto_page_open"], SD, VIEW, count=50_000_000)
             KEY = e.r16(PGA + 68)
+            frame(30010)
+            shot(f"preview/auto-open-{tag}.png", theme)     # as it opens: the rubato row alone
             for kind, target in ((1, 0), (2, 0x4C), (3, 0), (2, 0x1C7)):   # rubato, Cutoff, Macro 1, a send
                 e.call(e.sym["auto_alloc"], POOL, KEY, kind, target, count=50_000_000)
             rows, pts = POOL + 8, POOL + 8 + 32 * 16

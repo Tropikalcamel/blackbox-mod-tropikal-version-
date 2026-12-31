@@ -2,12 +2,12 @@
 
 Real firmware runs for: the roll view and the Automate page that test_autopage.py's setup builds (so the pool is a
 real heap block with real rows in it), and all of our bank 2 player code.
-Stubbed (recorded): stock's step-length call (a fixed 960 ticks a step), the app -> engine parameter post
-(0x0804C59C) and the MIDI post (0x0804F504), the drawing primitives, the heap allocator.
+Stubbed (recorded): stock's step-length call (a fixed 960 ticks a step), the engine's message handler
+(0x080520EC) and the MIDI post (0x0804F504), the drawing primitives, the heap allocator.
 NOT run: the note player itself - auto_sample is called with the window seqmod_ratchet_tick would hand it, which is
 how gen_tick is tested too; and nothing on the unit.
 Checked: the position a window maps to (step and the fraction of the step, at 1:1 and at 3:2), that it wraps at the
-pattern's length, that a pad row posts its value through the knobs' own call, that the setting's own range from the
+pattern's length, that a pad row hands its value to the engine in the bytes the knobs' own call would queue, never through the queue, that the setting's own range from the
 registry is used and 0 .. 1000 when there is none, that a value that has not moved posts nothing, that no more than
 AUTO_POSTS_PER_BLOCK rows post in one block and the rest go out next block, that a macro row writes the float
 macro_feed writes, that a CC row posts one MIDI message on the sequence's port and channel, that rubato rows never
@@ -86,7 +86,20 @@ def _signed(v):
     return v - (1 << 32) if v >> 31 else v
 
 
-e.stub(0x0804C59C, lambda: posts.append((e.arg(1), e.arg(2), _signed(e.arg(3)))))
+raw = []
+
+
+def applied():
+    """the engine's own message handler (AUT 1b.3): {0x39, 0, cell, setting id, value, layer}"""
+    m = bytes(e.uc.mem_read(e.arg(1), 24))
+    raw.append(m)
+    _, _, cell, pid, val, _ = struct.unpack("<IIIIiI", m)
+    posts.append((cell, pid, val))
+
+
+e.stub(0x080520EC, applied)
+queued = []
+e.stub(0x0804C59C, lambda: queued.append(1))               # the app's way in: never from the audio task
 e.stub(0x0804F504, lambda: midi.append(tuple(struct.unpack("<6I", bytes(e.uc.mem_read(e.arg(1), 24))))))
 
 SEQMOD = SD + 0x56800 + 0x3E110
@@ -202,6 +215,48 @@ ccflush()
 check("an unchanged CC posts nothing", not midi, midi)
 
 check("no rubato row ever posts", all(p[1] != 0 for p in posts), posts)
+
+# ---- the app's own posts and ours (AUT 1b.3) ----
+# Why: changing a sequence's mode makes the app post 34 settings at once (test_drumapp.py's rig counts them). Stock's
+# push (0x08051738) waits while more than 32 are unread, and the only reader is the audio task, in the block after our
+# hook. AUT 1b posted pad rows into that same queue from the audio task: with the app waiting at 33, one post of ours
+# made the audio task wait for itself, for ever, and the unit restarted (Roi, 2026-12-31). So: no push from here.
+OBJ = 0x70500000
+e.uc.mem_map(OBJ, 0x10000)
+e.w32(0x2400A9C0 + 0x9A74, OBJ)
+pushed, waits = [], []
+real_post = e.stubs.pop(0x0804C59C)
+e.stub(0x08077958, lambda: waits.append(1))
+fill(row(R_PAD, 11), 90)
+for full_ in (0, 32, 33, 40):
+    e.w32(OBJ + 0xDDE0, 100)
+    e.w32(OBJ + 0xDDE4, 100 + full_)
+    set_row(R_PAD, 14, 0)
+    sample(5 * UNIT)
+    posts.clear()
+    waits.clear()
+    bad = ""
+    try:
+        e.call(e.sym["auto_play_tick"], OBJ, MEM, count=3_000_000)
+    except Exception as x:
+        bad = str(x) or type(x).__name__
+    check(f"{full_} settings of the app unread: the block comes back, waits for nothing", not bad and not waits, (bad, len(waits)))
+    check("... and leaves the app's queue alone", e.r32(OBJ + 0xDDE4) == 100 + full_, e.r32(OBJ + 0xDDE4))
+# the same bytes stock's own post would have queued
+e.w32(OBJ + 0xDDE0, 0)
+e.w32(OBJ + 0xDDE4, 0)
+raw.clear()
+set_row(R_PAD, 14, 0)
+sample(5 * UNIT)
+e.call(e.sym["auto_play_tick"], OBJ, MEM, count=3_000_000)
+mine = next(m for m in raw if struct.unpack_from("<I", m, 12)[0] == PAD_ID)
+cell_, val_ = struct.unpack_from("<I", mine, 8)[0], struct.unpack_from("<I", mine, 16)[0]
+e.uc.mem_write(0x2407F000, bytes(8))
+e.call(0x0804C59C, 0x2400A9C0, cell_, PAD_ID, val_, count=100_000)
+stock_ = bytes(e.uc.mem_read(OBJ + 0xD7E0, 24))
+check("the message is the one a knob queues, byte for byte", e.r32(OBJ + 0xDDE4) == 1 and mine == stock_, (mine.hex(), stock_.hex()))
+e.stubs[0x0804C59C] = real_post
+check("nothing in this test went through the app's queue", not queued, len(queued))
 
 # ---- a lane that stops ----
 for _ in range(3):

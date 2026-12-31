@@ -42,6 +42,8 @@ typedef uint8_t *(*heap_alloc_fn)(uint32_t bytes);
 #define REG_ENTRY     28u
 #define POOL_LOW      (*(volatile uint32_t *)0x2400008cu)
 #define POOL_HIGH     (*(volatile uint32_t *)0x24000088u)
+#define SDRAM_LOW     0xc0000000u
+#define SDRAM_END     0xc4000000u
 #define AUTO_PTR      AUTO_PTR_OFFSET                             /* REGISTRY.md: the block's address (auto.h) */
 #define DYN_RESERVE_B 0x100000u
 #define VIEW_SEQ      0xb494
@@ -136,21 +138,25 @@ static void irq_restore(uint32_t pm)
 struct auto_pool *auto_pool_get(uint8_t *mem, int make)
 {
     volatile uint32_t *slot = (volatile uint32_t *)(mem + AUTO_PTR);
-    struct auto_pool *p = (struct auto_pool *)(uintptr_t)*slot;
-    if (p || !make)
-        return p;
+    /* AUT 1b.1: the audio task comes through here every block, so the address is checked before it is followed:
+       in SDRAM, whole, aligned, and one of our started pools. Anything else counts as no pool. */
+    uint32_t at = *slot;
+    if (at >= SDRAM_LOW && at <= SDRAM_END - AUTO_POOL_BYTES && !(at & 3u) &&
+        ((struct auto_pool *)(uintptr_t)at)->magic == AUTO_MAGIC)
+        return (struct auto_pool *)(uintptr_t)at;
+    if (!make)
+        return 0;
+    struct auto_pool *p = 0;
     uint32_t pm = irq_off();
     uint32_t lo = POOL_LOW, top = POOL_HIGH;
-    if (!*slot && top > lo && top - lo >= AUTO_POOL_BYTES + 0x20u + DYN_RESERVE_B) {
-        uint8_t *b = fw_heap_alloc(AUTO_POOL_BYTES);
-        if (b) {
-            *slot = (uint32_t)(uintptr_t)b;
-            p = (struct auto_pool *)b;
-        }
-    }
+    if (top > lo && top - lo >= AUTO_POOL_BYTES + 0x20u + DYN_RESERVE_B)
+        p = (struct auto_pool *)fw_heap_alloc(AUTO_POOL_BYTES);
     irq_restore(pm);
-    if (p && p->magic != AUTO_MAGIC)
-        auto_pool_start(p);
+    if (p) {
+        auto_pool_start(p);                                /* started first: the audio task sees it the moment */
+        __asm volatile("dmb" : : : "memory");             /* its address is in the slot */
+        *slot = (uint32_t)(uintptr_t)p;
+    }
     return p;
 }
 
@@ -400,7 +406,11 @@ typedef int (*page_rows_fn)(uint8_t *app, const void *ref, void *list, int page)
 struct pick_list {
     uint32_t n;
     struct { uint16_t id, a, b, c; uint32_t v; } e[PICK_MAX];
-};
+    uint32_t _pad[4];                              /* AUT 1b.2: stock's list is 0x250 B. For a sample pad the builder */
+    uint32_t stamp[2];                             /* also writes 8 B at + 0x248 (strd @0x0809913c); without the room it */
+};                                                 /* wrote over our return address and the unit restarted at Add */
+_Static_assert(__builtin_offsetof(struct pick_list, stamp) == 0x248 && sizeof(struct pick_list) == 0x250,
+               "stock's page list (FUN_080a4f9c clears + 0x248 too)");
 static unsigned pick_pad(const uint8_t *view)
 {
     unsigned id = *(const uint16_t *)(const void *)(view + V_PAD);
@@ -429,7 +439,7 @@ static unsigned pick_ids(const uint8_t *view, unsigned g, uint16_t *out, unsigne
         return 0u;
     unsigned id = *(const uint16_t *)(const void *)(view + V_PAD);
     struct { uint32_t tag; uint16_t id, r; } ref = { CELL_REF, (uint16_t)id, 0 };
-    struct pick_list pick_buf;                     /* 568 B on the stack: bank 2 has no .bss */
+    struct pick_list pick_buf;                     /* 592 B on the stack: bank 2 has no .bss */
     pick_buf.n = 0;
     fw_page_rows(APP, &ref, &pick_buf, (int)g);
     unsigned cnt = pick_buf.n;
@@ -518,12 +528,15 @@ static void pick_add(struct auto_page *pg, struct auto_pool *pl)
         put(pg->msg, "taken by a seq");
         return;
     }
-    struct auto_row *r = auto_alloc(pl, pg->key, kind, target);
+    uint32_t pm = irq_off();                               /* the row and its pad together: the audio task would */
+    struct auto_row *r = auto_alloc(pl, pg->key, kind, target);   /* play a block into pad 1 otherwise */
+    if (r)
+        r->pad = (uint8_t)pad;
+    irq_restore(pm);
     if (!r) {
         put(pg->msg, "table is full");
         return;
     }
-    r->pad = (uint8_t)pad;
     pg->sel = r->index;
     pg->screen = AUTO_SCREEN_TABLE;
 }
@@ -754,9 +767,36 @@ void auto_page_close(uint8_t *mem, uint8_t *view)
         show(pg, view, 0);
 }
 
+/*
+ * Row 0, the rubato row, belongs to every pattern's table (Roi, 2026-12-30), so the page makes it when it shows a
+ * pattern that has none. A pattern that was only looked at gives its row back first: alone, flat and untouched, it
+ * bends nothing.
+ */
+static void row0(struct auto_page *pg, struct auto_pool *pl)
+{
+    if (!pl || auto_find(pl, pg->key, 0))
+        return;
+    for (unsigned i = 0; i < AUTO_MAX_ROWS; i++) {
+        struct auto_row *r = &pl->row[i];
+        if (r->kind != AUTO_K_RUBATO || auto_rows_of(pl, r->key) != 1u || r->lo || r->hi != 255u || r->amount != 255u ||
+            r->rotate || r->type)
+            continue;
+        unsigned k = 0;
+        while (k < AUTO_ROW_PTS && pl->pts[r->slot][k] == AUTO_MID)
+            k++;
+        if (k == AUTO_ROW_PTS)
+            auto_row_free(pl, r);
+    }
+    auto_alloc(pl, pg->key, AUTO_K_RUBATO, 0);
+}
+
 static void build(struct auto_page *pg, uint8_t *view)
 {
     uint8_t *me = (uint8_t *)pg->widget;
+    for (unsigned i = 0; i < 4u; i++)                      /* what no other line sets before it is read: SDRAM is junk */
+        pg->acc[i] = 0;
+    pg->msg[0] = 0;
+    pg->grp = pg->pick = pg->drawing = pg->panel_hid = 0;
     fw_widget(me);
     pg->widget[0] = (uint32_t)(uintptr_t)ap_vtable;
     int32_t *r = (int32_t *)(void *)(me + 4);
@@ -777,12 +817,17 @@ void auto_page_open(uint8_t *mem, uint8_t *view)
         return;
     if (pg->widget[0] != (uint32_t)(uintptr_t)ap_vtable || pg->view != view)
         build(pg, view);                                   /* the first Automate of this view: one child widget */
-    auto_pool_get(mem, 1);
+    row0(pg, auto_pool_get(mem, 1));
     pg->sel = 0;
     pg->row = 0;
     pg->page = 0;
     pg->step = 0;
     pg->knobs = 0;
+    if (pg->screen != AUTO_SCREEN_OFF) {                   /* AUT 1b.3: AUTO tapped while a screen is up. show() again would */
+        pg->screen = AUTO_SCREEN_TABLE;                    /* forget what the first one hid, and Back left the page black */
+        pg->sum = 0;
+        return;
+    }
     show(pg, view, 1);
 }
 
@@ -922,6 +967,7 @@ int auto_page_tick(uint8_t *mem, uint8_t *view)
         pg->panel_hid = 1;
     }
     struct auto_pool *pl = auto_pool_get(mem, 0);
+    row0(pg, pl);                                          /* the header's A .. D changed the pattern under the page */
     uint32_t sum = look(pg, pl);
     if (sum != pg->sum) {
         pg->sum = sum;
