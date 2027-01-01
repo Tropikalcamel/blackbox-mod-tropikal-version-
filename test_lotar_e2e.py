@@ -298,5 +298,24 @@ check("7b: GOAT (pad 0) + Lotar (pad 1) coexist & steal cleanly on shared DYN_PM
       all(ns == 0 for ns in (n0, n1, n0b, n1b, n0c)),
       (hex(e.r32(TABLE + 8)), e.r8(LXRV + 0), e.r8(LXRV + 1), pk0, pk1, pk0b, pk1b, pk0c))
 
+# ---- 8. Regression (LOTAR 1c): Synth -> GOAT opens Screen 6 directly with built-in Taarija (no browser) ----
+goto(3, 4)
+touch(268, 200)          # Synth
+frame(n=3)
+goat_btn = ROOT + LOAD + 0xB16C + 0x34 + 0xA0
+goat_txt = bytes(uc.mem_read(goat_btn + 0x65, 16)).split(b"\0")[0].decode()
+goat_rc = struct.unpack("<4i", uc.mem_read(goat_btn + 4, 16))
+touch(goat_rc[0] + goat_rc[2] // 2, goat_rc[1] + goat_rc[3] // 2)
+frame(n=5)
+for _ in range(4):
+    e.call("dyn_poll", MEM)
+for _ in range(16):
+    e.call("insert_tick")
+c3, pk3, n3 = render_note(3, 60, blocks=4)
+check("8: Synth -> GOAT opens Screen 6 directly with Taarija (no browser, DYN_INSERT=0)",
+      goat_txt == "GOAT" and page() == WAVE and e.r8(LXRV + 3) == 7 and e.r32(TABLE + 8) == 0 and
+      c3 == 0 and pk3 > 0.01 and n3 == 0,
+      (goat_txt, goat_rc, hex(page()), e.r8(LXRV + 3), hex(e.r32(TABLE + 8)), c3, pk3, n3))
+
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

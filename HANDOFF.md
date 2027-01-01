@@ -73,19 +73,12 @@ Read-only audit + `F:\` SD card comparison (`GDRUM TEST` vs `06 DISCOKIT` showed
 - **Stress test:** GOAT + Lotar + Prism + Confetti/Munchi reached CPU 81–121% with zero `NoMem`. (2-voice Lotar CPU choke observed on `1b` → locked to Mono in `1c`.)
 - **`LOTAR 1c`:** `Synth → GOAT` opens Screen 6 with Taarija, Lotar locked to Mono, accepted for commit (Conf tab Poly Mode row visibility noted above and accepted).
 
-### Automated Tests (`LOTAR 1c`, `B2_ID 0xadb9ef78` — 10/10 PASS)
-- `test_dynmem.py` (incl. 5 new regression tests + M1 reset)
-- `test_bank2.py` (0 Bank 2 → Bank 1 calls)
-- `test_patchtargets.py` (571 sites)
-- `test_registry.py` (201 ids, 318 hooks)
-- `test_cpu.py`
-- `test_lxr.py`
-- `test_lotar.py` (11/11)
-- `test_lotarins.py`
-- `test_lotar_e2e.py` (incl. `7a` Mono lock & `7b` GOAT+Lotar coexistence on `DYN_PM` with `DYN_INSERT=0`)
-- `test_goatins.py`
-
-*(Earlier full `./check.sh --fast` on `LOTAR 1b` passed 35/37; the only 2 failures were pre-existing base issues: `test_lfo.py` and `test_b2load.py`'s pre-LXR 5-insert-type list.)*
+### Automated Tests (`LOTAR 1c`, `B2_ID 0xadb9ef78` — `./check.sh --fast`: 40/41 PASS)
+- `fast.list` updated with `test_dynmem.py`, `test_lotar.py`, `test_lotarins.py`, and `test_lotar_e2e.py`.
+- `test_b2load.py` updated for the 7-item LXR insert list (`["Off", "Phaser", "Flanger", "Gate", "Transnt", "LXR Drv", "RingMod"]`) — **0 failed**.
+- `test_lotar_e2e.py` extended with check `8` (`Synth → GOAT` opens Screen 6 directly with built-in Taarija, no browser, `DYN_INSERT=0`) — **ALL PASS**.
+- Only failure across all 41 suites: pre-existing `GOAT 1d`-base `test_lfo.py` (same 5 checks).
+- Slowest suites (PC Windows): `test_goatins.py` (416s), `test_b2load.py` (332s), `test_instr.py` (313s), `test_goat.py` (295s), `test_synkit.py` (257s), `test_rackkit.py` (166s).
 
 ---
 

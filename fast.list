@@ -39,3 +39,8 @@ test_b2fix.py
 # GOAT 1a: the physical modelling engine
 test_goat.py                 # its sound against the emulator page, notes, Mono / Poly 2, the drum lines
 test_goatins.py              # its files, Model and Poly Mode by touch and knobs
+# LOTAR 1c: dynamic SDRAM pool (DYN_PM, Master FX reset) and Lotar engine
+test_dynmem.py
+test_lotar.py
+test_lotarins.py
+test_lotar_e2e.py
