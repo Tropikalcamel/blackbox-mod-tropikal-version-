@@ -52,6 +52,7 @@
 #include "scales.h"
 #include "keystrip.h"
 #include "rack.h"
+#include "lotar.h"
 #include "seqmod.h"                               /* SEQ 0n: P_ARP_*, the arp's settings per sequence */
 
 #define FN(addr) ((addr) | 1u)
@@ -453,6 +454,23 @@ static uint8_t *rack_keys(const struct keystrip *k, const uint8_t *view)
     return row < 4u && col < 4u && kit_of(mem, row * 4u + col) ? mem : 0;
 }
 
+static uint8_t *lotar_keys(const struct keystrip *k, const uint8_t *view)
+{
+    uint8_t *mem = (uint8_t *)k - KEYS_OFFSET;
+    if (!view || piano(view))
+        return 0;
+    unsigned c = keys_cell(view), row = c >> 4, col = c & 15u;
+    return row < 4u && col < 4u && DYN_LXR_VOICE(mem)[row * 4u + col] == LOTAR_MODEL ? mem : 0;
+}
+
+static int lotar_square(const struct keystrip *k, const uint8_t *cell)
+{
+    if (!lotar_keys(k, k->view) || !k->view[VIEW_SLICES])
+        return -1;
+    unsigned at = (unsigned)(cell - (k->view + GRID_SLICES + CELL_FIRST));
+    return at < 12u * CELL_SIZE && at % CELL_SIZE == 0 ? (int)(at / CELL_SIZE) : -1;
+}
+
 /* the slot a square stands for, -1 = none */
 static int rack_square(const struct keystrip *k, const uint8_t *cell)
 {
@@ -464,7 +482,7 @@ static int rack_square(const struct keystrip *k, const uint8_t *cell)
 
 int kc_ours_b2(const struct keystrip *k, const uint8_t *cell)
 {
-    if (rack_square(k, cell) >= 0)
+    if (rack_square(k, cell) >= 0 || lotar_square(k, cell) >= 0)
         return 1;
     int n, row, col;
     if (!k->chord_on || !k->view || piano(k->view) || k->view[VIEW_SLICES])
@@ -594,7 +612,19 @@ void kc_draw_b2(const struct keystrip *k, const uint8_t *cell, const uint8_t *ct
     int note = *(const int32_t *)(cell + CELL_NOTE);
     int colour = cell[CELL_LIT] && fw_note_held(note) ? COL_TEXT_LIT : COL_TEXT;
     int slot = rack_square(k, cell);
-    if (slot >= 0) {                              /* its name, and the key it is on */
+    int lsq = slot < 0 ? lotar_square(k, cell) : -1;
+    if (lsq >= 0) {
+        unsigned c = keys_cell(k->view);
+        uint8_t *mem = (uint8_t *)k - KEYS_OFFSET;
+        const struct lotar_patch *lp = lotar_patch_of(mem, (c >> 4) * 4u + (c & 15u));
+        uint8_t nm[6], op[6];
+        lotar_scale_notes(lp, nm, op);
+        uint8_t m_note = nm[lsq % 6];
+        int m = put(s, 0, note_names[m_note % 12]);
+        s[m++] = (char)('0' + m_note / 12 - 1);
+        s[m] = 0;
+        tag[put(tag, 0, lsq < 6 ? "PLUCK" : "STRUM")] = 0;
+    } else if (slot >= 0) {                              /* its name, and the key it is on */
         unsigned c = keys_cell(k->view);
         s[put(s, 0, kit_name((uint8_t *)k - KEYS_OFFSET, (c >> 4) * 4u + (c & 15u), (unsigned)slot))] = 0;
         int m = put(tag, 0, note_names[note % 12]);
@@ -825,9 +855,49 @@ static void shrink(uint8_t *view)
     }
 }
 
+static void lotar_grid(struct keystrip *k, uint8_t *view)
+{
+    uint8_t *mem = lotar_keys(k, view);
+    if (!mem)
+        return;
+    uint8_t *g = view + GRID_SLICES, *cell = g + CELL_FIRST;
+    unsigned c = keys_cell(view), q = (c >> 4) * 4u + (c & 15u);
+    const struct lotar_patch *lp = lotar_patch_of(mem, q);
+    uint8_t nm[6], op[6];
+    lotar_scale_notes(lp, nm, op);
+    int root = nm[0];
+    int first_note = 60 + (nm[0] - root);
+    int second_note = 60 + (nm[1] - root);
+    if (view[VIEW_SLICES] && *(int32_t *)(g + GRID_COUNT) == 12 && !cell[CELL_NUMBER]
+        && *(int32_t *)(cell + CELL_NOTE) == first_note
+        && *(int32_t *)(cell + CELL_SIZE + CELL_NOTE) == second_note)
+        return;
+    view[VIEW_SLICES] = 1;
+    fw_keys_show(view);
+    *(int32_t *)(g + GRID_COUNT) = 12;
+    fw_layout(g, 48);
+    ((void (*)(uint8_t *, const char *))FN(0x080a3dec))(view + 0x2cc4u, "LOTAR");
+    const int32_t *gr = (const int32_t *)(g + 4);
+    for (unsigned i = 0; i < 12u; i++, cell += CELL_SIZE) {
+        unsigned col = i % 6u, top = i < 6u;
+        int32_t x0 = gr[0] + (int)(col * (unsigned)gr[2] / 6u);
+        int32_t x1 = gr[0] + (int)((col + 1u) * (unsigned)gr[2] / 6u);
+        int32_t to[4] = {x0, gr[1] + (top ? gr[3] / 2 : 0), x1 - x0, gr[3] / 2};
+        (*(rect_fn *)(*(uint8_t **)cell + W_SET_RECT))(cell, to);
+        int semi = (int)nm[col] - root;
+        fw_cell_note(cell, top ? (60 + semi) : (semi == 12 ? 12 : 48 + semi));
+        cell[CELL_NUMBER] = 0;
+    }
+    strip_hide(g, 0);
+}
+
 /* stock gives the rack its scale grid (its message 0x63 sets the kind again on every way in): the slots instead */
 static void rack_grid(struct keystrip *k, uint8_t *view)
 {
+    if (lotar_keys(k, view)) {
+        lotar_grid(k, view);
+        return;
+    }
     uint8_t *g = view + GRID_SLICES, *cell = g + CELL_FIRST;
     if (!rack_keys(k, view))
         return;

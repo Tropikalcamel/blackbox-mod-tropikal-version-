@@ -45,6 +45,10 @@ struct in_state {
     uint32_t load_until;
     uint8_t pitch[0xa0];             /* that tab's sixth button */
     uint8_t load[0xa0];              /* the button: the stroke's pulse file, a tap opens the browser */
+    uint8_t lotar_page, _lpad;       /* LOTAR tab sub-page (0..5, matching GOAT) */
+    uint16_t lotar_known;            /* bitmask: pad q has a Lotar patch in goat_keep.p[q] */
+    volatile uint16_t lotar_hits;    /* live probe: insert_cmd_b2 note-ons received for Lotar */
+    volatile uint16_t lotar_peak;    /* live probe: last block peak * 100 from lotar_render */
 };
 _Static_assert(sizeof(struct in_state) <= IN_BYTES, "in_state exceeds its part of the permanent block");
 #define IN(mem)      ((struct in_state *)((mem) + IN_OFFSET))

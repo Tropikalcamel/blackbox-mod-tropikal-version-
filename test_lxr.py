@@ -89,8 +89,8 @@ check("lxr_init sets LXR_MAGIC", e.r32(LST) == 0x3152584C, hex(e.r32(LST)))
 call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_VOICE, 4)
 v = call4("lxr_get_param_b2", MEM, LST, 0, P_LXR_VOICE)
 want = e.r32(DYN_STATE + 8)
-check("P_LXR_VOICE writes DYN_LXR_VOICE[0]=4 (Snare) and sets DYN_WANT(LXR|INSERT)",
-      v == 4 and (want & (1 << 4)) != 0 and (want & (1 << 2)) != 0, (v, hex(want)))
+check("P_LXR_VOICE writes DYN_LXR_VOICE[0]=4 (Snare) and sets DYN_WANT(LXR) only (no DYN_INSERT)",
+      v == 4 and (want & (1 << 4)) != 0 and (want & (1 << 2)) == 0, (v, hex(want)))
 
 call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_WAVE, 2)
 call5("lxr_set_param_b2", MEM, LST, 0, P_LXR_FM_AMT, 420)
@@ -124,7 +124,7 @@ e.uc.mem_write(VIEW + 0x29C, struct.pack("<H", 0x0000))  # pad 0
 call5("sel_view_tick_b2", 0, MEM, LST, VIEW, 0)
 TL, TR, BL, BR = VIEW + 0x670, VIEW + 0xC30, VIEW + 0x950, VIEW + 0xF10
 check("Waveform LXR knobs bound with real non-zero ranges",
-      ranges.get(TL) == (1, 7) and ranges.get(TR) == (0, 5) and
+      ranges.get(TL) == (1, 8) and ranges.get(TR) == (0, 5) and
       ranges.get(BL) == (0, 1000) and ranges.get(BR) == (0, 1000), ranges)
 check("Waveform LXR knobs receive initial values from DYN_LXR",
       vals.get(TL) == 4 and vals.get(TR) == 0 and vals.get(BL) == 0 and vals.get(BR) == 200, vals)
@@ -363,8 +363,8 @@ e.call("lxr_load_xml_b2", 0x100, MEM, count=5_000_000)
 v3 = e.uc.mem_read(DYN_LXR_VOICE + 3, 1)[0]
 want_xml = e.r32(DYN_STATE + 8)
 fm_cached = call4("lxr_get_param_b2", MEM, 0, 3, P_LXR_FM_AMT)
-check("lxr_load_xml_b2 restores voice, sets DYN_WANT, and caches knobs before DYN_LXR alloc",
-      v3 == 5 and (want_xml & (1 << 4)) != 0 and (want_xml & (1 << 2)) != 0 and fm_cached == 777,
+check("lxr_load_xml_b2 restores voice, sets DYN_WANT(LXR) only, and caches knobs before DYN_LXR alloc",
+      v3 == 5 and (want_xml & (1 << 4)) != 0 and (want_xml & (1 << 2)) == 0 and fm_cached == 777,
       (v3, hex(want_xml), fm_cached))
 
 call5("lxr_sync_pad_b2", MEM, LST, 3, CELL, 0)
@@ -391,6 +391,8 @@ e.stub(0x080A3758, value=0)  # fw_set_rect
 e.stub(0x080A3D34, value=0)  # fw_btn_ctor
 e.stub(0x080A3DEC, value=0)  # fw_btn_text
 e.stub(0x080AEC44, value=0)  # fw_add_child
+e.stub(0x0809DFA0, value=0)  # fw_pad_clear (synth_prepare_pad)
+e.stub(0x08099200, value=0)  # fw_send_sets (synth_prepare_pad)
 
 e.call("lxr_load_tick_b2", MEM, SCR4, count=5_000_000)
 btn_id = e.r32(ENV2_OFF + 0x3700 + 8 + 0x14)
@@ -403,8 +405,8 @@ e.call("lxr_load_msg_b2", MEM, SCR4, SMSG, count=5_000_000)
 handled_s = ret()
 v6 = e.uc.mem_read(DYN_LXR_VOICE + 6, 1)[0]
 want_s = e.r32(DYN_STATE + 8)
-check("Tapping Synth on Screen 4 sets Drum 1 on pad 6, requests DYN_LXR|INSERT, opens Waveform (screen 6)",
-      handled_s == 1 and v6 == 1 and (want_s & (1 << 4)) != 0 and (want_s & (1 << 2)) != 0 and
+check("Tapping Synth on Screen 4 sets Drum 1 on pad 6, requests DYN_LXR only (no DYN_INSERT), opens Waveform (screen 6)",
+      handled_s == 1 and v6 == 1 and (want_s & (1 << 4)) != 0 and (want_s & (1 << 2)) == 0 and
       screens == [(0x24020088, 6)], (handled_s, v6, hex(want_s), screens))
 
 REF = 0xC0183100

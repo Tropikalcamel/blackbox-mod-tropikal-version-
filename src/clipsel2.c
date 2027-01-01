@@ -13,6 +13,7 @@
 #include "dyn.h"
 #include "lxr_engine.h"
 #include "goat.h"
+#include "lotar.h"
 #include "instr.h"
 
 #pragma GCC optimize("Os", "no-tree-loop-distribute-patterns")
@@ -251,12 +252,12 @@ void sel_knob_text_b2(struct str_bank *bk, void *text, const char *s)
         return;
     }
     if (id == (int)P_LXR_VOICE || id == (int)P_LXR_WAVE) {
-        static const char *const models[8] = {"Off", "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat", "GOAT"};
+        static const char *const models[9] = {"Off", "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat", "GOAT", "Lotar"};
         static const char *const waves[6]  = {"Sine", "Tri", "Saw", "Rect", "Noise", "PWM"};
         int v = 0;
         for (const char *p = s; *p >= '0' && *p <= '9'; p++) v = v * 10 + (*p - '0');
         if (id == (int)P_LXR_VOICE)
-            fw_text_set(text, models[v < 0 ? 0 : v > 7 ? 7 : v]);
+            fw_text_set(text, models[v < 0 ? 0 : v > 8 ? 8 : v]);
         else
             fw_text_set(text, waves[v < 0 ? 0 : v > 5 ? 5 : v]);
         return;
@@ -611,7 +612,7 @@ static void lxr_refresh_knobs(uint8_t *mem, struct lxr_state *lst, uint8_t *view
         bind(view + VIEW_KNOB_TR, "Wave:",  (int)P_LXR_WAVE,  KNOB_TYPE_INT);
         bind(view + VIEW_KNOB_BL, "FM:",    (int)P_LXR_FM_AMT, 8);
         bind(view + VIEW_KNOB_BR, "Click:", (int)P_LXR_CLICK,  8);
-        fw_knob_range(view + VIEW_KNOB_TL, 1, (int)GOAT_MODEL);
+        fw_knob_range(view + VIEW_KNOB_TL, 1, (int)LOTAR_MODEL);
         fw_knob_range(view + VIEW_KNOB_TR, 0, 5);
         fw_knob_range(view + VIEW_KNOB_BL, 0, 1000);
         fw_knob_range(view + VIEW_KNOB_BR, 0, 1000);
@@ -662,19 +663,53 @@ void sel_view_draw_b2(uint8_t *mem, struct lxr_state *lst, uint8_t *view, void *
         }
     }
     fw_wave_draw(view, ctx);
-    if (is_lxr && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL && ctx && view[VIEW_POPUP + 0x30u] && view[VIEW_PICKER + 0x30u]) {
+    if (is_lxr && (DYN_LXR_VOICE(mem)[q] == GOAT_MODEL || DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL) && ctx && view[VIEW_POPUP + 0x30u] && view[VIEW_PICKER + 0x30u]) {
         uint8_t *c = *(uint8_t **)((uint8_t *)ctx + 4);                        /* not over the Mode list or the pad picker */
-        static const struct { const char *t; float hz; } f[3] = {{"100", 100}, {"1k", 1000}, {"10k", 10000}};
         if (c && ((uint8_t *)ctx)[1] && *(uint8_t **)c) {
-            goat_draw(in_drum(mem, q), *(uint8_t **)c, *(uint16_t *)(c + 4), *(uint16_t *)(c + 6));
-            for (unsigned i = 0; i < 3u; i++) {
-                int32_t rc[4] = { goat_x(f[i].hz) - 9, 4, 40, 16 };         /* from the bottom up */
-                fw_canvas_text(f[i].t, rc, 15, c);
+            if (DYN_LXR_VOICE(mem)[q] == GOAT_MODEL) {
+                static const struct { const char *t; float hz; } f[3] = {{"100", 100}, {"1k", 1000}, {"10k", 10000}};
+                goat_draw(in_drum(mem, q), *(uint8_t **)c, *(uint16_t *)(c + 4), *(uint16_t *)(c + 6));
+                for (unsigned i = 0; i < 3u; i++) {
+                    int32_t rc[4] = { goat_x(f[i].hz) - 9, 4, 40, 16 };         /* from the bottom up */
+                    fw_canvas_text(f[i].t, rc, 15, c);
+                }
+            } else {
+                static const struct { const char *t; float hz; } f[3] = {{"100", 100}, {"1k", 1000}, {"5k", 5000}};
+                const struct lotar_patch *lp = lotar_patch_of(mem, q);
+                lotar_draw(lp, *(uint8_t **)c, *(uint16_t *)(c + 4), *(uint16_t *)(c + 6));
+                for (unsigned i = 0; i < 3u; i++) {
+                    int32_t rc[4] = { lotar_x(f[i].hz) - 9, 12, 40, 16 };
+                    fw_canvas_text(f[i].t, rc, 15, c);
+                }
+                const struct in_state *in = in_get(mem);
+                unsigned B = lotar_of(mem) ? 1u : 0u;
+                unsigned A = (lst && ((const struct lxr_head *)lst)->magic == LXR_MAGIC && ((((const struct lxr_head *)lst)->active_mask >> q) & 1u)) ? 1u : 0u;
+                unsigned N = in->lotar_hits, P = in->lotar_peak;
+                unsigned U = ((const volatile struct dyn_state *)(mem + DYN_STATE_OFFSET))->unmet & 0xffu;
+                uint32_t plo = *(const volatile uint32_t *)0x2400008cu, phi = *(const volatile uint32_t *)0x24000088u;
+                unsigned Fk = phi > plo ? (unsigned)((phi - plo) >> 10) : 0u;
+                char pb[44];
+                unsigned pn = 0;
+                static const char hx[] = "0123456789abcdef";
+                pb[pn++] = 'B'; pb[pn++] = ':'; pb[pn++] = (char)('0' + B);
+                pb[pn++] = ' '; pb[pn++] = 'A'; pb[pn++] = ':'; pb[pn++] = (char)('0' + A);
+                pb[pn++] = ' '; pb[pn++] = 'N'; pb[pn++] = ':';
+                { char d[6]; unsigned k = 0, x = N; do { d[k++] = (char)('0' + x % 10u); x /= 10u; } while (x && k < 5u); while (k) pb[pn++] = d[--k]; }
+                pb[pn++] = ' '; pb[pn++] = 'P'; pb[pn++] = ':';
+                { char d[6]; unsigned k = 0, x = P; do { d[k++] = (char)('0' + x % 10u); x /= 10u; } while (x && k < 5u); while (k) pb[pn++] = d[--k]; }
+                pb[pn++] = ' '; pb[pn++] = 'U'; pb[pn++] = ':';
+                pb[pn++] = hx[(U >> 4) & 15u]; pb[pn++] = hx[U & 15u];
+                pb[pn++] = ' '; pb[pn++] = 'F'; pb[pn++] = ':';
+                { char d[7]; unsigned k = 0, x = Fk; do { d[k++] = (char)('0' + x % 10u); x /= 10u; } while (x && k < 6u); while (k) pb[pn++] = d[--k]; }
+                pb[pn++] = 'k';
+                pb[pn] = 0;
+                int32_t km[4] = { 8, 0, 304, 14 };
+                fw_canvas_text(pb, km, 11, c);
             }
         }
     }
     rack_wave_draw(mem, view, ctx);
-    if (!ctx || !is_lxr || DYN_LXR_VOICE(mem)[q] == GOAT_MODEL)
+    if (!ctx || !is_lxr || DYN_LXR_VOICE(mem)[q] == GOAT_MODEL || DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL)
         return;
     uint8_t *cv = *(uint8_t **)((uint8_t *)ctx + 4);
     if (!cv)
@@ -777,6 +812,8 @@ int sel_forward_b2(struct str_bank *bk, uint8_t *mem, struct lxr_state *lst, uin
     }
     if (m->id != MSG_PARAM || (m->a != P_SEL_START && m->a != P_SEL_END && m->a != K_BEATS && m->a != K_BPM))
         return 0;
+    if (!bk && mem)
+        DYN_WANT(mem, DYN_STRETCH);
     int s, e, beats, bpm10, redetect = 0;
     view_sel(bk, view, &s, &e, &beats, &bpm10);
     struct str_clipinfo *ci = info_for(bk, view);

@@ -7,7 +7,7 @@
  * and puts it into the block. So nothing but the GUI task writes the block, which can go away while the disk task reads. Only
  * the first 100 ms are kept (GOAT_PULSE_S). Two pads with the same file share it. A stroke whose file is not there plays the plain pulse.
  */
-#include "goat.h"
+#include "pm.h"
 #include "goat_math.h"
 #include "lxr_engine.h"
 
@@ -76,11 +76,15 @@ static uint32_t u16(const uint8_t *b) { return b[0] | (uint32_t)b[1] << 8; }
 static uint32_t u32(const uint8_t *b) { return u16(b) | u16(b + 2) << 16; }
 static int is(const uint8_t *b, const char *t) { return b[0] == t[0] && b[1] == t[1] && b[2] == t[2] && b[3] == t[3]; }
 
-static int sounding(const struct goat_bank *b, const struct goat_file *f)
+static int sounding(const struct pm_bank *b, const struct goat_file *f)
 {
-    for (unsigned i = 0; i < GOAT_VOICES; i++)
-        if (b->v[i].on && b->v[i].ex.kind == 3 && b->v[i].ex.p.d == b->pcm + f->at)
+    const int16_t *p = b->pcm + f->at;
+    for (unsigned i = 0; i < PM_VOICES; i++) {
+        if (b->v_kind[i] == GOAT_MODEL && b->v[i].g.on && b->v[i].g.ex.kind == 3 && b->v[i].g.ex.p.d == p)
             return 1;
+        if (b->v_kind[i] == LOTAR_MODEL && b->v[i].l.on && b->v[i].l.pu.d == p)
+            return 1;
+    }
     return 0;
 }
 
@@ -208,11 +212,13 @@ static void sound(struct goat_bank *b, struct goat_io *o, struct goat_file *f)
 }
 
 /* one stroke a frame: what goat_hit would otherwise have to add up at the hit */
-static void energy(struct goat_bank *b)
+static void energy(struct pm_bank *b)
 {
-    for (unsigned q = 0; q < 16u; q++)
+    for (unsigned q = 0; q < 16u; q++) {
+        if (b->pad_kind[q] != GOAT_MODEL || b->pad[q].g.set != GOAT_MAGIC)
+            continue;
         for (unsigned k = 0; k < GOAT_STROKES; k++) {
-            const struct goat_stroke *s = &b->pad[q].p.s[k];
+            const struct goat_stroke *s = &b->pad[q].g.p.s[k];
             unsigned at = b->pick[q][k];
             if (!at || s->xc < 2.5f || (b->sum[q][k].e > 0.0f && b->sum[q][k].xln == s->xln && b->sum[q][k].xst == s->xst && b->sum[q][k].xsp == s->xsp))
                 continue;
@@ -228,25 +234,45 @@ static void energy(struct goat_bank *b)
             b->sum[q][k].e = e;
             return;
         }
+    }
 }
 
 void goat_pulse_poll(uint8_t *mem)
 {
-    struct goat_bank *b = goat_of(mem);
+    struct pm_bank *b = pm_of(mem);
     struct goat_io *o = io_of(mem);
-    if (!b || b->magic != GOAT_MAGIC)
+    if (!b || b->magic != PM_MAGIC)
         return;
-    /* which strokes name which files */
+    /* which pads / strokes name which files across GOAT and Lotar */
     uint8_t used[GOAT_FILES];
     volatile uint8_t *u = used;
     const char *want = 0;
     for (unsigned i = 0; i < GOAT_FILES; i++)
         u[i] = 0;
-    for (unsigned q = 0; q < 16u; q++)
-        for (unsigned k = 0; k < GOAT_STROKES; k++) {
-            const char *name = b->pad[q].p.pulse[k];
+    for (unsigned q = 0; q < 16u; q++) {
+        uint8_t mv = DYN_LXR_VOICE(mem)[q];
+        if (mv == GOAT_MODEL && b->pad_kind[q] == GOAT_MODEL && b->pad[q].g.set == GOAT_MAGIC) {
+            for (unsigned k = 0; k < GOAT_STROKES; k++) {
+                const char *name = b->pad[q].g.p.pulse[k];
+                unsigned i = GOAT_FILES;
+                if (name[0]) {
+                    for (i = 0; i < GOAT_FILES; i++)
+                        if (b->file[i].state != GF_FREE && same(b->file[i].name, name))
+                            break;
+                    if (i < GOAT_FILES)
+                        u[i] = 1;
+                    else if (!want)
+                        want = name;
+                }
+                uint8_t now = (uint8_t)(i < GOAT_FILES && b->file[i].state == GF_READY ? i + 1u : 0u);
+                if (b->pick[q][k] != now)
+                    b->sum[q][k].e = 0.0f;              /* another sound */
+                b->pick[q][k] = now;
+            }
+        } else if (mv == LOTAR_MODEL && b->pad_kind[q] == LOTAR_MODEL && b->pad[q].l.set == LOTAR_MAGIC) {
+            const char *name = b->pad[q].l.p.sample;
             unsigned i = GOAT_FILES;
-            if (b->pad[q].set == GOAT_MAGIC && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL && name[0]) {
+            if (name[0]) {
                 for (i = 0; i < GOAT_FILES; i++)
                     if (b->file[i].state != GF_FREE && same(b->file[i].name, name))
                         break;
@@ -255,11 +281,14 @@ void goat_pulse_poll(uint8_t *mem)
                 else if (!want)
                     want = name;
             }
-            uint8_t now = (uint8_t)(i < GOAT_FILES && b->file[i].state == GF_READY ? i + 1u : 0u);
-            if (b->pick[q][k] != now)
-                b->sum[q][k].e = 0.0f;                  /* another sound */
-            b->pick[q][k] = now;
+            b->pick[q][0] = (uint8_t)(i < GOAT_FILES && b->file[i].state == GF_READY ? i + 1u : 0u);
+            for (unsigned k = 1u; k < GOAT_STROKES; k++)
+                b->pick[q][k] = 0u;
+        } else {
+            for (unsigned k = 0; k < GOAT_STROKES; k++)
+                b->pick[q][k] = 0u;
         }
+    }
     energy(b);
     /* the read that runs */
     if (o->req) {
@@ -319,13 +348,13 @@ void goat_pulse_poll(uint8_t *mem)
 
 int goat_pulse_state(uint8_t *mem, unsigned q, unsigned stroke)
 {
-    const struct goat_bank *b = goat_of(mem);
-    if (!b || b->magic != GOAT_MAGIC || q >= 16u || b->pad[q].set != GOAT_MAGIC)
+    const struct pm_bank *b = pm_of(mem);
+    if (!b || b->magic != PM_MAGIC || q >= 16u || b->pad_kind[q] != GOAT_MODEL || b->pad[q].g.set != GOAT_MAGIC)
         return -1;                                      /* the drum is not there yet */
-    if (!b->pad[q].p.pulse[stroke & 3u][0])
+    if (!b->pad[q].g.p.pulse[stroke & 3u][0])
         return GF_FREE;
     for (unsigned i = 0; i < GOAT_FILES; i++)
-        if (b->file[i].state != GF_FREE && same(b->file[i].name, b->pad[q].p.pulse[stroke & 3u]))
+        if (b->file[i].state != GF_FREE && same(b->file[i].name, b->pad[q].g.p.pulse[stroke & 3u]))
             return (int)b->file[i].state;
     return GF_LOAD;
 }
@@ -334,9 +363,9 @@ int goat_pulse_state(uint8_t *mem, unsigned q, unsigned stroke)
 int goat_pulse_set(uint8_t *mem, unsigned q, unsigned stroke, const char *path)
 {
     static const char dir[] = "\\INSTRUMENTS\\";
-    struct goat_bank *b = goat_of(mem);
+    struct pm_bank *b = pm_of(mem);
     unsigned n = 0, i = 0;
-    if (!b || q >= 16u || b->pad[q].set != GOAT_MAGIC)
+    if (!b || b->magic != PM_MAGIC || q >= 16u || b->pad_kind[q] != GOAT_MODEL || b->pad[q].g.set != GOAT_MAGIC)
         return 0;
     while (dir[i] && (path[i] == dir[i] || (path[i] | 32) == (dir[i] | 32)))
         i++;
@@ -350,9 +379,9 @@ int goat_pulse_set(uint8_t *mem, unsigned q, unsigned stroke, const char *path)
     for (i = 0; i < GOAT_FILES; i++)                    /* one that was not there is looked for again */
         if (f[i].state >= GF_BAD && same(f[i].name, path))
             f[i].state = GF_FREE;
-    char *to = b->pad[q].p.pulse[stroke & 3u];
+    char *to = b->pad[q].g.p.pulse[stroke & 3u];
     for (i = 0; i < GOAT_NAME; i++)
         to[i] = i < n ? path[i] : 0;
-    b->pad[q].p.s[stroke & 3u].xc = 3.0f;
+    b->pad[q].g.p.s[stroke & 3u].xc = 3.0f;
     return 1;
 }

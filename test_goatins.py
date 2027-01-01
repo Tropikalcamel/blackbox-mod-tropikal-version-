@@ -23,7 +23,7 @@ GP, GB = STATE + 0x2C, 0xC3400000
 e.w32(STATE, 0x314E5944)                                     # dyn_state is set up (dynmem.c does it at the first block)
 PSZ = 4 * (len(DK) + 4 * len(SK_))                            # the numbers; then the four pulses' names
 FSZ = PSZ + 4 * 64
-PADSZ = FSZ + 4 + 4 + 1 + 7 + 16 + 16
+PADSZ = FSZ + 4 + 4 + 1 + 7 + 16 + 16                         # 764 B (= sizeof(union pm_pad))
 LN = open(os.path.join(HERE, "instruments/GOAT/Bendir.ins")).read().count("\ngoat ")
 names_of = lambda q: [bytes(uc.mem_read(GB + 16 + PADSZ * q + PSZ + 64 * k, 64)).split(b"\0")[0].decode() for k in range(4)]
 KNOBS = [0x670, 0xC30, 0x950, 0xF10]
@@ -61,7 +61,7 @@ check("Model page: the drum's tones as lines, skin, wall and strings", bend[0] >
 save("Early")
 check("saved while it waits: Bendir, not Taarija", card.get(DI + "Early.ins", b"").decode().split("\n")[-LN:] == FILES["Bendir"].decode().replace("\r", "").split("\n")[-LN:],
       card.get(DI + "Early.ins", b"")[-300:])
-uc.mem_write(GB, b"\xa5" * 0x3F000)
+uc.mem_write(GB, b"\xa5" * 0x44000)
 e.w32(GB, 0)
 e.w32(GP, GB)
 e.call("dyn_poll", MEM)                                      # the GUI task's frame (theme.c); this file's frame() is the screen only
@@ -364,6 +364,7 @@ near = lambda a, b: all(abs(x - y) <= max(1e-4 if x > 1000 else 1e-6, abs(x) * 2
 uc.mem_write(LXRV + 5, bytes([7]))
 uc.mem_write(GB + 16 + PADSZ * 5, patch(P["Round clay"]) + bytes(256) + struct.pack("<I", 0x54414F47))
 uc.mem_write(GB + 16 + PADSZ * 5 + PSZ + 64, NAME_)
+e.call("goat_give", MEM, 5, GB + 16 + PADSZ * 5)
 e.call("lxr_save_xml_b2", 0x1234, MEM, 0, count=50_000_000)
 LX = next(t for t in tree if t[0] == "lxr")
 lp = {c[1].get("p"): c for c in LX[2] if c[1]["v"] == 7}
@@ -432,12 +433,14 @@ ask_ += [(page(), model(2), LIST_())]
 check("Synth asks LXR or GOAT, a second tap closes it, 1x keeps its own list", ask_ == [(4, 0, 0), (4, 0, 1), (4, 0, 1)] or ask_ == [(0x3010, 0, 0), (0x3010, 0, 1), (0x3010, 0, 1)], ask_)
 touch(268, 200)
 frame(n=3)
-touch(250, 115)                                              # GOAT: the browser
-frame(n=3)
-check("GOAT opens the drum files, the pad is still empty", page() not in (WAVE, 0x3010) and model(2) == 0, (hex(page()), model(2)))
-pick("Fold kick.ins")
+touch(250, 115)                                              # GOAT: opens Screen 6 directly with Taarija default
 frame(n=5)
-check("... and the drum is on the pad", page() == WAVE and model(2) == 7 and pad(2) != pad(1), (hex(page()), model(2)))
+check("GOAT opens Screen 6 directly with built-in Taarija",
+      page() == WAVE and model(2) == 7 and pad(2) == patch(P["Taarija"]),
+      (hex(page()), model(2), moved(pad(2), patch(P["Taarija"]))))
+load("Fold kick.ins")
+frame(n=3)
+check("... and Load from Screen 6 ... menu replaces it", page() == WAVE and model(2) == 7 and pad(2) != pad(1), (hex(page()), model(2)))
 goto(2, 4)
 touch(268, 200)
 frame(n=3)
@@ -467,7 +470,7 @@ check("a drum's own file is Mono", getv(store(2), 0xA0) == 0 and pad(2) == patch
 
 # ---- 2b. the pulses: files read, the browser on the Exc page ----
 def mapped(expr):                                       # a place in struct goat_bank: the compiler's own layout
-    src_ = "#include <stdint.h>\n#include \"goat.h\"\n#include \"instr.h\"\n#include \"rack.h\"\nconst uint32_t at[] = {%s};" % ", ".join(expr)
+    src_ = "#include <stdint.h>\n#include \"pm.h\"\n#include \"instr.h\"\n#include \"rack.h\"\nconst uint32_t at[] = {%s};" % ", ".join(expr)
     t = tempfile.mkdtemp()
     open(t + "/o.c", "w").write(src_)
     subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m7", "-mfpu=fpv5-d16", "-mfloat-abi=hard", "-I", os.path.join(HERE, "src"), "-c", t + "/o.c", "-o", t + "/o.o"], check=True)
@@ -475,8 +478,8 @@ def mapped(expr):                                       # a place in struct goat
     return struct.unpack("<%dI" % len(expr), open(t + "/o.bin", "rb").read())
 
 
-B_ = lambda f: "__builtin_offsetof(struct goat_bank, %s)" % f
-PICK, FILE, PCM, SUM, FSTEP, BANK_SIZE = mapped([B_("pick"), B_("file"), B_("pcm"), B_("sum"), "sizeof(struct goat_file)", "sizeof(struct goat_bank)"])
+B_ = lambda f: "__builtin_offsetof(struct pm_bank, %s)" % f
+PICK, FILE, PCM, SUM, FSTEP, BANK_SIZE, PAD_KIND = mapped([B_("pick"), B_("file"), B_("pcm"), B_("sum"), "sizeof(struct goat_file)", "sizeof(struct pm_bank)", B_("pad_kind")])
 WAVS = {os.path.basename(p): open(p, "rb").read() for p in glob.glob(os.path.join(HERE, "instruments/GOAT/*.wav"))}
 for n in {n for p in P.values() for n in p.get("pulse", [""]) if n} - set(WAVS):      # the pulses are not in the repository: another sound in their place
     v = [int(20000 * math.sin(i * i / (900 + 50 * len(n) + ord(n[0]))) * math.exp(-i / 700)) for i in range(4800)]
@@ -570,6 +573,7 @@ for i in range(20):
 for q in (2, 3, 5, 7):
     uc.mem_write(LXRV + q, bytes([7]))
     uc.mem_write(GB + 16 + PADSZ * q, patch(P["Taarija"]) + bytes(256) + struct.pack("<I", 0x54414F47))
+    uc.mem_write(GB + PAD_KIND + q, bytes([7]))
     for k in range(4):
         pulse(q, k, "\\MY\\big%d.wav" % ("2357".index(str(q)) * 4 + k))
 disk(200)
@@ -711,7 +715,7 @@ picture("g2-hihat")
 check("Model to HiHat: the knobs are back", model(2) == 6 and shown() == [0] * 4, (model(2), shown()))
 SETM(2, 99)
 frame(n=3)
-check("the last model is GOAT", model(2) == 7 and shown() == [0, 1, 1, 1], (model(2), shown()))
+check("the last model is Lotar", model(2) == 8 and shown() == [0, 1, 1, 1], (model(2), shown()))
 load("KICK 1.ins") if DI + "KICK 1.ins" in card else None
 goto(5, 4)
 frame(n=3)

@@ -14,6 +14,7 @@
 #include "env2.h"
 #include "lxr_engine.h"
 #include "goat.h"
+#include "lotar.h"
 #include "synkit.h"
 #include "lxr/lxr_ctx.h"
 
@@ -86,14 +87,14 @@ int lxr_param_idx(unsigned pid)
 
 void lxr_register(void *table)
 {
-    static const char *const lxr_models[8] = {"Off", "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat", "GOAT"};
+    static const char *const lxr_models[9] = {"Off", "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat", "GOAT", "Lotar"};
     static const char *const lxr_waves[6]  = {"Sine", "Tri", "Saw", "Rect", "Noise", "PWM"};
     static const char *const lxr_flts[7]   = {"LP", "HP", "BP", "Notch", "Peak", "LP2", "BB"};
     static const char *const lxr_clks[16]  = {
         "Snap", "Offset", "Clk 1", "Clk 2", "Clk 3", "Clk 4", "Clk 5", "Clk 6",
         "Clk 7", "Clk 8", "Clk 9", "Clk 10", "Clk 11", "Clk 12", "Clk 13", "Clk 14"
     };
-    fw_reg_list(table, P_LXR_VOICE,   "Model:",   lxr_models, 8, "lxrvoice");
+    fw_reg_list(table, P_LXR_VOICE,   "Model:",   lxr_models, 9, "lxrvoice");
     fw_reg_list(table, P_LXR_WAVE,    "WAVE:",    lxr_waves,  6, "lxrwave");
     fw_reg_num(table,  P_LXR_FM_AMT,  LXR_TYPE_PCT,     "FM AMT:",  0, 1000, "lxrfmamt");
     fw_reg_num(table,  P_LXR_FM_FRQ,  LXR_TYPE_PCT,     "FM FRQ:",  0, 1000, "lxrfmfrq");
@@ -169,7 +170,7 @@ void lxr_set_param_b2(uint8_t *mem, struct lxr_state *st, unsigned q, unsigned p
         if (!mem)
             return;
         if (val < 0) val = 0;
-        if (val > (int)GOAT_MODEL) val = (int)GOAT_MODEL;
+        if (val > (int)LOTAR_MODEL) val = (int)LOTAR_MODEL;
         if (sk_is(mem, q)) {
             if (val) {
                 sk_model(mem, SK(mem)->sel, val > LXR_NUM_VOICES ? LXR_NUM_VOICES : (unsigned)val);
@@ -180,9 +181,8 @@ void lxr_set_param_b2(uint8_t *mem, struct lxr_state *st, unsigned q, unsigned p
         DYN_LXR_VOICE(mem)[q] = (uint8_t)val;
         if (val != 0) {
             DYN_WANT(mem, DYN_LXR);
-            DYN_WANT(mem, DYN_INSERT);
-            if (val == (int)GOAT_MODEL)
-                DYN_WANT(mem, DYN_GOAT);
+            if (val == (int)GOAT_MODEL || val == (int)LOTAR_MODEL)
+                DYN_WANT(mem, DYN_PM);
         }
         return;
     }
@@ -416,7 +416,7 @@ float lxr_mod_src_b2(uint8_t *mem, unsigned q, uint16_t src)
     }
     if (src == 1u) {
         unsigned kind = st->voice_type[q];
-        if (kind == 0u || DYN_LXR_VOICE(mem)[q] == GOAT_MODEL)    /* GOAT: no Env 1 of its own */
+        if (kind == 0u || DYN_LXR_VOICE(mem)[q] == GOAT_MODEL || DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL)    /* GOAT/Lotar: no Env 1 of its own */
             return 0.0f;
         const SlopeEg2 *eg = (kind == 1u) ? &st->voice[q].drum.oscVolEg :
                              (kind == 4u) ? &st->voice[q].snare.oscVolEg :
@@ -443,14 +443,16 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
         lxr_init(st);
     lxr_flush_cfg(mem, st, q);
     unsigned voice = DYN_LXR_VOICE(mem)[q];
-    if (voice == 0u || voice > GOAT_MODEL || muted) {
+    if (voice == 0u || voice > LOTAR_MODEL || muted) {
         st->active_mask = (uint16_t)(st->active_mask & ~(1u << q));
         return;
     }
     st->active_mask = (uint16_t)(st->active_mask | (1u << q));
     if (sk_is(mem, q))
         return;                                         /* sk_render sets its slots' voices */
-    if (voice == GOAT_MODEL) {                          /* goat.c plays it: only the level is needed here */
+    if (voice == GOAT_MODEL || voice == LOTAR_MODEL) {  /* goat.c / lotar.c plays it: only the level is needed here */
+        if (voice == LOTAR_MODEL && store && fw_setting(store, 0xa0u) != 0)
+            fw_store_set((void *)store, 0xa0u, 0);      /* Lotar locked to Mono */
         if (store)
             st->voice_gain[q] = lxr_db_to_lin((float)fw_setting(store, 0x04u) * 0.001f + env2_mod_sum_b2(mem, store, q, 0x04u) * 48.0f);
         return;
@@ -840,6 +842,8 @@ void lxr_save_xml_b2(void *prn, uint8_t *mem, struct lxr_state *st)
             fw_xml_print(prn, " k%d=\"%d\"", (int)i, lxr_get_param_b2(mem, st, q, lxr_ids[i]));
         if (v == GOAT_MODEL)
             goat_save_xml(prn, goat_drum_of(mem, q));
+        else if (v == LOTAR_MODEL)
+            lotar_save_xml(prn, lotar_patch_of(mem, q));
         fw_xml_close(prn, 0);
     }
     fw_xml_close(prn, 0);
@@ -879,7 +883,7 @@ void lxr_load_xml_b2(void *doc, uint8_t *mem)
         int p = -1, v = 0;
         if (!xml_attr_int(lp, "p", &p) || !xml_attr_int(lp, "v", &v))
             continue;
-        if (p < 0 || p >= 16 || v <= 0 || v > (int)GOAT_MODEL)
+        if (p < 0 || p >= 16 || v <= 0 || v > (int)LOTAR_MODEL)
             continue;
         DYN_LXR_VOICE(mem)[p] = (uint8_t)v;
         for (unsigned i = 0; i < P_LXR_COUNT; i++) {
@@ -894,11 +898,14 @@ void lxr_load_xml_b2(void *doc, uint8_t *mem)
         any = 1;
         if (v == (int)GOAT_MODEL) {
             goat_load_xml(lp, mem, (unsigned)p);
+            DYN_WANT(mem, DYN_PM);
+        } else if (v == (int)LOTAR_MODEL) {
+            lotar_load_xml(lp, mem, (unsigned)p);
+            DYN_WANT(mem, DYN_PM);
         }
     }
     if (any) {
         DYN_WANT(mem, DYN_LXR);
-        DYN_WANT(mem, DYN_INSERT);
     }
 }
 
@@ -949,18 +956,47 @@ void lxr_load_tick_b2(uint8_t *mem, uint8_t *view)
     ui->magic = LXR_MAGIC;
 }
 
+static void synth_prepare_pad(uint8_t *app, uint16_t cell, unsigned row, unsigned col)
+{
+    uint8_t *store = app + 0x1840u + row * 0xf0u + col * 0x30u;
+    struct { uint32_t tag; uint16_t id, r; } ref = { 0x080eaf38u, cell, 0u };
+    ((void (*)(uint8_t *, const void *))FN(0x0809dfa0u))(app, &ref);            /* fw_pad_clear: clears old sample/slices/mods/filter */
+    ((void (*)(void *, unsigned, int))FN(0x08093eccu))(store, 0x8bu, 0);        /* P_MODE = Sample (Class A) */
+    ((void (*)(void *, unsigned, int))FN(0x08093eccu))(store, 0xeau, 0);        /* P_MULTI = 0 */
+    ((void (*)(uint8_t *, unsigned, unsigned))FN(0x08099200u))(app, row, col);  /* fw_send_sets */
+    app[0x8cc4] = 1;
+}
+
 int lxr_load_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
 {
     if (!mem || !view || !msg)
         return 0;
     int ask = rack_load_ask(mem, view, msg, LXR_SYNTH_BTN_ID);
-    if (ask != 2)
+    if (ask != 2 && ask != 3 && ask != 4)
         return ask || rack_load_msg(mem, view, msg);
     uint16_t cell = *(const uint16_t *)(view + LXR_LOAD_CELL);
     unsigned row = (cell >> 4) & 0xfu, col = cell & 0xfu;
     if (row < 4u && col < 4u) {
         unsigned q = row * 4u + col;
-        if (DYN_LXR_VOICE(mem)[q] == 0u || DYN_LXR_VOICE(mem)[q] == GOAT_MODEL) {
+        uint8_t *app = (uint8_t *)0x24020088u;
+        if (kit_of(mem, q))
+            return 1;                                                                   /* a kit pad cannot become a single Synth directly */
+        if (ask == 3 || ask == 4) {
+            synth_prepare_pad(app, cell, row, col);
+            if (ask == 3) {
+                lxr_set_param_b2(mem, 0, q, P_LXR_VOICE, (int)LOTAR_MODEL);
+                lotar_load(mem, q, lotar_get(0, 0));                                    /* fresh approved D0 defaults */
+                lotar_poll(mem);
+            } else {
+                lxr_set_param_b2(mem, 0, q, P_LXR_VOICE, (int)GOAT_MODEL);
+                goat_load(mem, q, goat_get(0, 0));                                      /* built-in Taarija default */
+                goat_poll(mem);
+            }
+            fw_lxr_set_screen((void *)0x24020088u, 6, 0, 0);
+            return 1;
+        }
+        if (DYN_LXR_VOICE(mem)[q] == 0u || DYN_LXR_VOICE(mem)[q] == GOAT_MODEL || DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL) {
+            synth_prepare_pad(app, cell, row, col);
             uint32_t used = 0u;
             for (unsigned i = 0; i < 16u; i++) {
                 unsigned mv = DYN_LXR_VOICE(mem)[i];
@@ -974,7 +1010,7 @@ int lxr_load_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
                     break;
                 }
             }
-            lxr_set_param_b2(mem, 0, q, P_LXR_VOICE, pick); /* first unused 1..6 + DYN_WANT(LXR|INSERT) */
+            lxr_set_param_b2(mem, 0, q, P_LXR_VOICE, pick); /* first unused 1..6 + DYN_WANT(LXR) */
         }
         fw_lxr_set_screen((void *)0x24020088u, 6, 0, 0); /* open Waveform view directly */
     }
@@ -997,10 +1033,10 @@ int lxr_pad_tile_b2(uint8_t *mem, const void *ref, uint8_t *out)
     uint8_t screen = *(const volatile uint8_t *)(0x24020088u + 0x8ca4u);
     if ((v || kit_of(mem, row * 4u + col)) && screen >= 0x18u && screen <= 0x1du && *(const uint32_t *)(const void *)(out + 0x48) == 0xffffu)
         *(uint32_t *)(void *)(out + 0x48) = 0xfffeu;
-    if (v == 0u || v > GOAT_MODEL)
+    if (v == 0u || v > LOTAR_MODEL)
         return 0;
-    static const char *const tile_names[7] = {
-        "LXR Drum 1", "LXR Drum 2", "LXR Drum 3", "LXR Snare", "LXR Cymbal", "LXR HiHat", "GOAT"
+    static const char *const tile_names[8] = {
+        "LXR Drum 1", "LXR Drum 2", "LXR Drum 3", "LXR Snare", "LXR Cymbal", "LXR HiHat", "GOAT", "Lotar"
     };
     const char *s = sk_is(mem, row * 4u + col) ? "Synth Kit" : tile_names[v - 1u];
     unsigned i = 0;

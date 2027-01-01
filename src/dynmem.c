@@ -25,13 +25,16 @@
 #include "dyn.h"
 #include "macro.h"
 #include "goat.h"
+#include "lotar.h"
 #include "instr.h"
 
 #define FN(a) ((a) | 1u)
 typedef int (*setting_fn)(const void *store, unsigned param);
+typedef void (*set_fn)(void *store, unsigned param, int val);
 typedef uint8_t *(*heap_alloc_fn)(uint32_t bytes);
 typedef void (*heap_free_fn)(void *p);
 #define fw_setting    ((setting_fn)FN(0x08093e9c))
+#define fw_set        ((set_fn)FN(0x08093ecc))
 #define fw_heap_alloc ((heap_alloc_fn)FN(0x08044404))
 #define fw_heap_free  ((heap_free_fn)FN(0x08044470))
 
@@ -60,6 +63,7 @@ typedef void (*heap_free_fn)(void *p);
 #define HOLD_BLOCKS  400u        /* ~2 s after a release before anything is taken again */
 #define BOOT_BLOCKS  6000u       /* ~30 s: a first request later than this is the user's, never skipped */
 #define SCAN_EVERY   8u          /* one pad's settings every 8 blocks: all 16 in ~0.7 s */
+#define IDLE_SCANS   50u         /* ~2.1 s (50 * 8 blocks) unneeded before a LIFO-edge slot is freed */
 #define WAIT_SPINS   20000000u   /* ~50 ms: the most a release waits for the audio task and the GUI task */
 
 static uint32_t irq_off(void)
@@ -74,11 +78,11 @@ static void irq_restore(uint32_t pm)
     __asm volatile("msr primask, %0" : : "r"(pm) : "memory");
 }
 
-static const uint32_t slot_bytes[DYN_SLOTS] = {DYN_STRETCH_BYTES, DYN_PRISM_BYTES, DYN_INSERT_BYTES, DYN_RTA_BYTES, DYN_LXR_BYTES, DYN_GOAT_BYTES};
+static const uint32_t slot_bytes[DYN_SLOTS] = {DYN_STRETCH_BYTES, DYN_PRISM_BYTES, DYN_INSERT_BYTES, DYN_RTA_BYTES, DYN_LXR_BYTES, DYN_PM_BYTES};
 
 static volatile uint32_t *slot_ptr(uint8_t *mem, unsigned slot)
 {
-    return slot == DYN_GOAT ? &DYN_GOAT_PTR(mem) : dyn_slot_ptr(mem, slot);
+    return slot == DYN_PM ? &DYN_PM_PTR(mem) : dyn_slot_ptr(mem, slot);
 }
 
 static volatile struct dyn_state *st(uint8_t *mem)
@@ -131,6 +135,7 @@ int dyn_release(uint8_t *mem)
     if (loading())
         return 1;                    /* the request will be rejected as stacked: change nothing */
     macro_stop(mem);                 /* macro.h: a morph must not write into the project being loaded */
+    fw_set((void *)SETTINGS, P_MFX, 0); /* Option M1: Master FX always starts Off on boot & every project load */
 
     if (s->requests++ == 0 && s->blocks < BOOT_BLOCKS) {   /* the boot's own load: did the last boots die loading? */
         uint32_t mark = LOAD_MARK;
@@ -150,19 +155,27 @@ int dyn_release(uint8_t *mem)
         DYN_LXR_VOICE(mem)[i] = 0;
     goat_forget(mem);
     *(volatile uint32_t *)(mem + DYN_LXR_CFG_OFFSET) = 0;
-    uint32_t held[DYN_SLOTS], any = 0;
+    uint32_t held[DYN_SLOTS], any = 0, pending_free = 0;
     uint32_t pm = irq_off();         /* dyn_poll (GUI task) cannot take a block half way through this */
     s->holdoff = HOLD_BLOCKS;
     s->ask = 0;
+    s->drop = 0;
+    s->pad_needs = 0;
+    s->scan_needs = 0;
+    s->scan = 0;
     s->loading_seen = 0;
     s->want = 0;
     s->unmet = 0;
+    pending_free = s->free_ptr;
+    s->free_ptr = 0;
     for (int i = 0; i < DYN_SLOTS; i++) {
+        s->idle[i] = 0;
         volatile uint32_t *slotp = slot_ptr(mem, (unsigned)i);
         held[i] = *slotp;
         *slotp = 0;                  /* the audio task and the screens see nothing from now on */
         any |= held[i];
     }
+    any |= pending_free;
     irq_restore(pm);
     if (any) {
         /* let the audio task finish the block, and the GUI task the frame (ChopShop writes into stretch's area),
@@ -170,6 +183,11 @@ int dyn_release(uint8_t *mem)
         uint32_t b0 = s->blocks, f0 = s->frames;
         for (uint32_t spin = 0; (s->blocks - b0 < 2u || s->frames - f0 < 2u) && spin < WAIT_SPINS; spin++)
             __asm volatile("nop");
+        if (pending_free) {
+            pm = irq_off();
+            fw_heap_free((void *)pending_free);
+            irq_restore(pm);
+        }
         for (int i = DYN_SLOTS - 1; i >= 0; i--)
             if (held[i]) {
                 pm = irq_off();
@@ -196,22 +214,23 @@ static uint32_t needs(uint8_t *mem, volatile struct dyn_state *s)
         need |= 1u << DYN_PRISM;
     unsigned q = s->scan & 15u;
     const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
-    uint32_t bits = s->pad_needs;
+    uint32_t bits = 0;
     if (q == 0)
-        bits = 0;                    /* a new pass: only what this pass finds */
+        s->scan_needs = 0;           /* a new pass: collect only what this pass finds */
     if (fw_setting(store, P_INS) != 0 || fw_setting(store, P_INS_IN) != 0)
         bits |= 1u << DYN_INSERT;
-    if (fw_setting(store, P_STRETCH) != 0)
+    if (fw_setting(store, P_STRETCH) != 0 || (fw_setting(store, 0x8bu) == 2 && fw_setting(store, 0x14du) != 0))
         bits |= 1u << DYN_STRETCH;
     if (DYN_LXR_VOICE(mem)[q] != 0)
-        bits |= (1u << DYN_LXR) | (1u << DYN_INSERT);
-    if (DYN_LXR_VOICE(mem)[q] == GOAT_MODEL)
-        bits |= 1u << DYN_GOAT;
+        bits |= 1u << DYN_LXR;
+    if (DYN_LXR_VOICE(mem)[q] == GOAT_MODEL || DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL)
+        bits |= 1u << DYN_PM;
+    s->scan_needs |= bits;
     s->scan = (uint8_t)(q + 1u);
     if (q == 15u)
-        s->pad_needs = bits;         /* a whole pass seen: use it */
+        s->pad_needs = s->scan_needs; /* whole pass seen: replace with only what this pass found */
     else
-        s->pad_needs |= bits;        /* mid-pass: only add, never drop */
+        s->pad_needs |= bits;         /* mid-pass: add newly enabled pads at once, drop only at pass end */
     return need | s->pad_needs | s->want;
 }
 
@@ -250,9 +269,25 @@ void dyn_tick(uint8_t *mem)
     if (s->blocks % SCAN_EVERY)
         return;
     uint32_t need = needs(mem, s);
-    uint32_t unmet = 0, ask = 0;
+    uint32_t unmet = 0, ask = 0, drop = 0;
     for (int i = 0; i < DYN_SLOTS; i++) {
-        if (!(need & (1u << i)) || *slot_ptr(mem, (unsigned)i))
+        uint32_t p = *slot_ptr(mem, (unsigned)i);
+        if (p) {
+            if (need & (1u << i)) {
+                s->idle[i] = 0;
+            } else if (s->still >= STILL_BLOCKS) {
+                if (s->idle[i] < 0xffffu)
+                    s->idle[i]++;
+                if (s->idle[i] >= IDLE_SCANS && !s->free_ptr &&
+                    p >= 0xc0000010u && p < 0xc4000000u &&
+                    *(const volatile uint32_t *)(p - 12u) == 0u) {
+                    drop = (uint32_t)i + 1u;
+                }
+            }
+            continue;
+        }
+        s->idle[i] = 0;
+        if (!(need & (1u << i)))
             continue;
         uint32_t lo = POOL_LOW, top = POOL_HIGH, bytes = slot_bytes[i];
         if (s->still < STILL_BLOCKS || top <= lo || top - lo < bytes + 0x20u + DYN_RESERVE) {
@@ -260,11 +295,11 @@ void dyn_tick(uint8_t *mem)
                 unmet |= 1u << i;    /* no room: the effect stays bypassed */
             continue;
         }
-        ask = (uint32_t)i + 1u;      /* the GUI task takes it (dyn_poll); the heap's edge then moves, and still
-                                        starts over: one block a second at most */
-        break;
+        if (!ask)
+            ask = (uint32_t)i + 1u;  /* the GUI task takes it (dyn_poll); one block a second at most */
     }
     s->ask = ask;
+    s->drop = (ask || s->free_ptr) ? 0u : drop;
     s->unmet = unmet;
 }
 
@@ -278,9 +313,36 @@ void dyn_poll(uint8_t *mem)
     s->frames++;
     rack_poll(mem);                                          /* rack.c: Load All, the slots' names */
     goat_poll(mem);                                          /* goat.c: a drum that waited for the block */
+    lotar_poll(mem);                                         /* lotar.c: a lotar patch that waited for the block */
+    if (s->free_ptr && s->blocks - s->free_b0 >= 2u) {
+        uint32_t pm = irq_off();
+        uint32_t fp = s->free_ptr;
+        s->free_ptr = 0;
+        if (fp)
+            fw_heap_free((void *)fp);
+        irq_restore(pm);
+    }
     uint32_t a = s->ask;
-    if (!a || a > DYN_SLOTS)
+    if (!a || a > DYN_SLOTS) {
+        uint32_t d = s->drop;
+        if (!s->free_ptr && d && d <= DYN_SLOTS) {
+            unsigned i = d - 1u;
+            volatile uint32_t *slotp = slot_ptr(mem, i);
+            uint32_t pm = irq_off();
+            uint32_t p = *slotp;
+            if (s->drop == d && !s->holdoff && !loading() &&
+                p >= 0xc0000010u && p < 0xc4000000u &&
+                *(const volatile uint32_t *)(p - 12u) == 0u) {
+                *slotp = 0;
+                s->idle[i] = 0;
+                s->free_ptr = p;
+                s->free_b0 = s->blocks;
+            }
+            s->drop = 0;
+            irq_restore(pm);
+        }
         return;
+    }
     unsigned i = a - 1u;
     volatile uint32_t *slotp = slot_ptr(mem, i);
     uint32_t pm = irq_off();
@@ -292,6 +354,8 @@ void dyn_poll(uint8_t *mem)
             if (i == DYN_LXR)
                 *(volatile uint32_t *)(p + 2u * DYN_LXR_PADS_BYTES) = 0;     /* nor the Synth Kit's voices (synkit.c run_of) */
             *slotp = (uint32_t)p;
+            s->idle[i] = 0;
+            s->want &= ~(1u << i);           /* one-shot ask satisfied; screens re-ask only while needed */
         }
     }
     s->ask = 0;

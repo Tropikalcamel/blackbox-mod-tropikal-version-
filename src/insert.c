@@ -117,8 +117,9 @@ void insert_tick(void)
 {
     meter_tick();
     struct ins_bank *b = bank();
-    if (b && b2_live())
-        insert_tick_b2(b, master_block(), (struct lxr_state *)dyn_block(DYN_LXR));
+    struct lxr_state *lst = (struct lxr_state *)dyn_block(DYN_LXR);
+    if ((b || lst) && b2_live())
+        insert_tick_b2(b, master_block(), lst);
 }
 
 void insert_cmd_hook(const uint8_t *pad, uint8_t *cmd)

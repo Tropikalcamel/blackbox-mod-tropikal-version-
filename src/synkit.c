@@ -83,7 +83,6 @@ void sk_make(uint8_t *mem, unsigned q)
     DYN_LXR_VOICE(mem)[q] = 1u;
     s->pad = (uint8_t)q;
     DYN_WANT(mem, DYN_LXR);
-    DYN_WANT(mem, DYN_INSERT);
     APP_DIRTY = 1;
 }
 
@@ -403,5 +402,4 @@ void sk_load_xml(void *session, uint8_t *mem)
     s->pad = (uint8_t)p;
     sk_follow(mem);
     DYN_WANT(mem, DYN_LXR);
-    DYN_WANT(mem, DYN_INSERT);
 }

@@ -9,6 +9,7 @@
  */
 #include <stdint.h>
 #include "goat.h"
+#include "lotar.h"
 #include "chop.h"
 #include "mix.h"
 #include "dyn.h"
@@ -82,8 +83,12 @@ int chop_set_b2(struct str_bank *b, uint8_t *mem, struct lxr_state *lst, uint8_t
         lxr_set_param_b2(mem, lst, (unsigned)q, (unsigned)id, value);
         return 1;
     }
-    if (id == 0xa0 && value > 1 && q >= 0 && mem && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL)
-        value = 1;                               /* Poly Mode of a GOAT pad: Mono or Poly 2 */
+    if (id == 0xa0 && q >= 0 && mem) {
+        if (DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL)
+            value = 0;                           /* Lotar locked to Mono */
+        else if (value > 1 && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL)
+            value = 1;                           /* Poly Mode of a GOAT pad: Mono or Poly 2 */
+    }
     if (q >= 0 && kit_of(mem, (unsigned)q) && rack_edit(mem, (unsigned)q, (unsigned)id, value))
         return 1;                                /* a rack slot's own setting, never the pad's */
     if (id == P_MODE) {
@@ -114,13 +119,19 @@ int chop_set_b2(struct str_bank *b, uint8_t *mem, struct lxr_state *lst, uint8_t
             fw_set_param(app, ref, P_LAUNCH, 1, extra);
             fw_set_param(app, ref, P_SLICESYNC, 1, extra);
             fw_set_param(app, ref, P_STRETCH, STRETCH_CYCLIC, extra);
+            if (mem)
+                DYN_WANT(mem, DYN_STRETCH);
         }
         return r;
     }
+    if (id == P_STRETCH && value != 0 && mem)
+        DYN_WANT(mem, DYN_STRETCH);
     if (id == P_CHOP_TEMPO) {
         uint8_t *cell = fw_cell(app, ref);
         int r = fw_set_param(app, ref, id, value, extra);
         if (is_chop(cell)) {
+            if (mem)
+                DYN_WANT(mem, DYN_STRETCH);
             int old = fw_setting(cell, P_SEL_BEATS), now = tempo_code(value), chop = fw_setting(cell, P_CHOP);
             fw_set(cell, P_SEL_BEATS, now);
             if (now != old && chop >= 2 && !(b && chop_retempo_b2(b, pad_q(ref), old, now)))
@@ -133,8 +144,11 @@ int chop_set_b2(struct str_bank *b, uint8_t *mem, struct lxr_state *lst, uint8_t
     int r = fw_set_param(app, ref, id, value, extra);
     if (id == P_CHOP || id == P_CHOP_ROLL) {
         uint8_t *cell = fw_cell(app, ref);
-        if (is_chop(cell))
+        if (is_chop(cell)) {
+            if (mem)
+                DYN_WANT(mem, DYN_STRETCH);
             run_type(b, pad_q(ref), fw_setting(cell, P_CHOP));
+        }
     }
     return r;
 }

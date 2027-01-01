@@ -96,13 +96,9 @@ static struct str_bank *bank(void)
 
 void sel_tempo_tick(struct str_bank *b);             /* clipsel.c */
 
-struct str_bank *stretch_bank(void)                  /* clipsel.c, chopmode.c: the screens */
+struct str_bank *stretch_bank(void)                  /* clipsel.c, chopmode.c: the screens (never demands DYN_STRETCH on its own) */
 {
-    struct str_bank *b = bank();
-    uint8_t *m = master_block();
-    if (!b && m)
-        DYN_WANT(m, DYN_STRETCH);                        /* a screen wants it: dynmem.c takes it when it can */
-    return b;
+    return bank();
 }
 
 /* duck_block, once per engine block: one pad's setting per call */

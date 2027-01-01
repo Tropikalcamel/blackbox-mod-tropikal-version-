@@ -16,16 +16,18 @@ e.uc.mem_map(0xC0000000, 0x4000000)            # the SDRAM pool
 e.uc.mem_map(0x38800000, 0x1000)               # backup SRAM
 e.uc.mem_map(0x58024000, 0x1000)               # RCC / PWR
 
-ORIGIN, FIRST, END = 0x56800, 0x56800 + 0x37700, 0x56800 + 0x48d10
+ORIGIN, FIRST, END = 0x56800, 0x56800 + 0x37700, 0x56800 + 0x53410
 STATE, TABLE = 0x56800 + 0x37700, 0x56800 + 0x3E100
-STRETCH, PRISM, INSERT, RTA = range(4)
-SIZES = [0x58000, 0x56800, 0x21800, 0x10000]
+LXR_PTR, LXR_VOICE, PM_PTR = STATE + 0x80, STATE + 0x90, STATE + 0x2C
+STRETCH, PRISM, INSERT, RTA, LXR, PM = range(6)
+SIZES = [0x58000, 0x56800, 0x21800, 0x10000, 0x8400, 0x44000]
+RESERVE = 0x40000
 POOL_LOW, POOL_HIGH, HEAP_HEAD = 0x2400008C, 0x24000088, 0x24002E7C
 LOAD_PATH = 0x2401F508 + 0x390
 PATHBUF = 0x24070000
 BOOT_COUNT, MARK, FAILS = 0x38800FD8 + 8, 0x38800F68, 0x38800F6C
 SETTINGS, APP_PADS = 0x24020088 + 0x8C90, 0x24020088 + 0x1840
-P_MFX, P_INS, P_INS_IN, P_STRETCH = 0x1DB, 0x1B6, 0x1C7, 0x14C
+P_MFX, P_INS, P_INS_IN, P_STRETCH, P_MODE, P_CHOP = 0x1DB, 0x1B6, 0x1C7, 0x14C, 0x8B, 0x14D
 
 failures = 0
 
@@ -46,6 +48,7 @@ def check(label, cond, detail=""):
 
 settings = {}
 e.stub(0x08093E9C, lambda: e.ret(settings.get((e.arg(0), e.arg(1)), 0)))
+e.stub(0x08093ECC, lambda: settings.__setitem__((e.arg(0), e.arg(1)), e.arg(2)))
 requests = []
 e.stub(0x08090B78, lambda: requests.append((e.arg(0), e.arg(1))))
 
@@ -85,13 +88,22 @@ def boot(boots=7):
     e.w32(POOL_HIGH, 0xC4000000)
     e.w32(HEAP_HEAD, 0)
     e.w32(BOOT_COUNT, boots)
+    e.w32(MARK, 0)
+    e.w32(FAILS, 0)
     e.w32(LOAD_PATH, PATHBUF)
     e.uc.mem_write(PATHBUF, bytes(0x100))
+    e.w32(MEM + LXR_PTR, 0)
+    e.uc.mem_write(MEM + LXR_VOICE, bytes(16))
+    e.w32(MEM + PM_PTR, 0)
     settings.clear()
 
 
 def table():
     return [u32(MEM + TABLE + 4 * i) for i in range(4)]
+
+
+def all_slots():
+    return table() + [u32(MEM + LXR_PTR), u32(MEM + PM_PTR)]
 
 
 heap_calls = []                                   # (who, primask) for every heap allocate / free
@@ -132,7 +144,7 @@ def free_bytes():
 boot()
 ticks(600)
 check("nothing set: nothing taken from the heap", table() == [0, 0, 0, 0] and u32(POOL_HIGH) == 0xC4000000, [hex(x) for x in table()])
-check("the permanent block is ~70 KB with the arp and the Mixer's Cue / Out 4 state (was ~986 KB with stretch's area)", END - FIRST == 0x11610, hex(END - FIRST))
+check("the permanent block matches DYN_END (0x53410 - 0x37700 = 0x1bd10)", END - FIRST == 0x1BD10, hex(END - FIRST))
 
 # ---- Master FX = Prism: taken once the heap has been still ~1 s ----
 boot()
@@ -214,12 +226,12 @@ check("... the load done (and the heap still): taken", table()[PRISM] != 0)
 # ---- no room: bypassed, Tools says NoMem ----
 boot()
 settings[(SETTINGS, P_MFX)] = 2
-e.w32(POOL_HIGH, u32(POOL_LOW) + SIZES[PRISM] + 0xFFFFF)   # just under the block + 1 MB
+e.w32(POOL_HIGH, u32(POOL_LOW) + SIZES[PRISM] + RESERVE - 1)   # just under the block + 256 KB
 e.w32(HEAP_HEAD, 0)
 ticks(700)
 e.call("dyn_note", MEM)
 note = r0()
-check("not enough room (block + 1 MB): not taken, the heap untouched", table()[PRISM] == 0 and free_bytes() == SIZES[PRISM] + 0xFFFFF)
+check("not enough room (block + 256 KB): not taken, the heap untouched", table()[PRISM] == 0 and free_bytes() == SIZES[PRISM] + RESERVE - 1)
 check("... and dyn_note says 'M' (Tools: NoMem)", note == ord("M"), note)
 
 # ---- the release before a load ----
@@ -245,12 +257,14 @@ check("the load finished: the mark and the count cleared", u32(MARK) == 0 and u3
 ticks(300)
 check("... nothing taken again for ~2 s after the release", table()[PRISM] == 0)
 ticks(600)
-check("... then taken again (the settings still want them)", table()[PRISM] != 0 and table()[STRETCH] != 0)
+check("... Option M1: Master FX reset to Off on load (PRISM=0), Stretch taken again",
+      settings.get((SETTINGS, P_MFX)) == 0 and table()[PRISM] == 0 and table()[STRETCH] != 0,
+      (settings.get((SETTINGS, P_MFX)), [hex(x) for x in table()]))
 
 requests.clear()
 loading(True)
 release()
-check("a request while a load runs (stock rejects it as stacked): passed on, nothing handed back", requests and table()[PRISM] != 0)
+check("a request while a load runs (stock rejects it as stacked): passed on, nothing handed back", requests and table()[STRETCH] != 0)
 loading(False)
 
 # ---- the safety net ----
@@ -276,6 +290,61 @@ ticks(6001)                                       # past ~30 s: this request is 
 requests.clear()
 release()
 check("a request later than ~30 s after boot (the user picked a project) is never skipped", requests == [(0x2401F508, PATHBUF)], requests)
+
+# ---- regression 1: stretch_bank() no longer grabs DYN_STRETCH (352 KB) unconditionally ----
+boot()
+e.call("stretch_bank")
+ticks(600)
+check("regression: stretch_bank() on empty/Synth pad does NOT request DYN_STRETCH",
+      all_slots()[STRETCH] == 0 and u32(MEM + STATE + 8) == 0, (hex(all_slots()[STRETCH]), hex(u32(MEM + STATE + 8))))
+
+# ---- regression 2: realistic 1,900 KB hardware pool fits ALL 6 slots simultaneously (zero NoMem) ----
+boot()
+e.w32(POOL_HIGH, u32(POOL_LOW) + 1900 * 1024)
+settings[(SETTINGS, P_MFX)] = 2                               # Prism 346 KB
+settings[(APP_PADS + 0, P_STRETCH)] = 1                       # Stretch 352 KB
+settings[(APP_PADS + 0x30, P_INS)] = 1                        # Insert 134 KB
+e.uc.mem_write(MEM + LXR_VOICE, bytes([1, 7, 8]) + bytes(13)) # LXR 33 KB + shared PM (GOAT+Lotar) 272 KB
+e.w32(MEM + STATE, 0x314E5944)
+e.w32(MEM + STATE + 8, 1 << RTA)                              # RTA 64 KB
+ticks(2400)
+e.call("dyn_note", MEM)
+note_all = r0()
+check("regression: realistic 1900 KB pool fits Prism+Stretch+Insert+RTA+LXR+PM with zero NoMem",
+      all(all_slots()) and note_all == 0 and u32(MEM + STATE + 0x0C) == 0,
+      ([hex(x) for x in all_slots()], note_all, hex(u32(MEM + STATE + 0x0C)), free_bytes() // 1024))
+
+# ---- regression 3: Synth (LXR+GOAT+Lotar) does NOT allocate DYN_INSERT when no Insert FX is active ----
+boot()
+e.uc.mem_write(MEM + LXR_VOICE, bytes([1, 7, 8]) + bytes(13))
+ticks(900)
+s3 = all_slots()
+check("regression: LXR+GOAT+Lotar allocate DYN_LXR + DYN_PM only (DYN_INSERT=0, DYN_STRETCH=0)",
+      s3[STRETCH] == 0 and s3[INSERT] == 0 and s3[LXR] != 0 and s3[PM] != 0,
+      [hex(x) for x in s3])
+
+# ---- regression 4: dyn_release clears pad_needs and scan (no stale bleed across project loads) ----
+boot()
+settings[(SETTINGS, P_MFX)] = 2
+settings[(APP_PADS + 0, P_STRETCH)] = 1
+ticks(200)
+release()
+check("regression: dyn_release clears pad_needs and scan",
+      u32(MEM + STATE + 0x20) == 0 and (u32(MEM + STATE + 0x1C) >> 24) == 0,
+      (hex(u32(MEM + STATE + 0x20)), hex(u32(MEM + STATE + 0x1C))))
+
+# ---- regression 5: LIFO-edge auto-free returns unneeded slot to POOL_HIGH ----
+boot()
+e.uc.mem_write(MEM + LXR_VOICE, bytes([7]) + bytes(15))
+ticks(900)
+held_pm = all_slots()[PM]
+hi_held = u32(POOL_HIGH)
+check("(set up: DYN_PM held at LIFO edge)", held_pm != 0 and u32(held_pm - 12) == 0, hex(held_pm))
+e.uc.mem_write(MEM + LXR_VOICE, bytes(16))                    # pad cleared: DYN_PM no longer needed
+ticks(1200)
+check("regression: unneeded LIFO-edge slot is auto-freed and POOL_HIGH moves back up",
+      all_slots()[PM] == 0 and u32(POOL_HIGH) > hi_held,
+      (hex(all_slots()[PM]), hex(hi_held), hex(u32(POOL_HIGH))))
 
 print(f"\n{failures} failure(s)")
 sys.exit(1 if failures else 0)

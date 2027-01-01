@@ -359,7 +359,9 @@ void ins_render(struct ins_state *s, const struct ins_set *p, float *l, float *r
 #include "macro.h"
 #include "lxr_engine.h"
 #include "goat.h"
+#include "lotar.h"
 #include "synkit.h"
+#include "instr.h"
 void filt_lxr_block(uint8_t *obj, float *l, float *r, int n, const uint8_t *pad, const void *store, uint8_t *mem, int typed);
 
 #define FN(addr) ((addr) | 1u)
@@ -446,21 +448,26 @@ static void b2_lxr_mod(struct ins_set *p, const void *store, uint8_t *mb, unsign
 
 void insert_tick_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst)
 {
-    unsigned q = b->scan++ & 15u;
+    unsigned q = b ? (b->scan++ & 15u)
+                   : (mb ? (((volatile struct dyn_state *)(mb + DYN_STATE_OFFSET))->lxr_scan++ & 15u) : 0u);
     const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
+    int muted = APP_MUTED(q);
+    if (lst && mb)
+        lxr_sync_pad_b2(mb, lst, q, store, muted);
+    if (mb && (muted || DYN_LXR_VOICE(mb)[q] != GOAT_MODEL))
+        goat_quiet(goat_of(mb), q);                     /* nothing renders it now: its hits must not wait and come back later */
+    if (mb && (muted || DYN_LXR_VOICE(mb)[q] != LOTAR_MODEL))
+        lotar_quiet(lotar_of(mb), q);
+    if (!b)
+        return;
     struct ins_set *p = &b->set[q];
     unsigned type = (unsigned)fw_setting(store, P_INS);
     if (type >= INS_TYPES)
         type = INS_OFF;
     unsigned in = (unsigned)fw_setting(store, P_INS_IN);
-    int muted = APP_MUTED(q);
     if (in >= IN_SOURCES || muted)
         in = IN_OFF;
     p->input = (uint8_t)in;
-    if (lst && mb)
-        lxr_sync_pad_b2(mb, lst, q, store, muted);
-    if (mb && (muted || DYN_LXR_VOICE(mb)[q] != GOAT_MODEL))
-        goat_quiet(goat_of(mb), q);                     /* nothing renders it now: its hits must not wait and come back later */
     if (type == INS_OFF) {
         p->type = INS_OFF;
         b->st[q].type = INS_OFF;
@@ -547,7 +554,7 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
     if (q >= 16u)
         return;
     unsigned voice = DYN_LXR_VOICE(mb)[q];
-    if (voice == 0u || voice > GOAT_MODEL)
+    if (voice == 0u || voice > LOTAR_MODEL)
         return;
     struct env2_state *e2 = (struct env2_state *)(mb + ENV2_OFFSET);
     if (sk_is(mb, q)) {
@@ -565,6 +572,10 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
         return;
     }
     if (is_off) {
+        if (voice == LOTAR_MODEL) {
+            unsigned off_note = (op == 0x03u || op == 0x06u) ? *(const uint32_t *)(cmd + 0x0c) : 0u;
+            lotar_note_off(lotar_of(mb), q, off_note);
+        }
         if (e2->magic == ENV2_MAGIC)
             env2_voice_release_b2(e2, q, 0);
         cmd[0] = 0u;
@@ -588,6 +599,12 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
         lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);     /* first: this hit's VEL and KEY */
         env2_mod_list_b2(mb, store, q, goat_mod_ids, GM_COUNT, mod);
         goat_note(goat_of(mb), q, note, vel, 1 + (fw_setting(store, 0xa0u) > 0), mod);
+    } else if (voice == LOTAR_MODEL) {
+        float mod[LM_COUNT];
+        IN(mb)->lotar_hits++;
+        lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);
+        env2_mod_list_b2(mb, store, q, lotar_mod_ids, LM_COUNT, mod);
+        lotar_note(lotar_of(mb), q, note, vel, 1, mod);
     } else {
         lxr_trigger(lst, q, voice, (uint8_t)note, (uint8_t)vel);
         lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);
@@ -605,21 +622,21 @@ void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, u
     unsigned q = b2_pad_index(pad);
     if (mb)
         macro_fx_apply_b2(mb, pad, q, cls);
-    if (!b || !buf)
+    if (!buf)
         return;
-    const struct ins_set *p = &b->set[q];
+    const struct ins_set *p = b ? &b->set[q] : 0;
     const struct lxr_head *h = (const struct lxr_head *)lst;
     int lxr_on = h && h->magic == LXR_MAGIC && ((h->active_mask >> q) & 1u);
-    if (p->type == INS_OFF && p->input == IN_OFF && !lxr_on)
+    if ((!p || (p->type == INS_OFF && p->input == IN_OFF)) && !lxr_on)
         return;
     float *li = 0, *ri = 0;
     int ni = fw_buf_frames(buf);
     fw_buf_chans(buf, &li, &ri);
-    if (p->input != IN_OFF && li && ni > 0)
+    if (p && p->input != IN_OFF && li && ni > 0)
         b2_add_input(p, li, ri, ni);
     if (lxr_on && li && ni > 0 && mb) {
         unsigned v = DYN_LXR_VOICE(mb)[q];
-        if (v >= 1u && v <= GOAT_MODEL) {
+        if (v >= 1u && v <= LOTAR_MODEL) {
             const void *store = (const void *)(APP_PADS + (q >> 2) * 0xf0u + (q & 3u) * 0x30u);
             lxr_block_update_b2(mb, lst, q, pad, store, (uint32_t)ni);
             if (sk_is(mb, q)) {
@@ -631,6 +648,19 @@ void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, u
                 env2_mod_list_b2(mb, store, q, goat_mod_ids, GM_LIVE, mod);
                 goat_render(goat_of(mb), q, lxr_gain_b2(lst, q), li, ri, ni, mod);
                 filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb, 0);    /* the pad's own filter */
+            } else if (v == LOTAR_MODEL) {
+                lxr_sync_pad_b2(mb, lst, q, store, 0);
+                float mod[LM_LIVE];
+                env2_mod_list_b2(mb, store, q, lotar_mod_ids, LM_LIVE, mod);
+                lotar_render(lotar_of(mb), q, lxr_gain_b2(lst, q), li, ri, ni, mod);
+                float pk = 0.0f;
+                for (int i = 0; i < ni; i++) {
+                    float a = li[i] < 0.0f ? -li[i] : li[i];
+                    if (a > pk) pk = a;
+                }
+                if (pk > 0.0001f)
+                    IN(mb)->lotar_peak = (uint16_t)(pk * 100.0f);
+                filt_lxr_block(lxr_filt_obj_b2(lst, q), li, ri, ni, pad, store, mb, 0);    /* the pad's own filter */
             } else {
                 lxr_sync_pad_b2(mb, lst, q, store, 0);
                 lxr_render_voice(lst, q, v, li, ri, ni);
@@ -639,7 +669,7 @@ void insert_process_b2(struct ins_bank *b, uint8_t *mb, struct lxr_state *lst, u
             }
         }
     }
-    if (p->type == INS_OFF)
+    if (!p || p->type == INS_OFF)
         return;
     struct ins_state *s = &b->st[q];
     if (s->type != p->type || s->model != p->model) {

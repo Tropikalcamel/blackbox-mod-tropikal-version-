@@ -4,6 +4,7 @@
  * LXR 1j2: this line only, for a new bank 2 id (1j's payload was not taken by the unit, 2026-12-30).
  */
 #include "instr.h"
+#include "lotar.h"
 #include "rack.h"
 #include "synkit.h"
 #include "env2.h"
@@ -150,8 +151,8 @@ static const char *after(const char *line, const char *key)     /* what follows 
 
 static const char *lxr_model(unsigned v)
 {
-    static const char *const t[7] = { "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat", "GOAT" };
-    return t[(v - 1u) % 7u];
+    static const char *const t[8] = { "Drum 1", "Drum 2", "Drum 3", "Snare", "Cymbal", "HiHat", "GOAT", "Lotar" };
+    return t[(v - 1u) % 8u];
 }
 
 void in_name(uint8_t *mem, char *out, unsigned size)
@@ -331,7 +332,7 @@ unsigned in_write(uint8_t *mem, char *to, unsigned size)
             break;
         }
         case W_LXR:
-            if (voice && i <= (voice == GOAT_MODEL ? 0u : P_LXR_COUNT)) {
+            if (voice && i <= ((voice == GOAT_MODEL || voice == LOTAR_MODEL) ? 0u : P_LXR_COUNT)) {
                 unsigned id = i ? lxr_ids[i - 1u] : P_LXR_VOICE;
                 int v = !i ? (int)voice : synth ? SK(mem)->slot[s->slot & 7u].k[i - 1u] : lxr_get_param_b2(mem, lxr_of(mem), s->q, id);
                 return add_set(to, size, fw_id_name(id), v);
@@ -340,7 +341,8 @@ unsigned in_write(uint8_t *mem, char *to, unsigned size)
             s->at = 0;
             break;
         case W_GOAT:
-            n = !slot && voice == GOAT_MODEL ? goat_text(drum_of(mem, s), i, to, size) : 0u;
+            n = !slot && voice == GOAT_MODEL ? goat_text(drum_of(mem, s), i, to, size)
+              : !slot && voice == LOTAR_MODEL ? lotar_text(lotar_patch_of(mem, s->q), i, to, size) : 0u;
             if (n)
                 return n;
             s->phase = slot ? W_CHOKE : W_ROWS;
@@ -441,7 +443,9 @@ void in_read(uint8_t *mem, const char *line)
         if (s->row >= 0) {
             fw_set(COPY_ROW((unsigned)s->row), id, v);  /* stock's own 0xd1 is in there, under the name of an LXR knob */
         } else if (id == P_LXR_VOICE) {
-            s->voice = (uint8_t)limit(v, 0, (int)GOAT_MODEL);
+            s->voice = (uint8_t)limit(v, 0, (int)LOTAR_MODEL);
+            if (s->voice == LOTAR_MODEL)
+                lotar_default(lotar_reader(mem));
         } else if (k >= 0) {
             s->k[k] = (int16_t)limit(v, lxr_min[k], lxr_max[k]);
         } else {
@@ -474,6 +478,8 @@ void in_read(uint8_t *mem, const char *line)
             fw_slice_add(COPY + SLICES, v);
     } else if ((p = after(line, "goat")) != 0) {
         goat_line(goat_reader(mem), p);
+    } else if ((p = after(line, "lotar")) != 0) {
+        lotar_line(lotar_reader(mem), p);
     } else if ((p = after(line, "choke")) != 0) {
         if (number(&p, &v))
             s->choke = (uint8_t)limit(v, 0, RACK_CHOKES);
@@ -496,8 +502,8 @@ const char *in_wrong(uint8_t *mem)
     if (s->slot == IN_PAD)
         return kit_of(mem, s->q) ? "This pad is a kit" : 0;
     int kind = kit_of(mem, s->q);
-    if (kind && s->voice == GOAT_MODEL)
-        return "GOAT needs its own pad";
+    if (kind && (s->voice == GOAT_MODEL || s->voice == LOTAR_MODEL))
+        return "PM synth needs its own pad";
     if (kind == KIT_SYNTH && !s->voice)
         return "Not an LXR sound";
     if (kind == KIT_SAMPLE && (s->voice || multi()))
@@ -555,6 +561,9 @@ void in_apply_pad(uint8_t *mem)
     if (s->voice == GOAT_MODEL) {
         goat_load(mem, q, goat_reader(mem));
         goat_poll(mem);
+    } else if (s->voice == LOTAR_MODEL) {
+        lotar_load(mem, q, lotar_reader(mem));
+        lotar_poll(mem);
     }
     fw_send_sets(APP, q >> 2, q & 3u);
     fw_send_mods(APP, &f);

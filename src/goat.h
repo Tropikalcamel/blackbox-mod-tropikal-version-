@@ -106,17 +106,8 @@ struct goat_file {
     uint32_t state;
 };
 
-struct goat_bank {
-    uint32_t magic, rng, seed, age;
-    struct goat_pad pad[16];
-    float fade[16][GOAT_FADE];
-    uint32_t fading;                 /* bit per pad: fade[] holds the end of a hit that was cut */
-    struct goat_voice v[GOAT_VOICES];
-    volatile uint8_t pick[16][GOAT_STROKES];     /* each stroke's file + 1, 0 = none or not ready */
-    struct goat_file file[GOAT_FILES];
-    struct { volatile float xln, xst, xsp, e; } sum[16][GOAT_STROKES];     /* each pulse's energy as its stroke plays it: the GUI task works it out */
-    int16_t pcm[GOAT_PCM];
-};
+struct pm_bank;
+#define goat_bank pm_bank
 
 /* The mod matrix' targets (Roi, 2026-12-31: a short list, most sources are LFOs). The first four move a hit while it sounds, the others
  * are read when it begins. In a pad's slots each has the number of an LXR knob, so the project and instrument files know its name;

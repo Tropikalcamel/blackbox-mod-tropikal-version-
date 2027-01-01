@@ -127,7 +127,7 @@ for n_, xc, known in (("Taarija", 0, 0), ("Taarija", 2, 0), ("Sample drum", 3, 0
 check("no hit costs more than 125,000 instructions; 30,000 with a plain pulse or a sample that was measured before", not over, over)
 
 # ---- 2. a pad ----
-uc.mem_write(GB, b"\xa5" * 0x3F000)                          # a new block holds rubbish, but for its first word
+uc.mem_write(GB, b"\xa5" * 0x44000)                          # a new block holds rubbish, but for its first word
 e.w32(GB, 0)
 GP = STATE + 0x2C                                           # dyn_state.goat
 uc.mem_write(STATE + 0x90, b"\x07" + bytes(15))              # pad 1 is GOAT
@@ -163,13 +163,13 @@ check("the pad plays (Taarija, no file loaded)", max(map(abs, x)) > .05, max(map
 PADSZ = PSZ + 4 + 4 + 1 + 7 + 16 + 16
 FADES = GB + 16 + 16 * PADSZ
 VB = FADES + 16 * 64 * 4 + 4
-VSZ = (0x3F000 - 0)                                          # found below: the only live voice is the last of the pool
-for sz in range(25000, 27000, 4):
+VSZ = 0x44000                                                # found below: the only live voice is the last of the pool
+for sz in range(25000, 34000, 4):
     if [struct.unpack("<i", uc.mem_read(VB + i * sz + ON, 4))[0] for i in range(NV)].count(1) == 1 and e.r32(VB + 3 * sz + ON) == 1 \
-            and e.r32(VB + 3 * sz + POS) == 512 and VB + 4 * sz <= GB + 0x3F000:
+            and e.r32(VB + 3 * sz + POS) == 512 and VB + 4 * sz <= GB + 0x44000:
         VSZ = sz
         break
-check("(the pool's layout)", VSZ < 27000, VSZ)
+check("(the pool's layout)", VSZ < 34000, VSZ)
 check("... with the built-in Taarija", bytes(uc.mem_read(GB + 16, PSZ)) == patch(P["Taarija"]))
 
 

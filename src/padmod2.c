@@ -9,6 +9,7 @@
 #include "dyn.h"
 
 int goat_sel(uint8_t *mem, const uint8_t *view, unsigned pid, unsigned *target);    /* env2_ui.c */
+int lotar_sel(uint8_t *mem, const uint8_t *view, unsigned pid, unsigned *target);   /* env2_ui.c */
 
 #define FN(a) ((a) | 1u)
 
@@ -101,7 +102,7 @@ static unsigned target_of(uint8_t *mem, uint8_t *view)
 {
     static const uint16_t ours[] = {0x164u, 0x165u, 0x168u, 0x1aau, 0x1aeu, 0x1bau, 0x1beu, 0x13cu, 0x178u, 0x17bu, 0x19au};
     unsigned sel = fw_sel_param(view), own;
-    if (goat_sel(mem, view, sel, &own))
+    if (goat_sel(mem, view, sel, &own) || lotar_sel(mem, view, sel, &own))
         return own;
     for (unsigned i = 0; i < sizeof ours / sizeof ours[0]; i++)
         if (sel == ours[i])

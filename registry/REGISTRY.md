@@ -85,6 +85,7 @@ Heap, not permanent: LXR takes one more 16 KB block (DYN_LXR) while a pad uses L
 GOAT 1c (2026-12-31, PC build): no new setting ids. In the modulation slots of a GOAT pad eight LXR numbers mean the drum's knobs: 0xd1 TUNE, 0x178 FM, 0x19a MIX FOLD, 0xee SUB, 0x188 DECAY, 0x186 PITCH ENV, 0x13c POSITION, 0x194 HARD (goat.h goat_mod_ids). Widget ids on the pad screen: 0x7f5 pulse button, 0x7f6 Pitch page.
 
 GOAT 1a2 (2026-12-30): one more heap block, 115,712 B (DYN_GOAT), while a pad's model is GOAT. No new setting ids: model 7 of `lxrvoice`, stock's 0xa0 `polymode`. No new hooks.
+LOTAR 1a (2026-12-31): model 8 of `lxrvoice` (`LOTAR_MODEL`), stock's 0xa0 `polymode` (Mono/Poly 2), 8 reused LXR knob ids (`lotar_mod_ids`). Heap block `DYN_LOTAR` (147,456 B, pointer at `0x37730` in `dyn_state` spare tail) only while a pad uses Lotar. Shares `GOAT_KEEP_OFFSET` (`0x4fc10..0x53410`) per-pad union (0 B `DYN_END` growth, 0 B Bank 1, 0 new ids, 0 new hooks). Widget id `0x7f7` (7th Lotar sub-page button in `in_state` spare tail).
 Pad store: LXR uses 109 of 112 entries, so three are left for new pad settings after a merge.
 
 ## 3. Bank 1 and bank 2 (PC build, GCC 15.2.1)

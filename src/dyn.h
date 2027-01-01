@@ -61,23 +61,25 @@
    0x4a810 = DYN_END (tune.h moved from here to 0x48110) */
 
 /* the table's slots, and what each one holds */
-enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_LXR, DYN_GOAT, DYN_SLOTS };
+enum { DYN_STRETCH, DYN_PRISM, DYN_INSERT, DYN_RTA, DYN_LXR, DYN_PM, DYN_SLOTS };
+#define DYN_GOAT          DYN_PM                   /* shared physical-modelling pool (pm.h) */
+#define DYN_LOTAR         DYN_PM
 #define DYN_PRISM_BYTES   0x56800u                 /* prism.c (Tape borrows it) */
 #define DYN_INSERT_BYTES  0x21800u                 /* insert.c's struct ins_bank */
 #define DYN_RTA_BYTES     0x10000u                 /* rta.h */
 #define DYN_STRETCH_BYTES 0x58000u                 /* stretch.c's STR_BYTES (it asserts) */
 #define DYN_LXR_PADS_BYTES 0x4000u                 /* lxr_engine.c's struct lxr_state (16 KB, 16 per-pad voices) */
 #define DYN_LXR_BYTES     0x8400u                  /* and a second one for the Synth Kit's eight voices, + its struct sk_run */
-#define DYN_GOAT_BYTES    0x3f000u                 /* goat.h's struct goat_bank */
+#define DYN_PM_BYTES      0x44000u                 /* pm.h's shared struct pm_bank (272 KB: GOAT + Lotar + future PM engines) */
 
-/* bank 1 uses it too, and has no room: slot DYN_GOAT's word is DYN_GOAT_PTR, not here */
+/* bank 1 uses it too, and has no room: slot DYN_PM's word is DYN_PM_PTR, not here */
 static inline volatile uint32_t *dyn_slot_ptr(uint8_t *mem, unsigned slot)
 {
     return slot == DYN_LXR ? (volatile uint32_t *)(mem + DYN_LXR_PTR_OFFSET)
                            : &((volatile uint32_t *)(mem + DYN_TABLE_OFFSET))[slot];
 }
 
-#define DYN_RESERVE   0x100000u                    /* never take a block that would leave less than 1 MB free */
+#define DYN_RESERVE   0x40000u                     /* 256 KB headroom (dyn_release frees all slots before every preset load) */
 
 /* Asks from screen code (set in the table's neighbour, dyn_state.want): the stretch area and the analyser are wanted
    while their screens are up, not by a setting the audio task can read. */
@@ -98,10 +100,18 @@ struct dyn_state {
     uint32_t pad_needs;           /* bit per slot, from the last full pad scan */
     volatile uint32_t ask;        /* slot + 1: the audio task asks the GUI task to take that block (0 = nothing) */
     volatile uint32_t frames;     /* GUI frames run (dyn_poll) */
-    volatile uint32_t goat;       /* address of the GOAT block, 0 = none */
+    volatile uint32_t pm;         /* +0x2c: address of the shared PM block (DYN_PM), 0 = none */
+    volatile uint32_t drop;       /* +0x30: slot + 1 to free on LIFO edge in dyn_poll (0 = none) */
+    uint32_t free_ptr;            /* +0x34: detached LIFO-edge block waiting 2 audio blocks before fw_heap_free */
+    uint32_t free_b0;             /* +0x38: blocks count when free_ptr was detached */
+    uint16_t idle[DYN_SLOTS];     /* +0x3c: scans each held slot has been unneeded */
+    uint32_t scan_needs;          /* +0x48: accumulator for current 16-pad scan pass */
+    volatile uint8_t lxr_scan;    /* +0x4c: pad scan cursor for insert_tick_b2 when DYN_INSERT is absent */
 };
 _Static_assert(sizeof(struct dyn_state) <= 0x80u, "dyn_state reaches the LXR's words in its tail");
-#define DYN_GOAT_PTR(mem) (((volatile struct dyn_state *)((mem) + DYN_STATE_OFFSET))->goat)
+#define DYN_PM_PTR(mem)    (((volatile struct dyn_state *)((mem) + DYN_STATE_OFFSET))->pm)
+#define DYN_GOAT_PTR(mem)  DYN_PM_PTR(mem)
+#define DYN_LOTAR_PTR(mem) DYN_PM_PTR(mem)
 #define DYN_MAGIC 0x314e5944u     /* "DYN1" */
 
 /* bank 2 (dynmem.c); bank 1 calls them only when b2_live() */

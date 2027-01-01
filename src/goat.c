@@ -8,10 +8,11 @@
  * the white key to its left; the same in every octave. The pad itself (note 60) is stroke 1.
  * Nothing here calls the cave.
  */
-#include "goat.h"
+#include "pm.h"
 #include "dyn.h"
 #include "lxr_engine.h"
 #include "goat_math.h"
+#include "instr.h"
 
 #pragma GCC optimize("no-tree-loop-distribute-patterns")
 
@@ -31,7 +32,6 @@ static const struct range g_rng[] = {             /* the emulator's faders, in t
     {"xln", .002f, GOAT_PULSE_S}, {"xst", 0, 1}, {"xsp", -24, 24}
 };
 _Static_assert(sizeof g_rng / sizeof g_rng[0] == FIELDS, "one range per number, in the structs' order");
-_Static_assert(sizeof(struct goat_bank) <= DYN_GOAT_BYTES, "goat_bank exceeds its block");
 
 static const float g_def[GOAT_PN] = {
 #include "goat_def.inc"
@@ -47,12 +47,7 @@ void goat_default(struct goat_patch *p)
 
 struct goat_bank *goat_of(uint8_t *mem)
 {
-    if (!mem)
-        return 0;
-    uint32_t p = DYN_GOAT_PTR(mem);
-    if (p < 0xc0000000u || p >= 0xc4000000u)
-        return 0;
-    return (struct goat_bank *)p;
+    return pm_of(mem);
 }
 
 /* a new block holds whatever was there: its owners start it, the GUI task when it hands over a drum and the audio task at the
@@ -67,27 +62,6 @@ static uint32_t irq_off(void)
 static void irq_restore(uint32_t pm)
 {
     __asm volatile("msr primask, %0" : : "r"(pm) : "memory");
-}
-
-static void start(struct goat_bank *b)
-{
-    uint32_t pm = irq_off();
-    if (b->magic != GOAT_MAGIC) {
-        for (unsigned q = 0; q < 16u; q++)
-            b->pad[q].set = 0;
-        for (unsigned i = 0; i < GOAT_VOICES; i++)
-            b->v[i].on = 0;
-        for (unsigned i = 0; i < GOAT_FILES; i++)
-            b->file[i].state = GF_FREE;
-        for (unsigned i = 0; i < 16u * GOAT_STROKES; i++)
-            b->pick[i / GOAT_STROKES][i % GOAT_STROKES] = 0, b->sum[i / GOAT_STROKES][i % GOAT_STROKES].e = 0.0f;
-        b->rng = 0x2545f491u;
-        b->seed = 1u;
-        b->age = 0;
-        b->fading = 0;
-        b->magic = GOAT_MAGIC;
-    }
-    irq_restore(pm);
 }
 
 static uint32_t rnd(struct goat_bank *b)
@@ -117,10 +91,11 @@ static void fresh(struct goat_bank *b, struct goat_pad *a)
 
 static struct goat_pad *pad_of(struct goat_bank *b, unsigned q)
 {
-    struct goat_pad *a = &b->pad[q];
-    if (a->set != GOAT_MAGIC) {
+    struct goat_pad *a = &b->pad[q].g;
+    if (b->pad_kind[q] != GOAT_MODEL || a->set != GOAT_MAGIC) {
         goat_default(&a->p);
         fresh(b, a);
+        b->pad_kind[q] = GOAT_MODEL;
     }
     return a;
 }
@@ -130,13 +105,14 @@ int goat_give(uint8_t *mem, unsigned q, const struct goat_patch *p)
     struct goat_bank *b = goat_of(mem);
     if (!b || q >= 16u)
         return 0;
-    if (b->magic != GOAT_MAGIC)
-        start(b);
+    if (b->magic != PM_MAGIC)
+        pm_start(b);
     uint32_t pm = irq_off();                            /* 464 bytes: no hit may read half a drum */
-    struct goat_pad *a = &b->pad[q];
+    struct goat_pad *a = &b->pad[q].g;
     for (unsigned i = 0; i < GOAT_PN; i++)
         ((float *)&a->p)[i] = ((const float *)p)[i];
     fresh(b, a);
+    b->pad_kind[q] = GOAT_MODEL;
     irq_restore(pm);
     return 1;
 }
@@ -144,9 +120,9 @@ int goat_give(uint8_t *mem, unsigned q, const struct goat_patch *p)
 const struct goat_patch *goat_get(uint8_t *mem, unsigned q)
 {
     struct goat_bank *b = goat_of(mem);
-    if (!b || q >= 16u || b->magic != GOAT_MAGIC || b->pad[q].set != GOAT_MAGIC)
+    if (!b || q >= 16u || b->magic != PM_MAGIC || b->pad_kind[q] != GOAT_MODEL || b->pad[q].g.set != GOAT_MAGIC)
         return (const struct goat_patch *)g_def;
-    return &b->pad[q].p;
+    return &b->pad[q].g.p;
 }
 
 /* ---- as loaded ---- */
@@ -174,6 +150,7 @@ void goat_forget(uint8_t *mem)
     struct goat_keep *k = keep_of(mem);
     k->wait = 0;
     k->known = 0;
+    in_get(mem)->lotar_known = 0;
 }
 
 void goat_load(uint8_t *mem, unsigned q, const struct goat_patch *p)
@@ -185,6 +162,7 @@ void goat_load(uint8_t *mem, unsigned q, const struct goat_patch *p)
     for (unsigned i = 0; i < GOAT_PN && p != &k->p[q]; i++)
         ((volatile float *)&k->p[q])[i] = ((const float *)p)[i];
     k->known |= 1u << q;
+    in_get(mem)->lotar_known &= (uint16_t)~(1u << q);
     __asm volatile("dmb" ::: "memory");
     wait_for(k, 1u << q, 1);
 }
@@ -207,7 +185,8 @@ void goat_poll(uint8_t *mem)
 {
     struct goat_keep *k = keep_of(mem);
     for (unsigned q = 0; k->wait && q < 16u; q++)
-        if ((k->wait >> q & 1u) && (DYN_LXR_VOICE(mem)[q] != GOAT_MODEL || goat_give(mem, q, &k->p[q])))
+        if ((k->wait >> q & 1u) && DYN_LXR_VOICE(mem)[q] != 8u &&
+            (DYN_LXR_VOICE(mem)[q] != GOAT_MODEL || !(k->known >> q & 1u) || goat_give(mem, q, &k->p[q])))
             wait_for(k, 1u << q, 0);
     goat_pulse_poll(mem);
 }
@@ -215,7 +194,7 @@ void goat_poll(uint8_t *mem)
 const struct goat_patch *goat_drum_of(uint8_t *mem, unsigned q)
 {
     struct goat_keep *k = keep_of(mem);
-    return q < 16u && (k->wait >> q & 1u) ? &k->p[q] : goat_get(mem, q);
+    return q < 16u && (k->wait >> q & 1u) && (k->known >> q & 1u) && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL ? &k->p[q] : goat_get(mem, q);
 }
 
 /* ---- hits, audio task ---- */
@@ -240,53 +219,13 @@ static void path(struct goat_bank *b, struct goat_pad *a)
     }
 }
 
-/* the end of a hit that has to stop, faded into its pad's fade buffer */
-static void cut(struct goat_bank *b, struct goat_voice *v)
-{
-    unsigned q = v->pad & 15u;
-    float t[GOAT_FADE], *f = b->fade[q];
-    if (!v->on)
-        return;
-    goat_run(v, t, GOAT_FADE);
-    int more = (b->fading >> q) & 1u;
-    for (int i = 0; i < GOAT_FADE; i++) {
-        float x = t[i] * v->level * (1.0f - ((float)i + .5f) * (1.0f / GOAT_FADE));
-        f[i] = more ? f[i] + x : x;
-    }
-    b->fading |= 1u << q;
-    v->on = 0;
-}
-
-static struct goat_voice *take(struct goat_bank *b, unsigned q, int voices)
-{
-    struct goat_voice *free = 0, *mine = 0, *old = 0;
-    int n = 0;
-    for (unsigned i = 0; i < GOAT_VOICES; i++) {
-        struct goat_voice *v = &b->v[i];
-        if (!v->on) {
-            free = v;
-            continue;
-        }
-        if (!old || (int32_t)(v->age - old->age) < 0)
-            old = v;
-        if (v->pad == q) {
-            n++;
-            if (!mine || (int32_t)(v->age - mine->age) < 0)
-                mine = v;
-        }
-    }
-    struct goat_voice *v = n >= voices ? mine : free ? free : old;
-    cut(b, v);
-    return v;
-}
-
 void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int voices, const float *mod)
 {
     static const uint8_t white[12] = {0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6};
     if (!b || q >= 16u)
         return;
-    if (b->magic != GOAT_MAGIC)
-        start(b);
+    if (b->magic != PM_MAGIC)
+        pm_start(b);
     struct goat_pad *a = pad_of(b, q);
     unsigned pc = note % 12u, w = white[pc], k = w;
     int ghost = (0x54au >> pc) & 1u;                    /* C# D# F# G# A# */
@@ -320,7 +259,7 @@ void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int
     }
     s.pos = g_lim(s.pos + (rnd1(b) - .5f) * .03f, .02f, .96f);
     s.mute = g_lim(s.mute + drift(b, &a->reg[k], &a->dv[k]) * .15f * s.mdr, 0.0f, 1.0f);
-    struct goat_voice *x = take(b, q, voices < 1 ? 1 : voices > 2 ? 2 : voices);
+    struct goat_voice *x = &b->v[pm_voice_take(b, q, voices < 1 ? 1 : voices > 2 ? 2 : voices, GOAT_MODEL)].g;
     for (unsigned i = 0; i < 4u; i++)
         x->f0[i] = a->pv[i];
     if (a->p.d.sfold > 0)
@@ -351,19 +290,13 @@ void goat_note(struct goat_bank *b, unsigned q, unsigned note, unsigned vel, int
 void goat_render(struct goat_bank *b, unsigned q, float gain, float *l, float *r, int n, const float *mod)
 {
     float t[64];
-    if (!b || q >= 16u || b->magic != GOAT_MAGIC)
+    if (!b || q >= 16u || b->magic != PM_MAGIC)
         return;
-    if ((b->fading >> q) & 1u) {
-        for (int i = 0; i < GOAT_FADE && i < n; i++) {
-            float x = b->fade[q][i] * gain;
-            l[i] += x;
-            if (r)
-                r[i] += x;
-        }
-        b->fading &= ~(1u << q);
-    }
-    for (unsigned k = 0; k < GOAT_VOICES; k++) {
-        struct goat_voice *v = &b->v[k];
+    pm_fade_add(b, q, gain, l, r, n);
+    for (unsigned k = 0; k < PM_VOICES; k++) {
+        if (b->v_kind[k] != GOAT_MODEL)
+            continue;
+        struct goat_voice *v = &b->v[k].g;
         if (!v->on || v->pad != q)
             continue;
         float g = gain * v->level;
@@ -378,24 +311,21 @@ void goat_render(struct goat_bank *b, unsigned q, float gain, float *l, float *r
                     r[at + i] += x;
             }
         }
+        if (!v->on)
+            b->v_kind[k] = 0;
     }
 }
 
 void goat_quiet(struct goat_bank *b, unsigned q)
 {
-    if (!b || b->magic != GOAT_MAGIC)
-        return;
-    for (unsigned k = 0; k < GOAT_VOICES; k++)
-        if (b->v[k].pad == q)
-            b->v[k].on = 0;
-    b->fading &= ~(1u << q);
+    pm_quiet(b, q, GOAT_MODEL);
 }
 
 int goat_busy(const struct goat_bank *b, unsigned q)
 {
-    if (b && b->magic == GOAT_MAGIC)
-        for (unsigned k = 0; k < GOAT_VOICES; k++)
-            if (b->v[k].on && b->v[k].pad == q)
+    if (b && b->magic == PM_MAGIC)
+        for (unsigned k = 0; k < PM_VOICES; k++)
+            if (b->v_kind[k] == GOAT_MODEL && b->v[k].g.on && b->v[k].g.pad == q)
                 return 1;
     return 0;
 }
@@ -728,9 +658,9 @@ void goat_knob_set(uint8_t *mem, unsigned q, unsigned page, unsigned k, unsigned
     struct goat_bank *b = goat_of(mem);
     if (!b || q >= 16u || !goat_knob_name(page, k) || g_knobs[page][k].how == K_STROKE)
         return;
-    if (b->magic != GOAT_MAGIC || b->pad[q].set != GOAT_MAGIC)
+    if (b->magic != PM_MAGIC || b->pad_kind[q] != GOAT_MODEL || b->pad[q].g.set != GOAT_MAGIC)
         goat_give(mem, q, (const struct goat_patch *)g_def);
-    struct goat_pad *a = &b->pad[q];
+    struct goat_pad *a = &b->pad[q].g;
     const struct range *r = range_of(page, k);
     float x = g_lim((float)v * .001f, 0.0f, 1.0f);
     if (g_knobs[page][k].how == K_KIND || g_knobs[page][k].how == K_FOLD || g_knobs[page][k].how == K_HAND)       /* one of a few: equal parts of the turn */

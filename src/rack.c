@@ -12,6 +12,7 @@
 #include "synkit.h"
 #include "instr.h"
 #include "goat.h"
+#include "lotar.h"
 
 #define FN(addr) ((addr) | 1u)
 typedef int  (*r_setting_fn)(const void *store, unsigned param);
@@ -914,7 +915,7 @@ void rack_load_tick(uint8_t *mem, uint8_t *view)
  * a file: it opens the browser (its back arrow comes back here). */
 int rack_load_ask(uint8_t *mem, uint8_t *view, const uint16_t *msg, unsigned id)
 {
-    static const char *const two[2] = { "LXR", "GOAT" };
+    static const char *const three[3] = { "LXR", "GOAT", "LOTAR" };
     struct rack_state *r = rack_get(mem);
     int q = q_of(view + LP_REF);
     const uint32_t *arg = (const uint32_t *)(const void *)msg;
@@ -927,9 +928,9 @@ int rack_load_ask(uint8_t *mem, uint8_t *view, const uint16_t *msg, unsigned id)
             fw_view_msg(view, m);
         r->load_ask = !view[LP_LIST + 0x30u];
         if (r->load_ask) {
-            fw_list_fill(view + LP_LIST, two, 2);
-            fw_list_lit(view + LP_LIST, v ? v == GOAT_MODEL : -1);
-            for (unsigned i = 0; i < 2u; i++) {          /* under Synth instead of under 1x */
+            fw_list_fill(view + LP_LIST, three, 3);
+            fw_list_lit(view + LP_LIST, v == LOTAR_MODEL ? 2 : v == GOAT_MODEL ? 1 : v ? 0 : -1);
+            for (unsigned i = 0; i < 3u; i++) {          /* under Synth instead of under 1x */
                 uint8_t *b = view + LP_LIST + 0x34u + i * 0xa0u;
                 int32_t rc[4] = { 180, *(const int32_t *)(b + 8), 140, *(const int32_t *)(b + 16) };
                 fw_rect(b, rc);
@@ -943,7 +944,9 @@ int rack_load_ask(uint8_t *mem, uint8_t *view, const uint16_t *msg, unsigned id)
         if (arg[3] == 0u)
             return 2;
         r->load_cell = 0;
-        ins_tap(mem, r, (unsigned)q, IN_PAD, view + LOAD_TO_WAVE, 1);
+        if (arg[3] == 2u)
+            return 3;
+        return 4;                                        /* GOAT: open Screen 6 with built-in Taarija default */
     } else {
         return 0;
     }
@@ -1398,9 +1401,10 @@ void rack_pulse_browse(uint8_t *mem, unsigned q, uint8_t *view)
 {
     struct rack_state *r = rack_get(mem);
     struct in_state *in = in_get(mem);
+    int pst = DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL ? lotar_pulse_state(mem, q) : goat_pulse_state(mem, q, 0);
     if (!r || r->kit != KIT_IDLE || r->kit_req || r->job != RACK_IDLE) {
         pulse_say(in, 1);
-    } else if (goat_pulse_state(mem, q, 0) < 0) {
+    } else if (pst < 0) {
         pulse_say(in, 2);
     } else {
         r->kit_ask[0] = 0;
@@ -1413,9 +1417,10 @@ void rack_pulse_browse(uint8_t *mem, unsigned q, uint8_t *view)
 static void pulse_pick(uint8_t *mem, const char *file, unsigned n)
 {
     struct in_state *in = in_get(mem);
+    unsigned mv = DYN_LXR_VOICE(mem)[in->q & 15u];
     if (n <= 4u || file[n - 4u] != '.' || (file[n - 3u] | 32) != 'w')       /* a folder, or Load All */
         pulse_say(in, 3);
-    else if (DYN_LXR_VOICE(mem)[in->q & 15u] != GOAT_MODEL || !goat_pulse_set(mem, in->q, in->goat_stroke, file))
+    else if (mv == LOTAR_MODEL ? !lotar_pulse_set(mem, in->q, file) : (mv != GOAT_MODEL || !goat_pulse_set(mem, in->q, in->goat_stroke, file)))
         pulse_say(in, 0);
     else
         APP_DIRTY = 1;
@@ -2100,7 +2105,7 @@ void rack_wave_tick(uint8_t *mem, uint8_t *view)
         }
         fw_btn_lit(b, !k ? r->menu_on : k < 5u && r->menu_armed == k);
     }
-    int goat = !on && q >= 0 && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL;
+    int goat = !on && q >= 0 && (DYN_LXR_VOICE(mem)[q] == GOAT_MODEL || DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL);
     if (in->ui_goat != goat) {
         in->ui_goat = (uint8_t)goat;
         fw_btn_text(r->menu[MENU_COPY], goat ? "Reset" : "Copy");
@@ -2193,12 +2198,16 @@ int rack_wave_msg_b2(uint8_t *mem, uint8_t *view, const uint16_t *msg)
         else if (msg[0] == 2u && one && k == MENU_COPY && in_get(mem)->ui_goat) {       /* a GOAT pad's Reset */
             int again = r->menu_armed == MENU_COPY;
             r->menu_armed = again ? 0 : MENU_COPY;
+            int lot = DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL;
             if (again) {
-                goat_reset(mem, q);
+                if (lot)
+                    lotar_reset(mem, q);
+                else
+                    goat_reset(mem, q);
                 APP_DIRTY = 1;
                 view[VIEW_WAVE + WAVE_DIRTY] = 1;
             }
-            say(r, again ? "Drum as it was loaded" : "Tap Reset again");
+            say(r, again ? (lot ? "Lotar as it was loaded" : "Drum as it was loaded") : "Tap Reset again");
         } else if (msg[0] == 2u && one && k <= MENU_LOAD)
             ins_tap(mem, r, q, IN_PAD, view, k == MENU_LOAD);
         return 1;
