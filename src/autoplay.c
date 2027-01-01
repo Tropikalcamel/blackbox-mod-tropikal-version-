@@ -40,6 +40,7 @@ typedef void (*midi_post_fn)(void *queue, const uint32_t *msg);
 #define REG_MAX       0x14u            /* int32 (both read from FUN_0808c12c, TRACE-setting-range.md) */
 
 #define SEQ_CODE      0x18
+#define SEQ_STEP_INDEX 0x20            /* int32: the step just played, -1 before the first (seqcore.c) */
 #define SEQ_ACTIVE    0x44
 #define SEQ_PORT      0x68
 #define SEQ_CHAN      0x69
@@ -117,9 +118,11 @@ static struct auto_live *live_slot(struct auto_pool *p, const uint8_t *seq)
     for (unsigned i = 0; i < AUTO_LIVE; i++) {
         if (p->live[i].seq == seq)
             return &p->live[i];
-        if (!free_ && !p->live[i].seq)
+        if (!free_ && !p->live[i].on)                /* never used, or its sequence stopped */
             free_ = &p->live[i];
     }
+    if (free_)
+        free_->idx = 0xffu;
     return free_;
 }
 
@@ -204,6 +207,32 @@ void auto_sample(uint8_t *mem, const uint8_t *seq, const int64_t *win)
     L->len = (uint8_t)ln;
     L->step = (uint8_t)(step - floor_div(step, (int64_t)ln) * (int64_t)ln);   /* no 64-bit divide in the firmware */
     L->frac = (uint8_t)(den > 0 ? (unsigned)floor_div(rem * 256, den) & 0xffu : 0u);
+    /* AUT 1c. The rows stay on this straight clock while rubato bends the steps: Roi likes what that does
+       (2026-12-31). What is heard is worked out beside it, for row 0's ticker only: the table tells how far into its
+       step the window is, and WHICH step it is, is the player's own counter. That counter moves inside this block,
+       after us, when a step falls due, so a step that began since the counter last moved counts one on. */
+    uint32_t cycle = 0;
+    unsigned tl = 0;
+    const uint32_t *tab = den <= (int64_t)AUTO_BASE_MAX ? auto_grid_for(mem, seq, (uint32_t)den, &tl, &cycle) : 0;
+    int played = *(const int32_t *)(const void *)(seq + SEQ_STEP_INDEX);
+    if (tab && tl && cycle && played >= 0) {
+        int64_t x = win[0] * (int64_t)n;
+        x -= floor_div(x, (int64_t)cycle) * (int64_t)cycle;
+        unsigned i = 0;
+        while (i + 1u < tl && tab[i + 1u] <= (uint32_t)x)
+            i++;
+        if (L->idx != (uint8_t)played) {
+            L->idx = (uint8_t)played;
+            L->gi = (uint8_t)i;
+        }
+        uint32_t span = tab[i + 1u] - tab[i];
+        L->hstep = (uint8_t)(((unsigned)played + (i != L->gi)) % ln);
+        L->hfrac = (uint8_t)(span ? (unsigned)floor_div((x - (int64_t)tab[i]) * 256, (int64_t)span) & 0xffu : 0u);
+    } else {
+        L->idx = 0xffu;
+        L->hstep = L->step;
+        L->hfrac = L->frac;
+    }
     L->on = 2;                                       /* fresh; auto_cc_flush ages it, so a stopped lane falls out */
 }
 

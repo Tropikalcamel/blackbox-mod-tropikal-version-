@@ -46,8 +46,8 @@ ROW_B, ROWS, PTS, STEPS, LIVE_N = 16, 32, 8, 64, 8
 MEM = SD                                                   # master_block()
 ROWS_AT = POOL + 8
 PTS_AT = POOL + 8 + ROWS * ROW_B
-LIVE_AT = PTS_AT + ROWS * STEPS * PTS                      # struct auto_live live[8], 12 B each
-LIVE_B = 12
+LIVE_AT = PTS_AT + ROWS * STEPS * PTS                      # struct auto_live live[8], 16 B each
+LIVE_B = 16
 R_RUBATO, R_PAD, R_MACRO, R_CC = 0, 1, 2, 3   # row index == slot for the first four
 SLOT, LAST, INDEX, SENT = 11, 12, 13, 14          # struct auto_row                # the order test_autopage.py allocates them in
 PAD_ID = 0x4C
@@ -313,6 +313,38 @@ pts_seen = sorted({snap(t) for t in range(0, 3000, 5)})
 early = pts_seen[1] - pts_seen[0]
 late = pts_seen[6] - pts_seen[5]                                     # inside the same pass, past the halfway mark
 check("a curve makes the early steps short and the late ones long", early * 2 < late, (early, late, pts_seen[:10]))
+
+# ---- the step that is heard under that bent clock (AUT 1c): row 0's ticker ----
+# The player's own counter (seq + 0x20) says which step plays; the table how far into it. 4 steps of 2x, 4 of 0.5x.
+starts = pts_seen[:9]
+got, want_, straight = [], [], []
+for i in range(8):
+    a, b = starts[i], starts[i + 1]
+    for at, fr in ((a + 1, 0.0), ((a + b) // 2, 0.5), (b - 3, 1.0)):
+        e.w32(SEQ + 0x20, i)
+        UNIT_WAS, UNIT = UNIT, 240
+        sample(at)
+        UNIT = UNIT_WAS
+        got.append((live(0, 12), live(0, 13) / 256))
+        straight.append((live(0, 7), live(0, 8)) == ((at // 240) % 8, at % 240 * 256 // 240))
+        want_.append((i, fr))
+check("a bent clock: every step's start, middle and end are where they are heard",
+      all(g_[0] == w_[0] and abs(g_[1] - w_[1]) < 0.06 for g_, w_ in zip(got, want_)), list(zip(got, want_)))
+e.w32(SEQ + 0x20, 2)
+UNIT = 240
+sample(starts[2] + 5)
+sample(starts[3] + 1)                                                # step 3 falls due in this block: the counter still says 2
+check("... and the block a step begins in counts as that step", live(0, 12) == 3 and live(0, 13) < 16, (live(0, 12), live(0, 13)))
+check("... while the rows read on straight through (the effect Roi keeps, 2026-12-31)", all(straight), straight)
+UNIT = 960
+
+# ---- more sequences than lanes: a stopped one gives its lane up (AUT 1c) ----
+e.w32(SEQ + 0x20, 0)
+for i in range(LIVE_N):
+    e.uc.mem_write(LIVE_AT + i * LIVE_B, struct.pack("<I", 0x70600000 + i * 0x1000) + bytes(5) + bytes([1 if i else 0]) + bytes(6))
+sample(5 * 240)
+check("eight lanes used, one of them stopped: the ninth sequence takes that one", live(0, 0, 4) == SEQ and live(0, 9) == 2 and
+      live(1, 0, 4) == 0x70601000, (hex(live(0, 0, 4)), hex(live(1, 0, 4))))
 
 print(f"{fails} failure(s)")
 sys.exit(1 if fails else 0)

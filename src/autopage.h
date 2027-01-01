@@ -60,7 +60,10 @@ struct auto_page {
     int16_t  acc[4];                               /* knob counts not yet a detent */
     uint32_t msg_until;                            /* a message on the value row until this ms */
     char     msg[16];
+    uint16_t now;                                  /* where the rows read, in quarter steps; AUTO_NOW_OFF = stopped */
+    uint16_t heard;                                /* .. and the step that is heard: the same but under rubato */
 };
+#define AUTO_NOW_OFF 0xffffu
 _Static_assert(sizeof(struct auto_page) <= AUTO_PG_BYTES, "the automation page lives in padmod's slot tail");
 _Static_assert((AUTO_PG_OFFSET & 7u) == 0, "8-aligned");
 

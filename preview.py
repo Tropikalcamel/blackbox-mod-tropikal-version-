@@ -395,6 +395,9 @@ if __name__ == "__main__":
             e.uc.mem_write(rows + 2 * 16 + 5, bytes([1]))     # row 2 Step
             e.uc.mem_write(PGA + 60, bytes([0])); e.uc.mem_write(PGA + 61, bytes([0])); e.uc.mem_write(PGA + 62, bytes([0])); e.uc.mem_write(PGA + 63, bytes([0]))   # sum = 0: draw again
             frame(30020)
+            LIVE = pts + 32 * 512                              # the ticker (AUT 1c): the pattern plays: the rows read step 12, rubato has the notes at 9
+            e.uc.mem_write(LIVE, struct.pack("<IHBBBBBBBBH", 0x24060000, KEY, 32, 11, 128, 2, 0, 0, 8, 128, 0))
+            frame(30022)
             shot(f"preview/auto-table-{tag}.png", theme)
             e.uc.mem_write(PGA + 71, bytes([1]))                                 # the lit row
             e.uc.mem_write(PGA + 72, bytes([1])); e.uc.mem_write(PGA + 70, bytes([2]))              # Open row 1: the curve screen

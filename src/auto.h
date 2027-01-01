@@ -67,9 +67,12 @@ struct auto_live {
     const uint8_t *seq;               /* the engine's sequence object (CC rows need its port and channel) */
     uint16_t key;                     /* the pattern's cell key */
     uint8_t  len;                     /* the pattern's step count, clamped to AUTO_STEPS */
-    uint8_t  step;                    /* the step the window starts in */
+    uint8_t  step;                    /* the step the window starts in, on the STRAIGHT clock: what the rows read */
     uint8_t  frac;                    /* how far into it, in 1/256 */
     uint8_t  on;                      /* 2 = sampled this block, 0 = the lane went quiet */
+    uint8_t  idx;                     /* under rubato: the player's step counter as last seen */
+    uint8_t  gi;                      /* .. and the table's step at that moment */
+    uint8_t  hstep, hfrac;            /* the step that is HEARD: the same two but under rubato. Row 0's ticker */
     uint16_t _r;
 };
 

@@ -72,6 +72,9 @@ enum { C_BAR = 1, C_TEXT = 3, C_ORANGE = 4, C_BLUE = 5, C_GREEN = 11, C_DIM = 9,
 #define BTN_W         80
 /* the curve area */
 #define TABLE_SHOW    5u                                           /* rows the table draws at once */
+#define TH_X          236                                          /* the thumbnails */
+#define TH_W          80
+#define BAR_Y         90                                           /* the whole pattern, over the curve: 2 px */
 #define CV_Y          92
 #define CV_H          95
 #define CV_X          0
@@ -216,13 +219,13 @@ static void row_name(const struct auto_row *r, char *out)
 
 /* ---- the table screen ---- */
 
-static void thumb(const struct auto_pool *pl, const struct auto_row *r, int x, int yd, int w, int h, void *cv)
+static void thumb(const struct auto_pool *pl, const struct auto_row *r, unsigned len, int x, int yd, int w, int h, void *cv)
 {
     rect(x, yd, w, h, C_CELL, cv);
     for (int i = 0; i < w; i++) {
-        unsigned step = (unsigned)i * AUTO_STEPS / (unsigned)w;
-        unsigned pt = ((unsigned)i * AUTO_STEPS * AUTO_PTS / (unsigned)w) % AUTO_PTS;
-        unsigned v = auto_point(pl, r, AUTO_STEPS, step, pt);
+        unsigned step = (unsigned)i * len / (unsigned)w;          /* the pattern's own length, so the ticker fits it */
+        unsigned pt = ((unsigned)i * len * AUTO_PTS / (unsigned)w) % AUTO_PTS;
+        unsigned v = auto_point(pl, r, len, step, pt);
         int top = (int)((255u - v) * (unsigned)(h - 2) / 255u);
         rect(x + i, yd + 1 + top, 1, h - 1 - top, C_BLUE, cv);
     }
@@ -258,7 +261,7 @@ static void draw_table(struct auto_page *pg, struct auto_pool *pl, void *cv)
         row_name(r, buf);
         text(28, yd + 5, 150, 14, buf, C_TEXT, cv, 0);
         text(180, yd + 5, 54, 14, r->type ? "Step" : "Draw", r->type ? C_TEXT : C_YELLOW, cv, 0);
-        thumb(pl, r, 236, yd + 3, 80, 18, cv);
+        thumb(pl, r, pg->len ? pg->len : 1u, TH_X, yd + 3, TH_W, 18, cv);
     }
     if (!n)
         text(28, 110, 280, 14, "no rows yet", C_DIM, cv, 0);
@@ -302,6 +305,7 @@ static void draw_curve(struct auto_page *pg, struct auto_pool *pl, void *cv)
     p = put(p, "/");
     num(p, (int)pages);
     text(206, 78, 80, 12, buf, C_TEXT, cv, 0);
+    rect(0, BAR_Y, 320, 2, C_DIM, cv);                         /* the ticker's path over all the pages */
     /* the curve area */
     rect(CV_X, CV_Y, CV_W, CV_H, C_CELL, cv);
     for (unsigned s = 1; s < AUTO_PAGE_STEPS; s++)
@@ -546,19 +550,60 @@ static uint8_t *page_mem(struct auto_page *pg)
     return (uint8_t *)pg - AUTO_PG_OFFSET;
 }
 
+/* the ticker (AUT 1c), on the overlay layer as Euclid's: the table line runs over the thumbnails, the curve's over the
+   sixteen steps when they hold it, and a mark on the thin bar shows where the whole pattern is on every page */
+static void draw_now(const struct auto_page *pg, struct auto_pool *pl, void *cv)
+{
+    /* row 0 bends the steps, so its line is at the step heard; the other rows run on straight, and so does theirs */
+    unsigned total = (pg->len ? pg->len : 1u) * 4u, q = pg->screen == AUTO_SCREEN_CURVE && !pg->row ? pg->heard : pg->now;
+    if (q >= total || !pg->view[VIEW_MODE_LIST + W_HIDDEN] || !pg->view[VIEW_PAT_LIST + W_HIDDEN] ||
+        !pg->view[VIEW_MENU + W_HIDDEN])
+        return;                                            /* stopped, or one of the lists is over us */
+    if (pg->screen == AUTO_SCREEN_TABLE) {
+        unsigned n = pl ? auto_rows_of(pl, pg->key) : 0u;
+        if (n > TABLE_SHOW)
+            n = TABLE_SHOW;
+        int z = n && (auto_rows_of(pl, pg->key) <= TABLE_SHOW || pg->sel < TABLE_SHOW);      /* row 0 is on screen */
+        if (z)
+            rect(TH_X + (int)(pg->heard * (TH_W - 1u) / total), 76, 2, 25, C_ORANGE, cv);
+        rect(TH_X + (int)(q * (TH_W - 1u) / total), 76 + 25 * z, 2, 25 * ((int)n - z), C_ORANGE, cv);
+    } else if (pg->screen == AUTO_SCREEN_CURVE) {
+        rect((int)(q * 314u / total), BAR_Y - 1, 6, 3, C_ORANGE, cv);
+        if (q / (AUTO_PAGE_STEPS * 4u) == pg->page)
+            rect(CV_X + (int)(q % (AUTO_PAGE_STEPS * 4u)) * CV_W / (int)(AUTO_PAGE_STEPS * 4u), CV_Y, 2, CV_H, C_ORANGE, cv);
+    }
+}
+
+/* where the audio task last saw this pattern play (autoplay.c) */
+static unsigned now_of(const struct auto_pool *pl, unsigned key, unsigned *heard)
+{
+    for (unsigned i = 0; pl && i < AUTO_LIVE; i++) {
+        const volatile struct auto_live *L = &pl->live[i];
+        if (L->on && L->key == key)
+        {
+            *heard = L->hstep * 4u + (L->hfrac >> 6);
+            return L->step * 4u + (L->frac >> 6);
+        }
+    }
+    *heard = AUTO_NOW_OFF;
+    return AUTO_NOW_OFF;
+}
+
 static void ap_draw(uint8_t *w, uint8_t *dc)
 {
     struct auto_page *pg = (struct auto_page *)(void *)w;
-    if (!dc[0])
-        return;
     void *cv = *(void **)(void *)(dc + 4);
     struct auto_pool *pl = auto_pool_get(page_mem(pg), 0);
-    if (pg->screen == AUTO_SCREEN_CURVE)
-        draw_curve(pg, pl, cv);
-    else if (pg->screen == AUTO_SCREEN_PICK)
-        draw_pick(pg, cv);
-    else
-        draw_table(pg, pl, cv);
+    if (dc[0]) {
+        if (pg->screen == AUTO_SCREEN_CURVE)
+            draw_curve(pg, pl, cv);
+        else if (pg->screen == AUTO_SCREEN_PICK)
+            draw_pick(pg, cv);
+        else
+            draw_table(pg, pl, cv);
+    }
+    if (dc[1])                                             /* after the page: a whole draw asks for both */
+        draw_now(pg, pl, cv);
 }
 
 static void redraw_all(void)
@@ -797,6 +842,7 @@ static void build(struct auto_page *pg, uint8_t *view)
         pg->acc[i] = 0;
     pg->msg[0] = 0;
     pg->grp = pg->pick = pg->drawing = pg->panel_hid = 0;
+    pg->now = pg->heard = AUTO_NOW_OFF;
     fw_widget(me);
     pg->widget[0] = (uint32_t)(uintptr_t)ap_vtable;
     int32_t *r = (int32_t *)(void *)(me + 4);
@@ -976,6 +1022,15 @@ int auto_page_tick(uint8_t *mem, uint8_t *view)
         if (!view[VIEW_MENU + W_HIDDEN])
             view[VIEW_MENU + W_DIRTY] = 1;
         redraw_all();
+    }
+    unsigned heard, now = now_of(pl, pg->key, &heard);                    /* the ticker: the overlay layer only, four times a step */
+    if (now != pg->now || heard != pg->heard) {
+        uint8_t *g = GUI_PTR;
+        pg->heard = (uint16_t)heard;
+        pg->now = (uint16_t)now;
+        ((uint8_t *)pg->widget)[W_DIRTY_OVER] = 1;
+        if (g)
+            g[GUI_HOLDER + 0x39] = 1;
     }
     return 1;
 }
