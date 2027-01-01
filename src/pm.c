@@ -4,8 +4,9 @@
  * for GOAT, Lotar, and future physical-modelling engines. Nothing here calls Bank 1.
  */
 #include "pm.h"
+#include "lotar_sin.inc"
 
-#pragma GCC optimize("no-tree-loop-distribute-patterns")
+#pragma GCC optimize("O2", "no-tree-loop-distribute-patterns")
 
 static uint32_t irq_off(void)
 {

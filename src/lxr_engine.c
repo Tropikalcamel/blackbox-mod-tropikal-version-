@@ -451,8 +451,6 @@ void lxr_sync_pad_b2(uint8_t *mem, struct lxr_state *st, unsigned q, const void 
     if (sk_is(mem, q))
         return;                                         /* sk_render sets its slots' voices */
     if (voice == GOAT_MODEL || voice == LOTAR_MODEL) {  /* goat.c / lotar.c plays it: only the level is needed here */
-        if (voice == LOTAR_MODEL && store && fw_setting(store, 0xa0u) != 0)
-            fw_store_set((void *)store, 0xa0u, 0);      /* Lotar locked to Mono */
         if (store)
             st->voice_gain[q] = lxr_db_to_lin((float)fw_setting(store, 0x04u) * 0.001f + env2_mod_sum_b2(mem, store, q, 0x04u) * 48.0f);
         return;

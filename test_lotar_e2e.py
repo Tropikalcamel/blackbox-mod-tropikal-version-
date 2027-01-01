@@ -277,13 +277,13 @@ for _ in range(4):
     e.call("dyn_poll", MEM)
 for _ in range(16):
     e.call("insert_tick")
-# Trigger 3 GOAT hits on pad 0 (Poly 2 -> max 2 voices) + 3 Lotar hits on pad 1 (locked to Mono -> 0xa0 forced to 0)
+# Trigger GOAT hits on pad 0 (Poly 2) + Lotar hits on pad 1 (Poly 2 unlocked)
 setv(store(0), 0xA0, 1)
 setv(store(1), 0xA0, 1)
 for _ in range(16):
     e.call("insert_tick")
-check("7a: insert_tick forces Lotar 0xA0 to Mono (0) while GOAT stays Poly 2 (1)",
-      getv(store(0), 0xA0) == 1 and getv(store(1), 0xA0) == 0,
+check("7a: insert_tick keeps both GOAT and Lotar at Poly 2 (1)",
+      getv(store(0), 0xA0) == 1 and getv(store(1), 0xA0) == 1,
       (getv(store(0), 0xA0), getv(store(1), 0xA0)))
 c0, pk0, n0 = render_note(0, 60, blocks=4)
 c1, pk1, n1 = render_note(1, 60, blocks=4)

@@ -604,7 +604,7 @@ void insert_cmd_b2(uint8_t *mb, struct lxr_state *lst, const uint8_t *pad, uint8
         IN(mb)->lotar_hits++;
         lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);
         env2_mod_list_b2(mb, store, q, lotar_mod_ids, LM_COUNT, mod);
-        lotar_note(lotar_of(mb), q, note, vel, 1, mod);
+        lotar_note(lotar_of(mb), q, note, vel, 1 + (fw_setting(store, 0xa0u) > 0), mod);
     } else {
         lxr_trigger(lst, q, voice, (uint8_t)note, (uint8_t)vel);
         lxr_note_mod_b2(lst, q, store, (uint8_t)note, (uint8_t)vel);

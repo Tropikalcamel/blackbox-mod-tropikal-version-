@@ -26,7 +26,7 @@ BANK2_OBJS="out/munchi_dsp.o"
 # bank 2 sources and the flags, NOT a timestamp: identical code has to give an identical id, or reflashing an
 # older image would need bank 2 reprogrammed even though the payload up there is already right.
 SHA256=$(command -v shasum >/dev/null 2>&1 && echo "shasum -a 256" || echo "sha256sum")
-B2_ID=$(for b in $BANK2_SRCS; do cat "src/$b.c"; done | cat - src/munchi_dsp.cpp src/b2head.c src/strip.c src/strip.h src/keystrip.h src/seqpage.h src/seqmod.h src/dyn.h src/scales.h src/tune.h src/keys_scales.inc src/mix.h src/songstrip.h src/font8x12.inc src/macro.h src/repeat.h src/glide.h src/lfo.h src/lxr_engine.h src/lxr_fx.h src/rack.h src/synkit.h src/instr.h src/env2.h src/pm.h src/goat.h src/goat_math.h src/goat_tab.inc src/goat_def.inc src/lotar.h | $SHA256 | cut -c1-8 | awk '{printf "0x%s", $1}')
+B2_ID=$(for b in $BANK2_SRCS; do cat "src/$b.c"; done | cat - src/munchi_dsp.cpp src/b2head.c src/strip.c src/strip.h src/keystrip.h src/seqpage.h src/seqmod.h src/dyn.h src/scales.h src/tune.h src/keys_scales.inc src/mix.h src/songstrip.h src/font8x12.inc src/macro.h src/repeat.h src/glide.h src/lfo.h src/lxr_engine.h src/lxr_fx.h src/rack.h src/synkit.h src/instr.h src/env2.h src/pm.h src/goat.h src/goat_math.h src/goat_tab.inc src/goat_def.inc src/lotar.h src/lotar_sin.inc | $SHA256 | cut -c1-8 | awk '{printf "0x%s", $1}')
 
 CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestanding -nostdlib -fno-builtin -Wall -Wextra -Werror -DB2_ID=$B2_ID -DB2LOAD_WRITE=${B2LOAD_WRITE:-1}"
 
@@ -59,14 +59,14 @@ CFLAGS="-mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestandi
 arm-none-eabi-g++ $MUNCHI_FLAG $CPPFLAGS_PROF -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestanding -nostdlib -fno-exceptions \
   -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit -fno-math-errno -std=gnu++17 -Wall -Werror -Wno-unused-function \
   -Wno-class-memaccess -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-parameter -isystem src/munchi/sys -c -o out/munchi.o src/munchi.cpp
-arm-none-eabi-g++ $MUNCHI_FLAG -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestanding -nostdlib -fno-exceptions \
+arm-none-eabi-g++ $MUNCHI_FLAG -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -O2 -ffreestanding -nostdlib -fno-exceptions \
   -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit -fno-math-errno -std=gnu++17 -Wall -Werror -Wno-unused-function \
   -Wno-class-memaccess -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-parameter -isystem src/munchi/sys -c -o out/munchi_dsp.o src/munchi_dsp.cpp
 arm-none-eabi-objcopy --localize-symbol=memset out/munchi_dsp.o   # its own memset, not bank 1's (munchi_dsp.cpp)
 
 # LXR-02 6-voice drum synth DSP (Bank 2 only, zero .bss)
 mkdir -p out/lxr_obj
-LXR_FLAGS="-std=gnu11 -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -Os -ffreestanding -nostdlib -fno-builtin -Isrc -Isrc/lxr -Isrc/lxr/shim -I../lxr-source/Core/Inc"
+LXR_FLAGS="-std=gnu11 -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-d16 -O2 -ffreestanding -nostdlib -fno-builtin -Isrc -Isrc/lxr -Isrc/lxr/shim -I../lxr-source/Core/Inc"
 arm-none-eabi-gcc $LXR_FLAGS -c -o out/obj/lxr_engine.o src/lxr_engine.c
 arm-none-eabi-gcc $LXR_FLAGS -Wall -Werror -c -o out/obj/synkit.o src/synkit.c
 for f in src/lxr/*.c; do

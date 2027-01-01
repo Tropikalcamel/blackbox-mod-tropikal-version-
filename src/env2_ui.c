@@ -627,8 +627,8 @@ void env2_pages_b2(uint8_t *mem, const void *cell, uint32_t *list, int page)
     if (is_lxr) {
         if (page == 3 && s->magic == ENV2_MAGIC && s->ui_lxr_tab)
             eff_page = 4;                  /* LXR tab */
-        else if (page == 4)                /* Conf tab: Poly Mode 0xa0 is hidden, but for GOAT (Lotar locked to Mono) */
-            eff_page = DYN_LXR_VOICE(mem)[q] == GOAT_MODEL ? 6 : 5;
+        else if (page == 4)                /* Conf tab: Poly Mode 0xa0 is hidden for LXR, shown for GOAT & Lotar */
+            eff_page = (DYN_LXR_VOICE(mem)[q] == GOAT_MODEL || DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL) ? 6 : 5;
     }
     if (eff_page == 0 && is_lxr && DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL) {
         const struct lotar_patch *lp = lotar_patch_of(mem, (unsigned)q);

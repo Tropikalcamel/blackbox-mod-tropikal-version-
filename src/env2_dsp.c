@@ -7,6 +7,8 @@
 #include "rack.h"
 #include <stdint.h>
 
+#pragma GCC optimize("O2", "no-tree-loop-distribute-patterns")
+
 #define FN(addr) ((addr) | 1u)
 typedef int (*setting_fn)(const void *store, unsigned param);
 typedef int (*mod_find_fn)(const void *cell, unsigned dst, int slot, void *out);

@@ -84,10 +84,8 @@ int chop_set_b2(struct str_bank *b, uint8_t *mem, struct lxr_state *lst, uint8_t
         return 1;
     }
     if (id == 0xa0 && q >= 0 && mem) {
-        if (DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL)
-            value = 0;                           /* Lotar locked to Mono */
-        else if (value > 1 && DYN_LXR_VOICE(mem)[q] == GOAT_MODEL)
-            value = 1;                           /* Poly Mode of a GOAT pad: Mono or Poly 2 */
+        if (value > 1 && (DYN_LXR_VOICE(mem)[q] == GOAT_MODEL || DYN_LXR_VOICE(mem)[q] == LOTAR_MODEL))
+            value = 1;                           /* Poly Mode of a GOAT / Lotar pad: Mono or Poly 2 */
     }
     if (q >= 0 && kit_of(mem, (unsigned)q) && rack_edit(mem, (unsigned)q, (unsigned)id, value))
         return 1;                                /* a rack slot's own setting, never the pad's */

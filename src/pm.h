@@ -39,6 +39,7 @@ struct pm_bank {
 _Static_assert(sizeof(struct pm_bank) <= DYN_PM_BYTES, "pm_bank exceeds DYN_PM_BYTES");
 
 /* Bank 2 (pm.c) */
+extern const float pm_sin_tab[1025];
 struct pm_bank *pm_of(uint8_t *mem);
 void pm_start(struct pm_bank *b);
 void pm_voice_cut(struct pm_bank *b, unsigned idx);

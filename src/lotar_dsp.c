@@ -5,9 +5,19 @@
  * Zero libm, zero .data/.bss, no calls to Bank 1.
  */
 #include "lotar.h"
+#include "pm.h"
 #include "goat_math.h"
 
 #pragma GCC optimize("O2", "no-tree-loop-distribute-patterns", "no-math-errno", "no-trapping-math")
+
+static inline float l_fast_sin(float x)
+{
+    float u = x * (1024.0f / G_2PI);
+    int i = (int)g_floor(u);
+    float f = u - (float)i;
+    unsigned k = (unsigned)i & 1023u;
+    return pm_sin_tab[k] + (pm_sin_tab[k + 1u] - pm_sin_tab[k]) * f;
+}
 
 #define SR  48000.0f
 #define ISR (1.0f / 48000.0f)
@@ -16,6 +26,15 @@ static const float l_modes[LOTAR_MODES] = {
     1.0000000f, 1.5933392f, 2.1355439f, 2.2954138f, 2.6530607f, 2.9172915f,
     3.1554579f, 3.5001393f, 3.5984789f, 3.6474429f, 4.0589231f, 4.1317307f
 };
+static const float l_modes_g[LOTAR_MODES] = {
+    1.0f, 0.571781515f, 0.402336835f, 0.368949405f, 0.31010115f, 0.276709588f,
+    0.251840244f, 0.222380962f, 0.215108339f, 0.211647819f, 0.186168848f, 0.182239112f
+};
+static const float l_modes_t[LOTAR_MODES] = {
+    1.0f, 0.721745744f, 0.587954945f, 0.558981337f, 0.505099536f, 0.472622204f,
+    0.447359152f, 0.416044964f, 0.408053143f, 0.404210926f, 0.375070082f, 0.370431231f
+};
+#define L_MODES_ES 2.06947674f
 
 static const float l_bodym[3][3][LOTAR_MODES] = {
     {{306.2434f, 426.3816f, 523.6266f, 637.8137f, 855.5764f, 992.2005f, 1098.8633f, 1226.9228f, 1545.9505f, 1704.7763f, 1839.1631f, 1983.8325f},
@@ -68,22 +87,24 @@ static float str_freq(const struct lotar_params *p, int i)
     return 440.0f * g_exp2((m - 69.0f) * (1.0f / 12.0f));
 }
 
-static void fold_pts(float sfold, float fpath, const float v[4], float out[8])
+static void fold_pts(float sfold, float fpath, const float v[4], float out[8], float c0[4])
 {
     for (int i = 0; i < 4; i++) {
-        out[i * 2] = l_fp[i] * (1.0f + 0.32f * fpath * v[i]);
+        float p = l_fp[i] * (1.0f + 0.32f * fpath * v[i]);
+        out[i * 2] = p;
         out[i * 2 + 1] = 6.0f * sfold * g_max(0.0f, 1.0f - fpath * (0.5f - 0.5f * v[(i + 2) & 3]));
+        float z0 = -p * 5.0f, n0 = 1.0f + z0 * z0;
+        c0[i] = z0 / (n0 * n0);
     }
 }
 
-static float soft_fold(float u, const float pf[8])
+static inline float soft_fold(float u, const float pf[8], const float pf0[4])
 {
     float q = 0.0f;
     for (int i = 0; i < 4; i++) {
         float p = pf[i * 2], a = pf[i * 2 + 1];
         float z = (u - p) * 5.0f, n = 1.0f + z * z;
-        float z0 = -p * 5.0f, n0 = 1.0f + z0 * z0;
-        q -= a * 0.2f * (z / (n * n) - z0 / (n0 * n0));
+        q -= a * 0.2f * (z / (n * n) - pf0[i]);
     }
     return q;
 }
@@ -104,8 +125,16 @@ static void body_modes(const struct lotar_params *p, float z[LOTAR_MODES], float
 {
     float h = 1.0f + 0.25f * p->bh;
     if (p->bt < 0.5f) {
+        if (h == 1.0f) {
+            for (int i = 0; i < LOTAR_MODES; i++) {
+                z[i] = l_modes[i];
+                g[i] = l_modes_g[i];
+                t[i] = l_modes_t[i];
+            }
+            return;
+        }
         for (int i = 0; i < LOTAR_MODES; i++) {
-            z[i] = h == 1.0f ? l_modes[i] : g_pow(l_modes[i], h);
+            z[i] = g_pow(l_modes[i], h);
             g[i] = g_pow(z[i], -1.2f);
             t[i] = g_pow(z[i], -0.7f);
         }
@@ -116,18 +145,17 @@ static void body_modes(const struct lotar_params *p, float z[LOTAR_MODES], float
     float u = x - (float)a;
     float f0 = l_bodym[a][0][0] + (l_bodym[a + 1][0][0] - l_bodym[a][0][0]) * u;
     float t0 = l_bodym[a][2][0] + (l_bodym[a + 1][2][0] - l_bodym[a][2][0]) * u;
-    float es = 0.0f, em = 0.0f;
+    float em = 0.0f;
     for (int i = 0; i < LOTAR_MODES; i++) {
         float fi = l_bodym[a][0][i] + (l_bodym[a + 1][0][i] - l_bodym[a][0][i]) * u;
         float gi = l_bodym[a][1][i] + (l_bodym[a + 1][1][i] - l_bodym[a][1][i]) * u;
         float ti = l_bodym[a][2][i] + (l_bodym[a + 1][2][i] - l_bodym[a][2][i]) * u;
-        z[i] = g_pow(fi / f0, h);
+        z[i] = h == 1.0f ? (fi / f0) : g_pow(fi / f0, h);
         g[i] = gi;
         t[i] = ti / t0;
-        es += g_pow(l_modes[i], -2.4f);
         em += gi * gi;
     }
-    float k = 1.6f * g_sqrt(es / (em + 1e-9f));
+    float k = 1.6f * g_sqrt(L_MODES_ES / (em + 1e-9f));
     for (int i = 0; i < LOTAR_MODES; i++)
         g[i] *= k;
 }
@@ -155,6 +183,8 @@ static void str_init(struct lotar_str *T, const struct lotar_params *p, float f,
     T->N = N;
     T->a = a;
     T->Z = Z;
+    T->zi = (int)g_ceil(Z);
+    T->zf = (float)T->zi - Z;
     T->L = L;
     T->g = g_exp(-6.91f / (t60 * f));
     T->w0 = w0;
@@ -164,13 +194,13 @@ static void str_init(struct lotar_str *T, const struct lotar_params *p, float f,
     T->n = 0;
     T->d = 0;
     T->dn = 1;
-    T->sv = T->sp = T->ph = T->pm = T->en = T->dp = T->v = T->nzA = 0.0f;
+    T->sv = T->sp = T->ph = T->pm = T->en = T->dp = T->v = T->nzA = T->en_sq = 0.0f;
     T->pk = 1e-6f;
     float fm = p->ca * g_min(1.0f, 2.0f * p->cb);
     T->I = fm * bend_max(f, p->fmr);
     for (int j = 0; j < 4; j++)
         T->ax[j] = T->ay[j] = 0.0f;
-    T->ex_i = T->ex_len = 0;
+    T->ex_i = T->ex_len = T->ex_total = 0;
     for (int i = 0; i < L; i++)
         T->dl[i] = 0.0f;
 }
@@ -248,6 +278,15 @@ static void str_excite(struct lotar_str *T, const struct lotar_params *p, float 
             int len = (int)g_round(SR * base * g_pow(0.1f, hard * (0.6f + 0.4f * vel)));
             T->ex_len = len < 3 ? 3 : len;
         }
+        /* Precompute zero-drift LUT phase step for Finger (1), Thumb (2), Hammer (3) Hann window */
+        float ex_u0 = 256.0f;
+        if (kind == 1 || kind == 2 || kind == 3) {
+            float step = 1024.0f / (float)T->ex_len;
+            ex_u0 = 256.0f + 0.5f * step; /* +256 = +pi/2 so sin(u) == cos(2*pi*(i+0.5)/len) */
+            T->ex_cw = step;
+            T->ex_c0 = ex_u0;
+            T->ex_c1 = 0.0f;
+        }
         /* Exact RMS energy normalization matching lotar-v10.html exciter() (bounded scan for CPU safety) */
         T->ex_gain = 1.0f;
         int total = T->ex_len + pk;
@@ -267,6 +306,7 @@ static void str_excite(struct lotar_str *T, const struct lotar_params *p, float 
         T->ex_cbw = 0;
         T->ex_rng = rng0;
         T->ex_lp = T->ex_q = T->ex_p1 = T->ex_p2 = T->ex_p3 = 0.0f;
+        T->ex_c0 = ex_u0;
         for (int i = 0; i < pk; i++)
             T->ex_cb[i] = 0.0f;
         if (kind == 5 && p->splay >= 0.5f) {
@@ -279,6 +319,7 @@ static void str_excite(struct lotar_str *T, const struct lotar_params *p, float 
 
     if (p->nzl > 0.0f)
         T->nzA = vel * p->nzl * 0.2f;
+    T->ex_total = (kind == 5 && p->splay >= 0.5f && T->ex_len > 8) ? 0x7fffffff : (kind == 0 ? T->ex_len : (T->ex_len + pk));
     T->n = 0;
     T->v = vel;
     if (T->hit++) {
@@ -302,7 +343,12 @@ static float str_ex_step(struct lotar_str *T, const struct lotar_params *p)
             e = T->ex_lp;
         } else if (T->ex_kind == 1) {
             T->ex_lp = T->ex_lpc * T->ex_lp + (1.0f - T->ex_lpc) * l_noise(&T->ex_rng);
-            e = T->ex_lp * (0.5f - 0.5f * g_cos(G_2PI * ((float)i + 0.5f) / (float)T->ex_len));
+            float u = T->ex_c0;
+            T->ex_c0 = u + T->ex_cw;
+            int ui = (int)u;
+            unsigned k = (unsigned)ui & 1023u;
+            float c = pm_sin_tab[k] + (pm_sin_tab[k + 1u] - pm_sin_tab[k]) * (u - (float)ui);
+            e = T->ex_lp * (0.5f - 0.5f * c);
         } else if (T->ex_kind == 4) {
             float k = 1.0f - (float)i / (float)T->ex_len;
             if (l_u01(&T->ex_rng) < k * k * (900.0f * ISR) || i == 0) {
@@ -347,7 +393,12 @@ static float str_ex_step(struct lotar_str *T, const struct lotar_params *p)
             T->ex_q += (T->ex_lp - T->ex_q) * T->ex_lpc;
             e = T->ex_q;
         } else {
-            e = 0.5f - 0.5f * g_cos(G_2PI * ((float)i + 0.5f) / (float)T->ex_len);
+            float u = T->ex_c0;
+            T->ex_c0 = u + T->ex_cw;
+            int ui = (int)u;
+            unsigned k = (unsigned)ui & 1023u;
+            float c = pm_sin_tab[k] + (pm_sin_tab[k + 1u] - pm_sin_tab[k]) * (u - (float)ui);
+            e = 0.5f - 0.5f * c;
         }
     }
     int w = T->ex_cbw;
@@ -579,12 +630,17 @@ void lotar_voice_start(struct lotar_voice *v, const struct lotar_params *p, floa
         for (int i = 0; i < 4; i++)
             v->f0[i] = v->f1[i] = pv[i];
     }
-    fold_pts(v->sfold, v->p.fpath, v->f0, v->pf);
+    fold_pts(v->sfold, v->p.fpath, v->f0, v->pf, v->pf0);
+    if (v->sfold > 0.0f) {
+        for (int k = 0; k <= 128; k++)
+            v->fold_tab[k] = soft_fold(-1.0f + (float)k * (1.0f / 64.0f), v->pf, v->pf0);
+    }
     v->ft = 0;
 
     /* Body modal bank (12 modes + air) */
     float mz[LOTAR_MODES], mg[LOTAR_MODES], mt[LOTAR_MODES];
     body_modes(&v->p, mz, mg, mt);
+    float q_hi = g_pow(q, -0.8f), q_lo = g_pow(q, 1.4f);
     for (int k = 0; k <= LOTAR_MODES; k++) {
         float fr = g_min(k < LOTAR_MODES ? v->p.body * mz[k] : v->p.air, 0.45f * SR);
         float tau = v->p.ring * (k < LOTAR_MODES ? mt[k] : 1.6f);
@@ -593,7 +649,7 @@ void lotar_voice_start(struct lotar_voice *v, const struct lotar_params *p, floa
         g_sincos(G_2PI * fr * ISR, &s, &c);
         v->bc[k] = r * c;
         v->bsn[k] = r * s;
-        v->bgg[k] = (k < LOTAR_MODES ? mg[k] : 0.9f) * g_pow(q, (k && k < LOTAR_MODES) ? -0.8f : 1.4f);
+        v->bgg[k] = (k < LOTAR_MODES ? mg[k] : 0.9f) * ((k && k < LOTAR_MODES) ? q_hi : q_lo);
         v->re[k] = v->im[k] = 0.0f;
     }
 
@@ -607,52 +663,62 @@ void lotar_voice_start(struct lotar_voice *v, const struct lotar_params *p, floa
     v->cd = g_exp(-1.0f / (0.003f * SR));
     v->ctOn = 0;
 
-    /* Metal rattle (3 rings or 12 bell modes) */
+    /* Metal rattle (3 rings or 12 bell modes; skip trig/exp when rattle is off) */
     v->rg_n = v->p.rattle > 0.0f ? 3 : 0;
-    for (int h = 0; h < 3; h++)
-        v->rz[h] = v->rv[h] = v->rl[h] = 0.0f;
-    v->mv = 0.0f;
-    v->mk = 1.0f - g_exp(-G_2PI * 900.0f * ISR);
-    if (v->rg_n && v->p.rt >= 0.5f) {
-        v->mt_n = LOTAR_BELL;
-        float f1 = v->p.rf > 100.0f ? v->p.rf : 1200.0f;
-        float d0 = g_pow(1.0f - l_bellf[0] * (1.0f / 4191.95f), 2.5f);
-        for (int j = 0; j < LOTAR_BELL; j++) {
-            float f = g_min(0.45f * SR, f1 * l_bellf[j] / l_bellf[0]);
-            float tl = 0.25f * g_pow(1.0f - l_bellf[j] * (1.0f / 4191.95f), 2.5f) / d0;
-            float r = g_exp(-6.91f / (tl * SR)), s, c;
-            g_sincos(G_2PI * f * ISR, &s, &c);
-            v->mt_c[j] = r * c;
-            v->mt_s[j] = r * s;
-            v->mt_re[j] = v->mt_im[j] = 0.0f;
-            v->mt_g[j] = l_bellg[j] * 0.355f;
-        }
-    } else {
-        static const float rf[3] = {2350.0f, 3890.0f, 5730.0f};
-        v->mt_n = 3;
-        for (int j = 0; j < 3; j++) {
-            float r = g_exp(-6.91f / ((0.09f - 0.02f * (float)j) * SR)), s, c;
-            g_sincos(G_2PI * rf[j] * ISR, &s, &c);
-            v->mt_c[j] = r * c;
-            v->mt_s[j] = r * s;
-            v->mt_re[j] = v->mt_im[j] = 0.0f;
-            v->mt_g[j] = 1.0f;
+    v->mt_n = 0;
+    if (v->rg_n) {
+        for (int h = 0; h < 3; h++)
+            v->rz[h] = v->rv[h] = v->rl[h] = 0.0f;
+        v->mv = 0.0f;
+        v->mk = 1.0f - g_exp(-G_2PI * 900.0f * ISR);
+        if (v->p.rt >= 0.5f) {
+            v->mt_n = LOTAR_BELL;
+            float f1 = v->p.rf > 100.0f ? v->p.rf : 1200.0f;
+            float d0 = g_pow(1.0f - l_bellf[0] * (1.0f / 4191.95f), 2.5f);
+            for (int j = 0; j < LOTAR_BELL; j++) {
+                float f = g_min(0.45f * SR, f1 * l_bellf[j] / l_bellf[0]);
+                float tl = 0.25f * g_pow(1.0f - l_bellf[j] * (1.0f / 4191.95f), 2.5f) / d0;
+                float r = g_exp(-6.91f / (tl * SR)), s, c;
+                g_sincos(G_2PI * f * ISR, &s, &c);
+                v->mt_c[j] = r * c;
+                v->mt_s[j] = r * s;
+                v->mt_re[j] = v->mt_im[j] = 0.0f;
+                v->mt_g[j] = l_bellg[j] * 0.355f;
+            }
+        } else {
+            static const float rf[3] = {2350.0f, 3890.0f, 5730.0f};
+            v->mt_n = 3;
+            for (int j = 0; j < 3; j++) {
+                float r = g_exp(-6.91f / ((0.09f - 0.02f * (float)j) * SR)), s, c;
+                g_sincos(G_2PI * rf[j] * ISR, &s, &c);
+                v->mt_c[j] = r * c;
+                v->mt_s[j] = r * s;
+                v->mt_re[j] = v->mt_im[j] = 0.0f;
+                v->mt_g[j] = 1.0f;
+            }
         }
     }
 
     /* Drive, Notch (NP=0, NQ=0.4 * 12^(1-nw)), LP, High cut, Noise, Attack */
-    v->dg = 1.0f + 15.0f * v->p.drv * v->p.drv;
-    v->dk = 1.0f / g_pow(v->dg, 0.62f);
+    if (v->p.drv > 0.0f) {
+        v->dg = 1.0f + 15.0f * v->p.drv * v->p.drv;
+        v->dk = 1.0f / g_pow(v->dg, 0.62f);
+    } else {
+        v->dg = 1.0f;
+        v->dk = 1.0f;
+    }
     v->u0 = v->L0 = 0.0f;
     v->no_on = v->p.nd > 0.0f;
-    float nq = 0.4f * g_pow(12.0f, 1.0f - v->p.nw);
-    float nw = G_2PI * g_min(v->p.nf, 0.45f * SR) * ISR;
-    float ns_, nc_;
-    g_sincos(nw, &ns_, &nc_);
-    float al = ns_ / (2.0f * nq);
-    v->nb = 1.0f / (1.0f + al);
-    v->n1 = -2.0f * nc_ * v->nb;
-    v->n2 = (1.0f - al) * v->nb;
+    if (v->no_on) {
+        float nq = 0.4f * g_pow(12.0f, 1.0f - v->p.nw);
+        float nw = G_2PI * g_min(v->p.nf, 0.45f * SR) * ISR;
+        float ns_, nc_;
+        g_sincos(nw, &ns_, &nc_);
+        float al = ns_ / (2.0f * nq);
+        v->nb = 1.0f / (1.0f + al);
+        v->n1 = -2.0f * nc_ * v->nb;
+        v->n2 = (1.0f - al) * v->nb;
+    }
     v->z1 = v->z2 = 0.0f;
 
     v->nk = 1.0f - g_exp(-G_2PI * 320.0f * ISR);
@@ -721,8 +787,10 @@ void lotar_voice_release(struct lotar_voice *v)
             v->st_crel = 0.07f * (1.0f - g_cos(G_2PI * (rel_t - v->st_tup) * (1.0f / 1.35f)));
     }
     if (v->p.splay >= 0.5f) {
-        for (int i = 0; i < (int)v->nstr; i++)
+        for (int i = 0; i < (int)v->nstr; i++) {
             v->s[i].ex_len = 0; /* stop looped Sample exciter on Note-Off */
+            v->s[i].ex_total = 0;
+        }
     }
     if (v->p.rel < 3.9f && !v->is_strum) {
         for (int i = 0; i < (int)v->nstr; i++) {
@@ -758,6 +826,21 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
     float couple = g_lim(v->p.couple + v->mod[LM_DRIVE], 0.0f, 1.0f);
     float drv = v->p.drv, dg = v->dg, dk = v->dk;
     float colour = g_lim(v->colour + v->mod[LM_COLOUR], 0.0f, 1.0f);
+    float inv_ata = v->ata > 0 ? G_PI / (float)v->ata : 0.0f;
+    float inv_atb = v->atb > 0 ? G_PI / (float)v->atb : 0.0f;
+    float inv_slap = slap > 0 ? G_2PI / (float)slap : 0.0f;
+    float inv_kT = v->kT > 0 ? G_2PI / (float)v->kT : 0.0f;
+
+    /* Stage the 13-mode body resonator in internal stack RAM (260 B) for the block */
+    float re[LOTAR_MODES + 1], im[LOTAR_MODES + 1];
+    float bc[LOTAR_MODES + 1], bsn[LOTAR_MODES + 1], bgg[LOTAR_MODES + 1];
+    for (int k = 0; k <= LOTAR_MODES; k++) {
+        re[k] = v->re[k];
+        im[k] = v->im[k];
+        bc[k] = v->bc[k];
+        bsn[k] = v->bsn[k];
+        bgg[k] = v->bgg[k];
+    }
 
     for (int i = 0; i < n; i++) {
         int si = v->sample_i++;
@@ -787,8 +870,8 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
         if (v->is_strum && v->st_pend_n == 0 && (float)si * ISR >= v->st_t)
             strum_schedule_next(v);
 
-        float atA = v->ata > 0 ? (si >= v->ata ? 1.0f : 0.5f - 0.5f * g_cos(G_PI * (float)si / (float)v->ata)) : 1.0f;
-        float atB = v->atb > 0 ? (si >= v->atb ? 1.0f : 0.5f - 0.5f * g_cos(G_PI * (float)si / (float)v->atb)) : 1.0f;
+        float atA = v->ata > 0 ? (si >= v->ata ? 1.0f : 0.5f - 0.5f * g_cos((float)si * inv_ata)) : 1.0f;
+        float atB = v->atb > 0 ? (si >= v->atb ? 1.0f : 0.5f - 0.5f * g_cos((float)si * inv_atb)) : 1.0f;
 
         float nzv = 0.0f;
         if (v->p.nzl > 0.0f) {
@@ -803,16 +886,13 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
             if (!T->hit)
                 continue;
             int L = T->L;
-            float rd = (float)T->wp - T->Z;
-            int r0 = (int)g_floor(rd);
-            float fr = rd - (float)r0;
-            int i0 = r0;
-            while (i0 < 0) i0 += L;
-            while (i0 >= L) i0 -= L;
+            int i0 = T->wp - T->zi;
+            if (i0 < 0) i0 += L;
             int i1 = i0 + 1;
             if (i1 >= L) i1 = 0;
             int sn = T->n++;
-            float vv = T->dl[i0] + (T->dl[i1] - T->dl[i0]) * fr + str_ex_step(T, &v->p);
+            float ex = (T->ex_i < T->ex_total) ? str_ex_step(T, &v->p) : 0.0f;
+            float vv = T->dl[i0] + (T->dl[i1] - T->dl[i0]) * T->zf + ex;
             if (T->nzA > 0.0f) {
                 vv += T->nzA * nzv;
                 x += 0.5f * T->nzA * nzv;
@@ -838,7 +918,7 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
             x += (y - T->sp) * couple * 0.7f + (plec && sn < 24 ? (1.0f - (float)sn * (1.0f / 24.0f)) * T->v * 0.35f * v->p.hard : 0.0f);
             T->sp = y;
             if (sn < slap)
-                x += T->v * 0.05f * (1.0f - g_cos(G_2PI * (float)sn / (float)slap));
+                x += T->v * 0.05f * (1.0f - g_cos((float)sn * inv_slap));
             ys += y;
 
             if (colour > 0.0f) {
@@ -849,9 +929,15 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
                 if (T->ph > G_2PI) T->ph -= G_2PI;
                 T->pm += v->p.fmr * T->w0;
                 if (T->pm > G_2PI) T->pm -= G_2PI;
-                float w = T->I > 0.0f ? g_sin(T->ph + T->I * g_sqrt(T->en / T->pk) * g_sin(T->pm)) : g_sin(T->ph);
-                if (v->sfold > 0.0f)
-                    w += soft_fold(w, v->pf);
+                if (T->I > 0.0f && ((sn & 7) == 0))
+                    T->en_sq = g_sqrt(T->en / T->pk);
+                float w = T->I > 0.0f ? l_fast_sin(T->ph + T->I * T->en_sq * l_fast_sin(T->pm)) : l_fast_sin(T->ph);
+                if (v->sfold > 0.0f) {
+                    float fu = (w + 1.0f) * 64.0f;
+                    int fi = (int)fu;
+                    if (fi < 0) fi = 0; else if (fi > 127) fi = 127;
+                    w += v->fold_tab[fi] + (v->fold_tab[fi + 1] - v->fold_tab[fi]) * (fu - (float)fi);
+                }
                 float dl = T->en * w * 0.75f * colour;
                 ys += dl;
                 x += (dl - T->dp) * couple * 0.7f;
@@ -862,7 +948,7 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
         x *= v->gain;
         ys *= v->gain * atA;
         if (v->kn < v->kT) {
-            x += v->kv * 0.016f * (1.0f - g_cos(G_2PI * (float)v->kn / (float)v->kT)) * (1.0f + 0.5f * l_noise(&v->kr));
+            x += v->kv * 0.016f * (1.0f - g_cos((float)v->kn * inv_kT)) * (1.0f + 0.5f * l_noise(&v->kr));
             v->kn++;
         }
         if (v->ctOn) {
@@ -871,12 +957,16 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
             } else {
                 float sk0 = 0.0f, F = 0.0f;
                 for (int k = 0; k <= LOTAR_MODES; k++)
-                    sk0 += v->bgg[k] * v->re[k];
+                    sk0 += bgg[k] * re[k];
                 float invN = 1.0f / (float)v->ctN;
+                int is_25 = v->ctA > 2.0f;
                 for (int q = 0; q < v->ctN; q++) {
                     float c_ = v->ctX - sk0, f_ = 0.0f;
-                    if (c_ > 0.0f)
-                        f_ = g_lim(v->ctK * g_pow(c_, v->ctA) * (1.0f + v->ctMu * v->ctV), 0.0f, 50.0f);
+                    if (c_ > 0.0f) {
+                        float sc = g_sqrt(c_);
+                        float cp = is_25 ? (c_ * c_ * sc) : (c_ * sc);
+                        f_ = g_lim(v->ctK * cp * (1.0f + v->ctMu * v->ctV), 0.0f, 50.0f);
+                    }
                     v->ctV += (-f_ / v->ctM - v->ctW2 * v->ctX) * invN;
                     v->ctX += v->ctV * invN;
                     F += f_ * invN;
@@ -885,20 +975,21 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
             }
         }
 
-        /* 12 skin/measured modes + air */
+        /* 12 skin/measured modes + air (running in internal stack RAM) */
         float b = 0.0f;
         for (int k = 0; k <= LOTAR_MODES; k++) {
-            float u = v->bc[k] * v->re[k] - v->bsn[k] * v->im[k] + x * v->bgg[k];
-            v->im[k] = v->bsn[k] * v->re[k] + v->bc[k] * v->im[k];
-            v->re[k] = u;
+            float rk = re[k], ik = im[k];
+            float u = bc[k] * rk - bsn[k] * ik + x * bgg[k];
+            im[k] = bsn[k] * rk + bc[k] * ik;
+            re[k] = u;
             b += u;
         }
         /* Passive GOAT-style modal energy border (k = 0.015 * 44100/48000): compresses skin peaks organically */
         {
             float bl = 1.0f / (1.0f + (0.015f * 44100.0f * ISR) * b * b);
             for (int k = 0; k <= LOTAR_MODES; k++) {
-                v->re[k] *= bl;
-                v->im[k] *= bl;
+                re[k] *= bl;
+                im[k] *= bl;
             }
         }
 
@@ -974,7 +1065,7 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
             v->on = 0;
             for (int k = i; k < n; k++)
                 out[k] = 0.0f;
-            return;
+            goto writeback;
         }
         out[i] = o;
 
@@ -986,10 +1077,15 @@ void lotar_voice_run(struct lotar_voice *v, float *out, int n)
                 v->on = 0;
                 for (int k = i + 1; k < n; k++)
                     out[k] = 0.0f;
-                return;
+                goto writeback;
             }
             v->q0 = 0.0f;
         }
+    }
+writeback:
+    for (int k = 0; k <= LOTAR_MODES; k++) {
+        v->re[k] = re[k];
+        v->im[k] = im[k];
     }
 }
 

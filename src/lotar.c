@@ -10,7 +10,7 @@
 #include "goat_math.h"
 #include "instr.h"
 
-#pragma GCC optimize("no-tree-loop-distribute-patterns")
+#pragma GCC optimize("O2", "no-tree-loop-distribute-patterns")
 
 struct l_range { char name[8]; float lo, hi; };
 static const struct l_range l_rng[LOTAR_PN] = {

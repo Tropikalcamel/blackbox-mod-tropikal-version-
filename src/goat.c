@@ -14,7 +14,7 @@
 #include "goat_math.h"
 #include "instr.h"
 
-#pragma GCC optimize("no-tree-loop-distribute-patterns")
+#pragma GCC optimize("O2", "no-tree-loop-distribute-patterns")
 
 #define FIELDS (GOAT_DN + GOAT_SN)
 struct range { char name[8]; float lo, hi; };

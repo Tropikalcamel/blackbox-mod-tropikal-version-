@@ -105,12 +105,12 @@ check("EXCITER knob cycles all 8 types (no Particles) and Sample shows START/LEN
       want_exc <= exc_seen and "Particls" not in exc_seen and smp_right == ["START", "LENGTH", "SPEED", "PLAY"],
       (sorted(exc_seen), smp_right))
 
-# 5. Conf tab: Poly Mode hidden (Lotar locked to Mono)
+# 5. Conf tab: Poly Mode visible (Mono / Poly 2, unlocked after CPU-OPT 2)
 touch(224, 19)           # Conf tab
 frame(n=3)
 picture("10-conf")
 raw = bytes(uc.mem_read(PV + 0xD50, 0x9000))
-check("Conf tab hides Poly Mode (Lotar locked to Mono)", b"Poly Mode:" not in raw)
+check("Conf tab shows Poly Mode (Mono / Poly 2)", b"Poly Mode:" in raw)
 
 # 6. Keys Grid (0x31): 2x6 PLUCK / STRUM table
 goto(1, 0x31)

@@ -51,13 +51,14 @@ _Static_assert(sizeof(struct lotar_patch) <= sizeof(struct goat_patch),
 
 /* Per-string Karplus-Strong + on-the-fly exciter state */
 struct lotar_str {
-    float f, N, a, Z, g, w0;
-    int L, wp, hit, n, d, dn;
-    float sv, sp, ph, pm, en, pk, dp, I, v, nzA;
+    float f, N, a, Z, g, w0, zf;
+    int L, wp, hit, n, d, dn, zi;
+    float sv, sp, ph, pm, en, pk, dp, I, v, nzA, en_sq;
     float cs, ax[4], ay[4];
     /* Sample-by-sample exciter + pick comb */
-    int ex_kind, ex_i, ex_len, ex_pk, ex_cbw;
+    int ex_kind, ex_i, ex_len, ex_pk, ex_cbw, ex_total;
     float ex_gain, ex_lp, ex_lpc, ex_q, ex_p1, ex_p2, ex_p3;
+    float ex_cw, ex_c0, ex_c1;       /* Chebyshev cosine recurrence for Finger / Thumb / Hammer Hann window */
     uint32_t ex_rng;
     const int16_t *ex_pcm;
     int ex_pcm_n;
@@ -77,7 +78,8 @@ struct lotar_voice {
     int sample_i, last_hit, rel_at, ata, atb;
     /* Hand & path drift */
     uint32_t rng, kr, nzr;
-    float f0[4], f1[4], pf[8];       /* 4 fold points [place, depth] */
+    float f0[4], f1[4], pf[8], pf0[4]; /* 4 fold points [place, depth] + hoisted z0/(n0*n0) */
+    float fold_tab[129];             /* 128-interval LUT of soft_fold(w) over w in [-1, 1] */
     int ft;
     /* Body modal bank (12 modes + air = 13) */
     float re[LOTAR_MODES + 1], im[LOTAR_MODES + 1];

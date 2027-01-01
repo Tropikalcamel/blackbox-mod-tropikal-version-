@@ -5,11 +5,41 @@
  * delay lines count up instead of taking a remainder, and with Glide at 0 a tone's step is worked out once per hit.
  */
 #include "goat.h"
+#include "pm.h"
 #include "goat_math.h"
 #include "goat_tab.inc"
 
 /* no calls to memset / memcpy: bank 2 has none of its own */
 #pragma GCC optimize("O2", "no-tree-loop-distribute-patterns", "no-math-errno", "no-trapping-math")
+
+static inline float gm_fast_sin(float x)
+{
+    float u = x * (1024.0f / G_2PI);
+    int i = (int)g_floor(u);
+    float f = u - (float)i;
+    unsigned k = (unsigned)i & 1023u;
+    return pm_sin_tab[k] + (pm_sin_tab[k + 1u] - pm_sin_tab[k]) * f;
+}
+
+static inline float gm_fast_cos(float x)
+{
+    float u = x * (1024.0f / G_2PI) + 256.0f;
+    int i = (int)g_floor(u);
+    float f = u - (float)i;
+    unsigned k = (unsigned)i & 1023u;
+    return pm_sin_tab[k] + (pm_sin_tab[k + 1u] - pm_sin_tab[k]) * f;
+}
+
+static inline void gm_fast_sincos(float x, float *s, float *c)
+{
+    float u = x * (1024.0f / G_2PI);
+    int i = (int)g_floor(u);
+    float f = u - (float)i;
+    unsigned ks = (unsigned)i & 1023u;
+    unsigned kc = (ks + 256u) & 1023u;
+    *s = pm_sin_tab[ks] + (pm_sin_tab[ks + 1u] - pm_sin_tab[ks]) * f;
+    *c = pm_sin_tab[kc] + (pm_sin_tab[kc + 1u] - pm_sin_tab[kc]) * f;
+}
 
 #define SR    48000.0f
 #define ISR   (1.0f / 48000.0f)
@@ -640,6 +670,7 @@ static void chunk(struct goat_voice *v, float *out, int n)
     const float exl = v->s.exl, wp1 = G_2PI * v->fs * fm * ISR, wp2 = G_2PI * v->fb * fm * ISR, wp3 = G_2PI * d->cfreq * ISR,
                 wsh = G_2PI * d->shkr * ISR, wex = G_2PI / (float)tn, foldn = 1.0f / (1.0f + 2.0f * d->fold), foldx = g_min(1.0f, d->fold * 1.5f),
                 mix = g_min(1.0f, d->mfold * 4.0f);
+    float lpg_ug = 0.0f, lpg_gg = 0.0f, lpg_a1 = 1.0f;
     for (int j = 0, i = v->p; j < n; j++, i++) {
         const float fi = (float)i;
         float x = 0, dir = 0;
@@ -663,7 +694,7 @@ static void chunk(struct goat_voice *v, float *out, int n)
             if (v->ex.i < v->ex.n)
                 x = ex_next(&v->ex);
         } else if (i < tn) {
-            x = v->amp * (1.0f - g_cos(wex * (fi + .5f)));
+            x = v->amp * (1.0f - gm_fast_cos(wex * (fi + .5f)));
         }
         x *= exl;
         if (v->exOn) {
@@ -745,10 +776,10 @@ static void chunk(struct goat_voice *v, float *out, int n)
         const float rise = g_min(1.0f, fi * v->at);
         /* operators: strings and wall bend the skin's phase */
         if (opOn) {
-            float s1 = g_sin(v->p1) * v->e1 * rise, f1 = v->i1 * s1, g1 = v->dry + v->amD * s1, sh, ch, s2, c2;
+            float s1 = gm_fast_sin(v->p1) * v->e1 * rise, f1 = v->i1 * s1, g1 = v->dry + v->amD * s1, sh, ch, s2, c2;
             if (v->i3 > 0)
-                f1 += v->i3 * g_sin(v->p3) * v->e3 * rise;
-            g_sincos(f1 * .5f, &sh, &ch);
+                f1 += v->i3 * gm_fast_sin(v->p3) * v->e3 * rise;
+            gm_fast_sincos(f1 * .5f, &sh, &ch);
             s2 = 2.0f * sh * ch;
             c2 = 1.0f - 2.0f * sh * sh;
             ym = v->RR[0] + v->RR[1] * g1 + (v->RR[2] * ch - v->II[2] * sh) + (v->RR[3] * ch - v->II[3] * sh) * g1 +
@@ -781,7 +812,7 @@ static void chunk(struct goat_voice *v, float *out, int n)
         /* the two strings */
         float bz = 0;
         if (buzz) {
-            float jo = i < v->jn ? v->jg * (.5f - .5f * g_cos(G_2PI * fi / (float)v->jn)) : 0.0f;
+            float jo = i < v->jn ? v->jg * (.5f - .5f * gm_fast_cos(G_2PI * fi / (float)v->jn)) : 0.0f;
             const int WL = v->WL;
             v->W[v->wp] = y - v->dp;
             for (int h = 0; h < 2; h++) {
@@ -799,7 +830,7 @@ static void chunk(struct goat_voice *v, float *out, int n)
                 v->lx[h] = vv;
                 D[at] = uu + dr * .4f + jo;
                 if (v->I2 > 0) {
-                    float of = L + L * v->I2 / G_2PI * (1.0f + g_sin(v->p2) * v->e2);
+                    float of = L + L * v->I2 / G_2PI * (1.0f + gm_fast_sin(v->p2) * v->e2);
                     int oq = (int)of, oa = at - oq, ob;
                     if (oa < 0) oa += Z;
                     if (oa < 0) oa = 0;
@@ -843,7 +874,7 @@ static void chunk(struct goat_voice *v, float *out, int n)
             if (d->shake > 0) {
                 v->shp += wsh;
                 if (v->shp > G_2PI) v->shp -= G_2PI;
-                bz *= 1.0f - d->shake * (.5f - .5f * g_cos(v->shp));
+                bz *= 1.0f - d->shake * (.5f - .5f * gm_fast_cos(v->shp));
             }
             bz = (bz + (-f * foldn - bz) * foldx) * d->buzz;
         }
@@ -855,7 +886,7 @@ static void chunk(struct goat_voice *v, float *out, int n)
         v->bp = bz * d->cbuzz * .07f;
         float mx = ym + cl + bz;
         if (suOn) {
-            mx += v->suA * v->suE * g_sin(v->suP) * g_min(1.0f, fi * (1.0f / (.0015f * SR)));
+            mx += v->suA * v->suE * gm_fast_sin(v->suP) * g_min(1.0f, fi * (1.0f / (.0015f * SR)));
             v->suP += v->suW * fm;
             if (v->suP > G_2PI) v->suP -= G_2PI;
             v->suE *= v->suD;
@@ -896,15 +927,24 @@ static void chunk(struct goat_voice *v, float *out, int n)
             } else {
                 v->lv -= v->lv * (v->lS + (1.0f - q2 * q2) * (v->lL - v->lS)) * ISR;
             }
-            q2 = v->lv * v->lv;
-            float open = .003f + .3f * q2 * q2, u = xin * (v->ga < 1.0f ? g_pow(v->lv, v->ga) : v->lv);
-            if (v->lfb < 1.0f)
-                open = g_pow(open, v->lfb) * v->lc303;
+            if (v->lon || (j & 1) == 0) {
+                q2 = v->lv * v->lv;
+                float open = .003f + .3f * q2 * q2;
+                lpg_ug = v->ga < 1.0f ? g_pow(v->lv, v->ga) : v->lv;
+                if (v->lfb > 0.0f) {
+                    if (v->lfb < 1.0f)
+                        open = g_pow(open, v->lfb) * v->lc303;
+                    float ang = G_PI * g_min(.45f, open), sn, cs;
+                    gm_fast_sincos(ang, &sn, &cs);
+                    lpg_gg = sn / cs;
+                    lpg_a1 = 1.0f / (1.0f + lpg_gg * (lpg_gg + v->lk));
+                }
+            }
+            float u = xin * lpg_ug;
             if (v->lfb == 0.0f) {
                 z = u * .7f;
             } else {
-                float ang = G_PI * g_min(.45f, open), sn = ang < .78f ? g_sinp(ang) : g_sin(ang), cs = ang < .78f ? g_cosp(ang) : g_cos(ang);
-                float gg = sn / cs, a1 = 1.0f / (1.0f + gg * (gg + v->lk)), v3 = u - v->li2, bb = a1 * (v->li1 + gg * v3), l = v->li2 + gg * bb;
+                float v3 = u - v->li2, bb = lpg_a1 * (v->li1 + lpg_gg * v3), l = v->li2 + lpg_gg * bb;
                 v->li1 = 2.0f * bb - v->li1;
                 v->li2 = 2.0f * l - v->li2;
                 z = l * .7f;

@@ -18,6 +18,8 @@
  */
 #include <stdint.h>
 
+#pragma GCC optimize("O2", "no-tree-loop-distribute-patterns")
+
 /* od_dsp.c: od.c's curve, in bank 2 (SEQ 0m.4). This half is only the DSP; the hooks stay in od.c. */
 
 #define RCC_AHB4ENR (*(volatile uint32_t *)0x580244e0u)
